@@ -1,0 +1,132 @@
+// Regolith/rgl host. The compiler library itself performs no filesystem writes.
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const { spawnSync } = require('node:child_process');
+
+function inside(root, file) {
+    const rel = path.relative(root, file);
+    return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+function files(root) {
+    if (!fs.existsSync(root)) return [];
+    return fs.readdirSync(root, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))
+        .flatMap(entry => {
+            const file = path.join(root, entry.name);
+            if (entry.isSymbolicLink()) throw new Error(`Symlinks are not supported in filter inputs: ${file}`);
+            return entry.isDirectory() ? files(file) : [file];
+        });
+}
+function write(file, content) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+}
+async function run() {
+    const settings = JSON.parse(process.argv[2] || '{}');
+    for (const key of Object.keys(settings)) {
+        if (!['compiler', 'shared', 'register'].includes(key)) throw new Error(`Unknown setting: ${key}`);
+    }
+    if (settings.register !== undefined && typeof settings.register !== 'boolean')
+        throw new Error('register must be a boolean');
+    if (!process.env.ROOT_DIR) throw new Error('Run this filter through rgl/Regolith (ROOT_DIR is required).');
+    const project = fs.realpathSync(process.env.ROOT_DIR);
+    const workspace = fs.realpathSync(process.cwd());
+    if (workspace === project) throw new Error('Filter must run in a temporary build workspace.');
+    const compilerSetting = settings.compiler || process.env.BEDROCK_UI_COMPILER;
+    const localCompiler = path.resolve(__dirname, '../build', process.platform === 'win32' ? 'bedrock-ui-compiler.exe' : 'bedrock-ui-compiler');
+    const compiler = compilerSetting
+        ? path.resolve(project, compilerSetting)
+        : fs.existsSync(localCompiler) ? localCompiler : await require('./download.cjs')();
+    if (!fs.existsSync(compiler)) throw new Error(`Compiler not found: ${compiler}. Build BedrockUICompiler with cmake --build build, or set settings.compiler.`);
+    const sharedSource = path.resolve(project, settings.shared || 'shared');
+    const sharedOutput = path.join(workspace, 'data/bedrock_ui/shared');
+    const inputs = files(path.join(workspace, 'RP')).filter(file => file.endsWith('.jsonui'));
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'bedrock-ui-filter-'));
+    const shared = path.join(scratch, 'shared');
+    try {
+        // Resolve imports against a copy; !emitlayout never touches project/shared.
+        files(sharedSource); // Reject links before copying.
+        if (fs.existsSync(sharedSource)) fs.cpSync(sharedSource, shared, { recursive: true });
+        else fs.mkdirSync(shared);
+        const compile = file => {
+            const result = spawnSync(compiler, [file, '--shared', shared, '--plan'], {
+                encoding: 'utf8', maxBuffer: 128 * 1024 * 1024
+            });
+            if (result.error) throw result.error;
+            if (result.status !== 0) throw new Error(result.stderr.trim() || `Compilation failed: ${file}`);
+            return JSON.parse(result.stdout);
+        };
+        const bundles = inputs.map(file => ({ file, ...compile(file) }));
+        const dependencies = new Set(bundles.flatMap(bundle => bundle.dependencies).map(file => path.resolve(file)));
+        const outputs = new Map();
+        const registered = [];
+        const modules = new Set();
+        const add = (file, content) => {
+            file = path.resolve(file);
+            if (![shared, ...['RP', 'BP', 'data'].map(p => path.join(workspace, p))].some(root => inside(root, file)))
+                throw new Error(`Output escapes the build workspace: ${file}`);
+            if (inside(sharedOutput, file))
+                throw new Error(`Use @shared/ for layouts in the reserved shared output directory: ${file}`);
+            if (file === path.join(workspace, 'RP/ui/_ui_defs.json'))
+                throw new Error('Layout output cannot replace _ui_defs.json');
+            if (dependencies.has(file)) throw new Error(`Output would overwrite a source: ${file}`);
+            if (outputs.has(file) || fs.existsSync(file)) throw new Error(`Output collision: ${file}`);
+            outputs.set(file, content + '\n');
+        };
+        for (const bundle of bundles) {
+            const document = JSON.parse(bundle.document);
+            const relative = path.relative(path.join(workspace, 'RP'), bundle.file).split(path.sep).join('/');
+            if (Object.keys(document).length) {
+                if (typeof document.namespace !== 'string' || !document.namespace)
+                    throw new Error(`${bundle.file}: UI documents require a namespace; keep declaration-only modules empty.`);
+                const output = bundle.file.replace(/\.jsonui$/, '.json');
+                add(output, bundle.document); // Do not reserialize: keep floating-point literals intact.
+                registered.push(relative.replace(/\.jsonui$/, '.json'));
+            } else modules.add(relative);
+            for (const artifact of bundle.artifacts) {
+                const target = artifact.path.startsWith('@shared/')
+                    ? path.resolve(shared, artifact.path.slice(8))
+                    : path.resolve(path.dirname(artifact.source), artifact.path);
+                if (artifact.path.startsWith('@shared/') && !inside(shared, target))
+                    throw new Error(`Layout path escapes @shared: ${artifact.path}`);
+                add(target, artifact.content);
+            }
+        }
+        // Companion literal declarations let TS check instance/member paths without
+        // loading or parsing the manifest at runtime. Refresh copied declarations.
+        for (const [file, content] of [...outputs]) {
+            if (!inside(shared, file) || !file.endsWith('.json')) continue;
+            const declaration = file + '.d.ts';
+            if (dependencies.has(declaration) || outputs.has(declaration))
+                throw new Error(`Declaration output collision: ${declaration}`);
+            outputs.set(declaration, '// Generated from the emitted layout; do not edit.\n' +
+                'declare const layout: ' + content.trim() + ';\nexport default layout;\n');
+        }
+        // Validate registration before committing any output or removing .jsonui files.
+        const defsPath = path.join(workspace, 'RP/ui/_ui_defs.json');
+        let definitions;
+        if (settings.register !== false && (registered.length || modules.size)) {
+            definitions = fs.existsSync(defsPath) ? JSON.parse(compile(defsPath).document) : { ui_defs: [] };
+            if (!Array.isArray(definitions.ui_defs) || !definitions.ui_defs.every(p => typeof p === 'string'))
+                throw new Error(`${defsPath}: ui_defs must be an array of paths`);
+            definitions.ui_defs = [...new Set([
+                ...definitions.ui_defs.filter(p => !modules.has(p)).map(p => p.replace(/\.jsonui$/, '.json')),
+                ...registered
+            ])];
+        }
+        for (const [file, content] of outputs) write(file, content);
+        // Reserved build-data directory, available to the following script bundler.
+        fs.rmSync(sharedOutput, { recursive: true, force: true });
+        fs.mkdirSync(path.dirname(sharedOutput), { recursive: true });
+        fs.cpSync(shared, sharedOutput, { recursive: true });
+        if (definitions) write(defsPath, JSON.stringify(definitions, null, 4) + '\n');
+        for (const file of inputs) fs.unlinkSync(file);
+        console.log(`Compiled ${registered.length} UI document(s); shared files staged in data/bedrock_ui/shared.`);
+    } finally {
+        fs.rmSync(scratch, { recursive: true, force: true });
+    }
+}
+run().catch(error => {
+    console.error(`[BedrockUICompiler] ${error.message}`);
+    process.exitCode = 1;
+});

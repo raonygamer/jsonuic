@@ -1,0 +1,518 @@
+#include "Internal.hpp"
+#include <algorithm>
+#include <cctype>
+#include <regex>
+#include <set>
+
+namespace bedrock::jsonui::detail {
+void view(Json& control, const std::string& expression, const std::string& target,
+          const std::string& source = {}) {
+    if (!control.contains("bindings"))
+        control["bindings"] = Json::array();
+    // Native UIEval can swallow adjacent closing groups. Separate them with
+    // neutral arithmetic, as Core's native-tested math generator does. Quoted
+    // strings are data and must not be rewritten.
+    std::string safe;
+    char quote = 0;
+    bool escaped = false;
+    for (size_t n = 0; n < expression.size(); ++n) {
+        char ch = expression[n];
+        safe += ch;
+        if (quote) {
+            if (escaped) escaped = false;
+            else if (ch == '\\') escaped = true;
+            else if (ch == quote) quote = 0;
+            continue;
+        }
+        if (ch == '\'' || ch == '"') { quote = ch; continue; }
+        if (ch != ')') continue;
+        size_t next = n + 1;
+        while (next < expression.size() && std::isspace(static_cast<unsigned char>(expression[next]))) ++next;
+        if (next < expression.size() && expression[next] == ')') safe += " + 0";
+    }
+    if (target == "#visible" || target == "#enabled")
+        safe = "(" + safe + " = true)";
+    Json binding = {
+        {"binding_type", "view"}, {"source_property_name", safe}, {"target_property_name", target}};
+    if (!source.empty())
+        binding["source_control_name"] = source;
+    control["bindings"].push_back(binding);
+}
+struct Instance {
+    Structure structure;
+    std::string name;
+    uint64_t start;
+    SourceSpan source;
+    std::string group, owner;
+};
+class Lowerer {
+public:
+    Context& c;
+    Module& module;
+    std::map<std::string, Instance> instances;
+    std::map<std::string, Instance> groupedInstances;
+    std::map<std::string, std::string> groupOwners;
+    std::map<std::string, Json> parentRelays;
+    std::map<std::string, uint64_t> next;
+    std::set<std::pair<std::string, uint64_t>> allocated;
+    std::string definition;
+    size_t bindingId = 0;
+    Lowerer(Context& context, Module& m) : c(context), module(m) {}
+    int64_t allocation(const Json& value) {
+        if (value.is_number_integer())
+            return value.get<int64_t>();
+        const std::string operation = value.at("operation");
+        auto source = getSpan(value.at("source"));
+        if (operation == "offset") {
+            const std::string name = value.at("instance");
+            if (!instances.contains(name))
+                throw Failure("Instance '" + name + "' must be allocated before !offsetof is used", source);
+            c.result.references.push_back({source, instances.at(name).source});
+            return static_cast<int64_t>(instances.at(name).start);
+        }
+        const auto left = allocation(value.at("left")), right = allocation(value.at("right"));
+        if (left < -1000000 || left > 1000000 || right < -1000000 || right > 1000000)
+            throw Failure("Allocation expression operand exceeds supported slot range", source);
+        if (operation == "/" && right == 0)
+            throw Failure("Division by zero in allocation expression", source);
+        if (operation == "+")
+            return left + right;
+        if (operation == "-")
+            return left - right;
+        if (operation == "*")
+            return left * right;
+        return left / right;
+    }
+
+    std::string exposed(const Instance& i, const Field& f, bool presence = false) const {
+        return "#__jx_" + std::to_string(i.group.size()) + "_" + i.group + "_" + std::to_string(i.name.size()) + "_" + i.name + "_" + f.name + (presence ? "_present" : "");
+    }
+    void collectGroups(Json& node, const std::string& path) {
+        if (module.directives.contains(path) && node.is_object() && node.value("__jx", "") == "packgroup") {
+            const auto span = getSpan(node["source"]);
+            const std::string name = node["name"];
+            const auto controlsAt = path.rfind("/controls/");
+            if (controlsAt == std::string::npos || path.find('/', controlsAt + 10) != std::string::npos)
+                throw Failure("Pack group must be a direct entry in a control's controls array", span);
+            const auto parentPath = path.substr(0, controlsAt);
+            const auto ownerPath = controlPath(parentPath);
+            const auto owner = ownerPath.substr(ownerPath.find_last_of('/') + 1);
+            if (groupOwners.contains(name)) throw Failure("Duplicate pack group '" + name + "'", span);
+            groupOwners[name] = ownerPath;
+            Structure combined;
+            combined.name = name;
+            combined.source = span;
+            std::vector<Instance> members;
+            std::set<std::string> fieldNames;
+            for (size_t k = 0; k < node["members"].size(); ++k) {
+                const auto& member = node["members"][k];
+                const auto memberPath = path + "/members/" + std::to_string(k);
+                if (!module.directives.contains(memberPath) || !member.is_object() || member.value("__jx", "") != "use")
+                    throw Failure("Pack group members must be !use instances (or !for expansions of !use)", span);
+                auto memberSpan = getSpan(member["source"]);
+                if (member.contains("start")) throw Failure("Pack group owns allocation; remove member at(...) offsets", memberSpan);
+                const std::string type = member["type"], instanceName = member["name"];
+                if (!module.structures.contains(type)) throw Failure("Unknown structure '" + type + "'", memberSpan);
+                if (groupedInstances.contains(instanceName) || std::any_of(members.begin(), members.end(), [&](const auto& i) { return i.name == instanceName; }))
+                    throw Failure("Duplicate pack group instance '" + instanceName + "'", memberSpan);
+                Instance i{module.structures.at(type), instanceName, 0, memberSpan, name, owner};
+                if (i.structure.fields.empty()) throw Failure("Pack group member structure has no fields", memberSpan);
+                if (members.empty()) combined.collection = i.structure.collection;
+                for (auto f : i.structure.fields) {
+                    if (f.collection != combined.collection || f.scope != "collection")
+                        throw Failure("Pack group members must use collection scope and the same collection", f.source);
+                    f.name = instanceName + "__" + f.name;
+                    if (!fieldNames.insert(f.name).second) throw Failure("Ambiguous generated field name", f.source);
+                    combined.fields.push_back(f);
+                }
+                members.push_back(std::move(i));
+            }
+            packFree(combined, c.options.payloadCapacity);
+            auto startValue = node.contains("start") ? allocation(node["start"]) : static_cast<int64_t>(next[combined.collection]);
+            if (startValue < 0 || startValue + static_cast<int64_t>(combined.slots) > 1000000)
+                throw Failure("Pack group allocation exceeds supported slot range", span);
+            const auto start = static_cast<uint64_t>(startValue);
+            for (uint64_t slot = start; slot < start + combined.slots; ++slot)
+                if (!allocated.insert({combined.collection, slot}).second) throw Failure("Pack group overlaps an allocated slot", span);
+            next[combined.collection] = start + combined.slots;
+            Instance packed{combined, name, start, span, {}, {}};
+            const auto groupPath = path + "/" + pointerKey(name);
+            Json generated = generate(packed, groupPath);
+            auto& parent = parentRelays[parentPath];
+            if (parent.is_null()) parent = Json::object();
+            size_t fieldIndex = 0;
+            Json manifestMembers = Json::array();
+            uint64_t dataSlots = 0;
+            std::set<uint64_t> payloadSlots;
+            for (auto& i : members) {
+                i.start = start;
+                Json fields = Json::object();
+                for (auto& f : i.structure.fields) {
+                    const auto& packedField = combined.fields[fieldIndex++];
+                    f.slot = packedField.slot; f.multiplier = packedField.multiplier;
+                    fields[f.name] = {{"kind", f.kind}, {"collection_name", f.collection}, {"index", start + f.slot},
+                        {"slot_offset", f.slot}, {"scope", f.scope}, {"condition", f.condition}};
+                    if (f.kind == "radix") {
+                        payloadSlots.insert(f.slot);
+                        fields[f.name].update({{"min", f.min}, {"max", f.max}, {"radix", f.radix}, {"multiplier", f.multiplier}});
+                    }
+                    const bool item = f.kind == "ItemSlot";
+                    if (item) continue;
+                    const std::string property = exposed(i, f, item);
+                    view(generated, item ? "(not (#jx_item = -1))" : "#" + packedField.name, property, readerName(packed, packedField));
+                    view(parent, property, property, name);
+                    parent["property_bag"][property] = item ? Json(false) : Json(f.min);
+                }
+                const auto instancePath = controlPath(groupPath) + "/" + i.name;
+                c.instanceSources[instancePath] = i.source;
+                c.result.layout["instances"][instancePath] = {{"structure", i.structure.name}, {"start_index", start},
+                    {"pack_group", controlPath(groupPath)}, {"ordinal", manifestMembers.size()}, {"fields", fields}};
+                manifestMembers.push_back(instancePath);
+                c.result.symbols.push_back({i.name, "instance", i.structure.name + "; pack group " + name, i.source});
+                c.result.references.push_back({i.source, i.structure.source});
+                groupedInstances.emplace(i.name, i);
+            }
+            dataSlots = payloadSlots.size();
+            c.result.layout["pack_groups"][controlPath(groupPath)] = {{"start_index", start}, {"slot_count", combined.slots},
+                {"data_slot_count", dataSlots}, {"packing", "aggressive_free_order"}, {"members", manifestMembers}, {"owner", ownerPath}};
+            c.result.symbols.push_back({name, "packgroup", std::to_string(combined.slots) + " slots; free-order packing", span});
+            node = {{name, std::move(generated)}};
+            c.result.mappings.push_back({groupPath, span, name, {}});
+            return;
+        }
+        if (node.is_object()) {
+            // Parent bindings/property_bag may be appended while visiting a group.
+            std::vector<std::string> keys;
+            for (auto it = node.begin(); it != node.end(); ++it) keys.push_back(it.key());
+            for (const auto& key : keys) collectGroups(node[key], path + "/" + pointerKey(key));
+        } else if (node.is_array())
+            for (size_t k = 0; k < node.size(); ++k) collectGroups(node[k], path + "/" + std::to_string(k));
+    }
+    void collect(Json& node, const std::string& path) {
+        if (module.directives.contains(path) && node.is_object() && node.value("__jx", "") == "use") {
+            const std::string type = node["type"], name = node["name"];
+            auto span = getSpan(node["source"]);
+            if (!module.structures.contains(type))
+                throw Failure("Unknown structure '" + type + "'", span);
+            if (instances.contains(name))
+                throw Failure("Duplicate instance '" + name + "' in control definition", span);
+            auto s = module.structures.at(type);
+            auto automatic = next[s.collection];
+            for (const auto& field : s.fields)
+                automatic = std::max(automatic, next[field.collection]);
+            const auto requested =
+                node.contains("start") ? allocation(node["start"]) : static_cast<int64_t>(automatic);
+            if (requested < 0 || requested > 1000000)
+                throw Failure("Start index must be 0..1000000", span);
+            const auto start = static_cast<uint64_t>(requested);
+            Instance instance{s, name, start, span, {}, {}};
+            Json fields = Json::object();
+            std::set<std::pair<std::string, uint64_t>> slots;
+            for (auto& f : s.fields) {
+                auto index = start + f.slot;
+                slots.insert({f.collection, index});
+                fields[f.name] = {{"kind", f.kind},   {"collection_name", f.collection},
+                                  {"index", index},   {"slot_offset", f.slot},
+                                  {"scope", f.scope}, {"condition", f.condition}};
+                if (f.kind == "radix") {
+                    fields[f.name]["min"] = f.min;
+                    fields[f.name]["max"] = f.max;
+                    fields[f.name]["radix"] = f.radix;
+                    fields[f.name]["multiplier"] = f.multiplier;
+                }
+                next[f.collection] = std::max(next[f.collection], index + 1);
+            }
+            for (auto& slot : slots)
+                if (!allocated.insert(slot).second)
+                    throw Failure("Instance overlaps an allocated collection slot", span);
+            const auto instancePath = controlPath(path + "/" + pointerKey(name));
+            c.instanceSources[instancePath] = span;
+            c.result.layout["instances"][instancePath] = {
+                {"structure", type}, {"start_index", start}, {"fields", fields}};
+            c.result.symbols.push_back(
+                {name, "instance", type + "; start index " + std::to_string(start), span});
+            c.result.references.push_back({span, s.source});
+            instances.emplace(name, instance);
+            node = Json{{name, generate(instance, path + "/" + pointerKey(name))}};
+            c.result.mappings.push_back({path + "/" + pointerKey(name), span, name, {}});
+            return;
+        }
+        if (node.is_object())
+            for (auto it = node.begin(); it != node.end(); ++it)
+                collect(it.value(), path + "/" + pointerKey(it.key()));
+        else if (node.is_array())
+            for (size_t i = 0; i < node.size(); ++i)
+                collect(node[i], path + "/" + std::to_string(i));
+    }
+    std::string readerName(const Instance& i, const Field& f) const {
+        return "__jx_" + i.name + "_slot_" + std::to_string(f.slot);
+    }
+    Json generate(const Instance& i, const std::string& path) {
+        Json control = {{"type", "collection_panel"},
+                        {"collection_name", i.structure.collection},
+                        {"size", {0, 0}},
+                        {"controls", Json::array()}};
+        std::map<uint64_t, Json> readers;
+        for (const auto& f : i.structure.fields) {
+            if (f.kind == "ItemSlot")
+                continue;
+            if (!readers.contains(f.slot)) {
+                Json reader = {{"type", "panel"},
+                               {"size", {0, 0}},
+                               {"collection_index", i.start + f.slot},
+                               {"property_bag", {{"#jx_color", -16777216}, {"#jx_item", -1}, {"#jx_white", 2147483648.0}}},
+                               {"bindings", Json::array()}};
+                if (f.scope == "collection")
+                    reader["bindings"].push_back(
+                        {{"binding_type", "collection_details"}, {"binding_collection_name", f.collection}});
+                for (const auto& [source, target] : std::vector<std::pair<std::string, std::string>>{
+                         {"#item_custom_color", "#jx_color"}, {"#item_id_aux", "#jx_item"}}) {
+                    Json b = {{"binding_type", f.scope},
+                              {"binding_name", source},
+                              {"binding_name_override", target},
+                              {"binding_condition", f.condition}};
+                    if (f.scope == "collection")
+                        b["binding_collection_name"] = f.collection;
+                    reader["bindings"].push_back(b);
+                }
+                view(reader,
+                     "(((not (#jx_color < -16777216)) and (#jx_color < 0)) or (#jx_color = 2147483647) or (#jx_color = #jx_white))",
+                     "#jx_color_valid");
+                view(reader,
+                     "(#jx_color_valid * (not (#jx_item = -1)) * ((#jx_color < 0) * (#jx_color + 16777216) + (not (#jx_color < "
+                     "0)) * 16777215))",
+                     "#jx_payload");
+                readers[f.slot] = reader;
+            }
+            auto& reader = readers[f.slot];
+            const auto firstBinding = reader["bindings"].size();
+            // The native item_custom_color provider is bindIntForAnyCollection.
+            // Keep this transport integer-valued: positive integer division
+            // truncates, so q - (payload / (multiplier * radix)) * radix is exact.
+            const auto range = f.radix * f.multiplier;
+            std::string digit = f.multiplier == 1 ? "#jx_payload" : "(#jx_payload / " + std::to_string(f.multiplier) + ")";
+            if (range < c.options.payloadCapacity)
+                digit += " - (#jx_payload / " + std::to_string(range) + ") * " + std::to_string(f.radix);
+            view(reader, "(" + digit + " + " + std::to_string(f.min) + ")", "#" + f.name);
+            auto readerIndex = static_cast<size_t>(std::distance(readers.begin(), readers.find(f.slot)));
+            for (auto binding = firstBinding; binding < reader["bindings"].size(); ++binding)
+                c.result.mappings.push_back({path + "/controls/" + std::to_string(readerIndex) + "/" +
+                                                 readerName(i, f) + "/bindings/" + std::to_string(binding),
+                                             f.source, i.name, f.name});
+        }
+        for (auto& [slot, reader] : readers)
+            control["controls"].push_back({{"__jx_" + i.name + "_slot_" + std::to_string(slot), reader}});
+        return control;
+    }
+    std::string ref(const Json& r, Json& consumer, const std::string& requestedTarget = {}) {
+        auto span = getSpan(r["source"]);
+        const std::string name = r["instance"], member = r["member"];
+        if (!instances.contains(name))
+            throw Failure("Unknown instance '" + name + "'", span);
+        auto& i = instances.at(name);
+        auto found = std::find_if(i.structure.fields.begin(), i.structure.fields.end(),
+                                  [&](auto& f) { return f.name == member; });
+        if (found == i.structure.fields.end())
+            throw Failure("Unknown member '" + member + "'", span);
+        c.result.references.push_back({span, found->source});
+        if (!i.group.empty()) {
+            const bool presence = r.value("present", false);
+            if (found->kind == "ItemSlot" && !presence) return std::to_string(i.start + found->slot);
+            if (presence)
+                throw Failure("Packed metadata presence is shared; compare the decoded value to its default instead", span);
+            auto target = requestedTarget.empty() ? "#jx_ref_" + std::to_string(bindingId++) : requestedTarget;
+            view(consumer, exposed(i, *found, presence), target, i.owner);
+            consumer["bindings"].back()["resolve_ancestor_scope"] = true;
+            return target;
+        }
+        if (found->kind == "ItemSlot")
+            return std::to_string(i.start + found->slot);
+        if (r.value("present", false)) {
+            auto target = requestedTarget.empty() ? "#jx_ref_" + std::to_string(bindingId++) : requestedTarget;
+            view(consumer, "(not (#jx_item = -1))", target, readerName(i, *found));
+            return target;
+        }
+        auto target = requestedTarget.empty() ? "#jx_ref_" + std::to_string(bindingId++) : requestedTarget;
+        view(consumer, "#" + member, target, readerName(i, *found));
+        return target;
+    }
+    void lowerValue(Json& v, Json& added, const std::string& path, const std::string& property = {}) {
+        if (v.is_array()) {
+            for (size_t i = 0; i < v.size(); ++i)
+                lowerValue(v[i], added, path + "/" + std::to_string(i));
+            return;
+        }
+        const auto directive = module.directives.contains(path);
+        if (directive && v.is_object() && v.value("__jx", "") == "static") {
+            v = allocation(v.at("value"));
+        } else if (directive && v.is_object() && v.value("__jx", "") == "ref") {
+            auto target = property.empty() ? "#jx_value_" + std::to_string(bindingId++) : "#" + property;
+            auto expression = ref(v, added, target);
+            if (!expression.starts_with('#')) {
+                if (v.value("present", false))
+                    throw Failure("ItemSlot has no data presence reader", getSpan(v["source"]));
+                v = std::stoll(expression);
+                return;
+            }
+            // The source view writes directly to the consumer property; avoid
+            // an extra alias callback on every direct !ref.
+            v = target;
+        } else if (directive && v.is_object() && v.value("__jx", "") == "expr") {
+            // Fold only integer arithmetic, for construction-time grid positions and
+            // indices. Float/string/boolean expressions retain native runtime semantics.
+            std::vector<std::string> staticTokens;
+            bool isStatic = true;
+            for (auto& part : v["pieces"]) {
+                if (part.is_object()) {
+                    if (part.value("__jx", "") == "static")
+                        staticTokens.push_back(std::to_string(allocation(part.at("value"))));
+                    else { isStatic = false; break; }
+                } else {
+                    auto token = part.get<std::string>();
+                    auto number = Json::parse(token, nullptr, false);
+                    if (!(number.is_number_integer() || token == "+" || token == "-" ||
+                          token == "*" || token == "/" || token == "(" || token == ")")) {
+                        isStatic = false; break;
+                    }
+                    staticTokens.push_back(token);
+                }
+            }
+            if (isStatic) {
+                size_t pos = 0;
+                std::function<int64_t(int)> evaluate = [&](int min) -> int64_t {
+                    auto token = staticTokens.at(pos++);
+                    int64_t left;
+                    if (token == "(") { left = evaluate(0); ++pos; }
+                    else left = std::stoll(token);
+                    while (pos < staticTokens.size()) {
+                        auto op = staticTokens[pos];
+                        int priority = op == "+" || op == "-" ? 1 : op == "*" || op == "/" ? 2 : -1;
+                        if (priority < min) break;
+                        ++pos;
+                        auto right = evaluate(priority + 1);
+                        if (left < -1000000 || left > 1000000 || right < -1000000 || right > 1000000)
+                            throw Failure("Static arithmetic operand exceeds supported range", getSpan(v["source"]));
+                        if (op == "/" && right == 0)
+                            throw Failure("Division by zero in static expression", getSpan(v["source"]));
+                        left = op == "+" ? left + right : op == "-" ? left - right : op == "*" ? left * right : left / right;
+                    }
+                    return left;
+                };
+                v = evaluate(0);
+                return;
+            }
+            std::string expression = "(";
+            for (auto& part : v["pieces"]) {
+                auto token = part.is_object()
+                    ? (part.value("__jx", "") == "static" ? std::to_string(allocation(part.at("value"))) : ref(part, added))
+                    : part.get<std::string>();
+                if (!part.is_object()) {
+                    auto number = Json::parse(token, nullptr, false);
+                    if (number.is_number_float() || number.is_string()) {
+                        token = "#jx_literal_" + std::to_string(bindingId++);
+                        added["property_bag"][token] = number;
+                    }
+                }
+                expression += token + " ";
+            }
+            expression += ")";
+            auto target = property.empty() ? "#jx_value_" + std::to_string(bindingId++) : "#" + property;
+            view(added, expression, target);
+            v = target;
+        } else
+            lower(v, path);
+    }
+    void lower(Json& node, const std::string& path) {
+        if (node.is_array()) {
+            for (size_t i = 0; i < node.size(); ++i)
+                lower(node[i], path + "/" + std::to_string(i));
+            return;
+        }
+        if (!node.is_object())
+            return;
+        Json added = Json::object();
+        for (auto it = node.begin(); it != node.end(); ++it) {
+            if (it.key() == "property_bag" && it.value().is_object()) {
+                for (auto bag = it.value().begin(); bag != it.value().end(); ++bag) {
+                    auto bagPath = path + "/property_bag/" + pointerKey(bag.key());
+                    if (module.directives.contains(bagPath)) {
+                        lowerValue(bag.value(), added, bagPath, bag.key().starts_with('#') ? bag.key().substr(1) : bag.key());
+                        if (bag.value().is_string() && bag.value().get<std::string>().starts_with('#'))
+                            bag.value() = 0;
+                    }
+                }
+            } else
+                lowerValue(it.value(), added, path + "/" + pointerKey(it.key()),
+                           it.key().starts_with('#') ? "" : it.key());
+        }
+        if (added.contains("bindings")) {
+            if (!node.contains("bindings"))
+                node["bindings"] = Json::array();
+            if (!node["bindings"].is_array())
+                throw Failure("bindings must be an array", {});
+            for (auto& binding : added["bindings"])
+                node["bindings"].push_back(binding);
+        }
+        if (added.contains("property_bag")) {
+            if (!node.contains("property_bag"))
+                node["property_bag"] = Json::object();
+            for (auto it = added["property_bag"].begin(); it != added["property_bag"].end(); ++it)
+                node["property_bag"][it.key()] = it.value();
+        }
+    }
+    void run() {
+        c.result.layout = {
+            {"schema_version", 1},
+            {"payload", {{"encoding", "item_custom_color_rgb24"}, {"capacity", c.options.payloadCapacity}}},
+            {"structures", Json::object()},
+            {"instances", Json::object()}};
+        c.result.layout["constants"] = Json::object();
+        for (auto& [name, constant] : module.constants)
+            c.result.layout["constants"][name] = constant.value;
+        for (auto& [name, s] : module.structures) {
+            Json fields = Json::object();
+            for (auto& f : s.fields)
+                fields[f.name] = {{"kind", f.kind},
+                                  {"slot_offset", f.slot},
+                                  {"min", f.min},
+                                  {"max", f.max},
+                                  {"radix", f.radix},
+                                  {"multiplier", f.multiplier},
+                                  {"collection_name", f.collection},
+                                  {"scope", f.scope},
+                                  {"condition", f.condition}};
+            c.result.layout["structures"][name] = {{"slot_count", s.slots},
+                                                   {"packing", s.aggressive ? "aggressive" : "sequential"},
+                                                   {"fields", fields}};
+        }
+        // Groups have document-wide logical names so consumers in reusable
+        // definitions can target the owning ancestor in the instantiated tree.
+        collectGroups(module.document, "");
+        for (const auto& [path, relay] : parentRelays) {
+            auto& parent = module.document[Json::json_pointer(path)];
+            if (!parent.contains("bindings")) parent["bindings"] = Json::array();
+            if (!parent["bindings"].is_array()) throw Failure("Pack group owner bindings must be an array", {});
+            for (const auto& binding : relay["bindings"]) parent["bindings"].push_back(binding);
+            if (!parent.contains("property_bag")) parent["property_bag"] = Json::object();
+            parent["property_bag"].update(relay["property_bag"]);
+        }
+        const auto groupNext = next;
+        const auto groupAllocated = allocated;
+        for (auto it = module.document.begin(); it != module.document.end(); ++it) {
+            if (!it.value().is_object())
+                continue;
+            definition = it.key();
+            instances = groupedInstances;
+            next = groupNext;
+            allocated = groupAllocated;
+            collect(it.value(), "/" + pointerKey(it.key()));
+            lower(it.value(), "/" + pointerKey(it.key()));
+        }
+        c.result.document = module.document;
+        fingerprint(c.result.layout);
+    }
+};
+void lower(Context& context, Module& module) {
+    Lowerer(context, module).run();
+}
+} // namespace bedrock::jsonui::detail

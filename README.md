@@ -1,0 +1,302 @@
+# BedrockUICompiler
+
+C++20 library and command-line compiler for `.jsonui`: JSONUI with build-time
+structures, mixed-radix storage allocation, imports and live member references.
+Emits ordinary Bedrock JSON, a layout manifest, and editor metadata.
+
+## Build
+
+Requires CMake 3.24+, C++20 and nlohmann/json 3.10+ (CMake package, or an existing
+`nlohmann_json::nlohmann_json` target when embedded).
+
+```sh
+cmake -S . -B build
+cmake --build build
+ctest --test-dir build --output-on-failure
+build/bedrock-ui-compiler examples/addon/RP/ui/reservoir.jsonui \
+  --shared examples/addon/shared \
+  -o build/reservoir.json \
+  --layout build/reservoir.layout.json \
+  --metadata build/reservoir.metadata.json
+```
+
+Register the emitted JSON in the resource pack's `_ui_defs.json`. `.jsonui` is
+source code; Minecraft does not read it. Keep generated output outside the
+editor's source pack to avoid loading both definitions.
+
+## Syntax
+
+```jsonui
+!export structure ReservoirLiquid {
+    type: radix<0, 15>;
+    amount: radix<0, 6075>, scope(collection), condition(always);
+    offset: radix<0, 64>;
+    click: ItemSlot;
+} !collection("container_items");
+```
+
+Bounds are inclusive. The fields above use bases 16, 6076, 65 and fit in one
+24-bit item-color payload. `click` reserves the next slot. It does not create
+a visible item renderer; presentation remains authored JSONUI.
+
+Adjacent compatible radix fields pack by default. `ItemSlot` breaks the group;
+`!pack_aggressive` uses deterministic first-fit packing across those boundaries
+and places item slots afterward. Collection, scope and condition must match to
+share storage. Incompatible fields start a new slot. A member can override the
+default with `collection("name")`. Source scopes are `collection` and `global`;
+conditions use Bedrock's binding-condition names. Global providers depend on the
+active screen, just like ordinary JSONUI global bindings.
+
+```jsonui
+!import { ReservoirLiquid } from "@shared/reservoir.jsonui";
+{
+    "namespace": "example",
+    "main": {
+        "type": "panel",
+        "controls": [
+            !use ReservoirLiquid as liquid at(15);
+            { "label": { "type": "label", "text": !expr("Amount: " + !ref(liquid.amount)) } }
+        ]
+    }
+}
+```
+
+`!use ReservoirLiquid;` defaults the instance name to `ReservoirLiquid`.
+`as name` names an instance, `at(index)` sets its first slot. Otherwise allocation
+starts at zero and advances per collection. Each top-level control definition
+has its own instance and allocation scope. Overlaps are errors. Instances can
+be referenced before their textual declaration within that definition.
+
+`at(...)` accepts integer arithmetic and compile-time layout queries:
+
+```jsonui
+!use ReservoirLiquid as first at(15);
+!use ReservoirLiquid as second at(!offsetof<first> + !sizeof<ReservoirLiquid>);
+```
+
+`!sizeof<T>` is the structure's physical slot span after packing;
+`!offsetof<control>` is an already allocated instance's starting slot.
+Forward offset queries are errors (ordinary runtime `!ref` can refer forward).
+These queries work inside `at(...)`, including loop indices and parentheses.
+
+`!ref(instance.member)` becomes a live view binding, not a compile-time value.
+For `ItemSlot`, it exposes the allocated index. `!expr(...)` combines references
+and Bedrock runtime arithmetic. Write a float denominator for fractional
+division: `!expr(1.0 - !ref(liquid.amount) / 6075.0)`. Floating constants are
+hoisted into property bags because native expression tokens can lose their
+float type. Generated unpacking uses bounded comparison/subtraction chains,
+not float-sensitive integer division. Derived views use dependency updates;
+field conditions govern their source reads.
+
+Arrays also accept bounded compile-time repetition:
+
+```jsonui
+"controls": [
+    !for i in range(3) !use ReservoirLiquid as "liquid_${i}";
+]
+```
+
+`range(end)` and `range(start, end, step)` have an exclusive end and positive
+step. Loop variables can be numeric JSON values, indices, or `${i}` interpolation
+inside strings. Quoted interpolated reference names work too:
+`!ref("liquid_${i}".amount)`. Comments and trailing separators are accepted.
+No arbitrary script execution or textual directive replacement occurs.
+
+## Pure library and host responsibilities
+
+Link `BedrockUICompiler::Compiler` and include `BedrockJsonUI/Compiler.hpp`.
+`Compiler::compileText(sourceId, text)` returns a `Result`; it performs no file
+access, writes, network calls or environment lookups. Supply
+`Options::resolveImport(importer, specifier)` to return another `{id, text}`.
+Stable IDs enable cycle detection and source navigation. Hosts can serve
+unsaved buffers or virtual sources. An import only brings in exported structure
+declarations; it does not allocate instances or include another UI document.
+
+The CLI implements relative paths and `@shared/` through `--shared`. The editor
+adapter finds the nearest ancestor's `shared/` directory. The addon directory
+is never a dependency of the compiler library. Scripts may read the emitted
+plain JSON layout through their build system; configuring a TypeScript alias
+and bundling shared assets is the script host's responsibility.
+
+`Result` contains compiled JSON, structure/instance layouts, dependencies,
+declaration symbols, reference targets, exact UTF-8 source spans and JSON-pointer
+mappings. `metadata()` serializes the editor sidecar. Hosts translate byte spans
+to their protocol's position encoding (e.g. LSP UTF-16). Errors retain partial
+declarations for completion while typing. Failed compilation must not replace
+the last valid preview or generated artifact.
+
+The layout manifest's `structures` contain relative layouts; `instances` contain
+concrete indices and collections, keyed by `definition/instance`. Encoding is
+`sum((value - min) * multiplier)` per packed slot. Validate member ranges before
+writing. `payload.encoding` identifies RGB24 item-color transport, not arbitrary
+inventory data. Metadata slots must contain an item for their readers to be valid.
+`layout_hash` is a deterministic FNV-1a compatibility fingerprint of that layout;
+it is not a security hash.
+
+Use `!emitlayout` before or after the JSON document to export selected instances:
+
+```jsonui
+!emitlayout(liquid, tank/nested) to "@shared/instanceddata.json";
+```
+
+Selectors refer to actual generated structure instances. A full control path
+such as `main/tank/nested` is exact; shorter suffixes must uniquely identify an
+instance. Unknown or ambiguous selectors are source-located errors. Output
+contains only the selected concrete instances and their structure definitions,
+including collection names, absolute indices, radix multipliers and a layout
+fingerprint. The manifest's instance keys are full control paths.
+
+The library returns `Result::artifacts` (`path`, `content`, `source`), without
+performing IO. The CLI resolves destinations relative to the declaring source,
+or through `--shared`, and writes them only after successful compilation and
+destination validation. Outputs cannot overwrite an input/import or collide
+with each other. The editor and LS display/navigate these artifacts without
+writing them. Emission declarations in imported files are not executed as
+side effects of importing structure declarations.
+
+## Extending the implementation
+
+- `Lexer.cpp`: regex tokenization and source spans; no directive expansion.
+- `Parser.cpp`: grammar, imports, bounded expansion and source locations.
+- `Layout.cpp`: storage grouping and multipliers; independent of rendering.
+- `Lowering.cpp`: Bedrock bindings and expression emission.
+- `Emission.cpp`: instance selection, layout artifacts and fingerprints.
+- `Compiler.cpp`: public orchestration and metadata serialization.
+- `Main.cpp`: CLI IO and import resolution, outside the pure library.
+
+This initial implementation does not define `!generate`, arbitrary shared-file
+execution, automatic TypeScript accessors, or JSONUI inheritance expansion.
+The editor previews compiled source and provides metadata/navigation; visual
+property editing of generated controls is blocked to preserve source directives.
+Generated binding behavior has editor integration tests; actual game validation
+of new generated controls remains necessary.
+
+## Regolith / rgl filter
+
+`regolith/index.cjs` is a dependency-free Node.js host for the compiler. Build the
+CLI first (`cmake -S . -B build && cmake --build build`), then add a local filter
+definition to your addon's `config.json`:
+
+```json
+"bedrock_ui": {
+    "runWith": "nodejs",
+    "script": "../../BedrockUICompiler/regolith/index.cjs"
+}
+```
+
+Adjust the script path relative to the addon root. Put `{ "filter": "bedrock_ui" }`
+in the profile **after UI generators and before the script bundler**. Run your
+usual `rgl run stable --compat` or `rgl watch stable --compat`.
+
+Optional profile settings:
+
+```json
+{
+    "filter": "bedrock_ui",
+    "settings": {
+        "compiler": "../../BedrockUICompiler/build/bedrock-ui-compiler",
+        "shared": "shared",
+        "register": true
+    }
+}
+```
+
+`compiler` and `shared` are relative to the addon root (absolute paths also work).
+The default binary is `build/bedrock-ui-compiler` next to the filter's repository;
+`BEDROCK_UI_COMPILER` can override it. Windows uses `.exe` by default. `filter.json`
+is also supplied for filter packaging; distribute/build the native executable
+separately and configure its path.
+
+The filter:
+
+- Compiles all `RP/**/*.jsonui` in the temporary build workspace to adjacent
+  `.json` files, preserving numeric types, then removes only the build copies of
+  `.jsonui`. Declaration-only files produce no game JSON.
+- Adds generated UI documents to `RP/ui/_ui_defs.json` without duplicates,
+  converts `.jsonui` references, and removes declaration-only entries. Existing
+  JSON comments/trailing commas are accepted. Set `register: false` to manage
+  registration yourself. Nonempty UI documents must have a namespace.
+- Copies `<addon>/shared` to `data/bedrock_ui/shared` in the build workspace and
+  adds `!emitlayout ... to "@shared/file.json"` artifacts there. Source shared
+  files remain untouched. This build-data directory is reserved for the filter.
+- Resolves other layout destinations relative to the declaring file, allowing
+  outputs only within build `RP`, `BP`, or `data`. All compilation and destination
+  checks finish before writing outputs. Duplicate outputs, existing-file
+  collisions, source overwrites, and escaping paths fail the build. Filesystem
+  failures during the write phase can leave partial **temporary** build output.
+
+Configure the following script bundler to resolve `@shared` against the staged
+folder. With esbuild (Deno):
+
+```ts
+alias: { "@shared": join(Deno.cwd(), "data", "bedrock_ui", "shared") }
+```
+
+Scripts can then import `@shared/instanceddata.json` and static shared modules.
+Generated files exist during the build; source-only type checking needs its own
+layout declarations or a build-aware resolver. Put reusable declaration modules
+in `shared`, not in a resource pack. Each build starts from fresh pack inputs.
+
+The host uses CLI `--plan`: it prints a JSON bundle containing serialized
+`document`, `dependencies`, and `artifacts` (`path`, `source`, serialized `content`)
+without writing any files. Serialized payloads intentionally remain strings so
+JavaScript does not turn `1.0` into `1`. This filesystem adapter does not add I/O
+to the reusable C++ compiler library.
+
+### Cross-instance packing groups
+
+A group belongs directly inside a control's `controls` array:
+
+```jsonui
+"controls": [
+    !packgroup shared_data at(0) !pack_aggressive [
+        !use Header as header,
+        !for i in range(37) !use Cell as "cell_${i}"
+    ]
+]
+```
+
+The compiler searches deterministic alternative field orders with a bounded work
+budget. It packs compatible radix fields across instances, then allocates each
+`ItemSlot` separately. A logarithmic lower bound can terminate the search early;
+otherwise the output is the best arrangement found, not a general optimality
+claim. Fields with different update conditions never share a payload. Members
+must use collection scope and one common collection. Member `at(...)` offsets
+are invalid because the group owns allocation.
+
+Logical instance names remain usable through `!ref(cell_0.progress)` in other
+control definitions in the same document. The generated group owns the readers,
+relays decoded fields to its owning control, and consumer view bindings read that
+owner with `resolve_ancestor_scope: true`. Instantiate the owner under its declared
+name and place consumers beneath it. Do not set its group/reader controls to
+`ignored` or disable binding updates. Zero-size readers need not be hidden.
+
+`!sizeof<Type>` continues to describe the standalone structure layout, **not** a
+group member's storage footprint. Group members share the group's `start_index`;
+use each emitted field's `index`/`multiplier` for scripting. The manifest adds
+`pack_groups`, a member `pack_group` and declaration `ordinal`. Selecting any
+member with `!emitlayout` exports the entire group so all shared-slot owners are
+known. `.present` is not supported on group fields: metadata presence is shared;
+compare decoded values against their defaults when that is the intended state.
+
+Writers must batch field updates or read/modify the complete payload to preserve
+other instances sharing it. A layout hash changes when packing changes; stored
+payloads must be re-encoded using the old and new manifests rather than copied
+by old numeric slot positions.
+
+RGB24 decoding relies on the native **integer** `#item_custom_color` provider.
+Each field uses one view expression with integer division/multiplication and
+subtraction; there are no bit-by-bit comparison controls. Preview overrides for
+this source must also be integers. Floating-point consumer math belongs after
+decoding (for example a property-bag `#one: 1.0` for clip ratios).
+
+### Released rgl filter
+
+Install with `rgl add github.com/raonygamer/BedrockUICompiler/bedrock_ui@v0.1.0-alpha.1`.
+Run this filter before script bundling. Node.js 18+ is required. On Windows/Linux
+x64 the filter downloads the compiler from its pinned GitHub prerelease, verifies
+SHA-256, and caches it under `~/.cache/bedrock-ui-compiler`. Later builds work
+offline. `settings.compiler` (or `BEDROCK_UI_COMPILER`) overrides the download.
+The release also contains `bedrock_ui-filter.tar.gz` for manual installation.
+Update the filter version to move to another release; builds never silently switch
+compiler versions. Clone this repository with `--recurse-submodules` to build it.

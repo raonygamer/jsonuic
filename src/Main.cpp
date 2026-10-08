@@ -1,0 +1,118 @@
+#include "BedrockJsonUI/Compiler.hpp"
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <set>
+#include <stdexcept>
+namespace fs = std::filesystem;
+using namespace bedrock::jsonui;
+std::string read(const fs::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    if (!f)
+        throw std::runtime_error("Cannot read " + p.string());
+    return {std::istreambuf_iterator<char>(f), {}};
+}
+void write(const fs::path& p, const Json& j) {
+    if (!p.parent_path().empty())
+        fs::create_directories(p.parent_path());
+    std::ofstream f(p, std::ios::binary);
+    if (!(f << j.dump(4) << '\n'))
+        throw std::runtime_error("Cannot write " + p.string());
+}
+int main(int argc, char** argv) {
+    try {
+        if (argc < 2) {
+            std::cerr
+                << "bedrock-ui-compiler INPUT.jsonui [-o OUTPUT.json] [--layout FILE] [--metadata FILE] "
+                   "[--shared DIRECTORY] [--plan]\n";
+            return 2;
+        }
+        fs::path input = fs::weakly_canonical(argv[1]), output, layout, metadata, shared;
+        bool plan = false;
+        for (int i = 2; i < argc; ++i) {
+            std::string flag = argv[i];
+            if (flag == "--plan") {
+                plan = true;
+                continue;
+            }
+            if (++i == argc)
+                throw std::runtime_error("Missing value for " + flag);
+            if (flag == "-o")
+                output = argv[i];
+            else if (flag == "--layout")
+                layout = argv[i];
+            else if (flag == "--metadata")
+                metadata = argv[i];
+            else if (flag == "--shared")
+                shared = fs::weakly_canonical(argv[i]);
+            else
+                throw std::runtime_error("Unknown option " + flag);
+        }
+        auto resolvePath = [&](const std::string& importer, const std::string& specifier) {
+            fs::path p;
+            if (specifier.starts_with("@shared/")) {
+                if (shared.empty())
+                    throw std::runtime_error("@shared paths require --shared DIRECTORY");
+                p = fs::weakly_canonical(shared / specifier.substr(8));
+                auto relative = p.lexically_relative(shared);
+                if (relative.empty() || *relative.begin() == "..")
+                    throw std::runtime_error("Path escapes shared directory");
+            } else
+                p = fs::weakly_canonical(fs::path(importer).parent_path() / specifier);
+            return p;
+        };
+        Options options;
+        options.resolveImport = [&](const std::string& importer, const std::string& specifier) {
+            const auto path = resolvePath(importer, specifier);
+            return Source{path.string(), read(path)};
+        };
+        auto result = Compiler(options).compileText(input.string(), read(input));
+        for (auto& d : result.diagnostics)
+            std::cerr << d.source.file << ':' << d.source.begin << ':' << d.source.end << ": " << d.message
+                      << '\n';
+        if (!result.ok())
+            return 1;
+        // Build hosts own output placement. Preserve serialized JSON (including 1.0)
+        // so a JavaScript host cannot accidentally change native expression types.
+        if (plan) {
+            if (!output.empty() || !layout.empty() || !metadata.empty())
+                throw std::runtime_error("--plan cannot be combined with output options");
+            Json bundle = {{"document", result.document.dump(4)},
+                           {"dependencies", result.dependencies},
+                           {"artifacts", Json::array()}};
+            for (const auto& artifact : result.artifacts)
+                bundle["artifacts"].push_back({{"path", artifact.path},
+                                              {"source", artifact.source.file},
+                                              {"content", artifact.content.dump(4)}});
+            std::cout << bundle.dump() << '\n';
+            return 0;
+        }
+        // Resolve and validate every destination before writing any output.
+        std::vector<std::pair<fs::path, Json>> outputs;
+        if (!output.empty())
+            outputs.emplace_back(output, result.document);
+        if (!layout.empty())
+            outputs.emplace_back(layout, result.layout);
+        if (!metadata.empty())
+            outputs.emplace_back(metadata, result.metadata());
+        for (const auto& artifact : result.artifacts)
+            outputs.emplace_back(resolvePath(artifact.source.file, artifact.path), artifact.content);
+        std::set<fs::path> destinations;
+        for (const auto& [path, content] : outputs) {
+            const auto canonical = fs::weakly_canonical(path);
+            if (!destinations.insert(canonical).second)
+                throw std::runtime_error("Output destinations collide: " + canonical.string());
+            for (const auto& dependency : result.dependencies)
+                if (canonical == fs::weakly_canonical(dependency))
+                    throw std::runtime_error("Output must not overwrite source: " + canonical.string());
+        }
+        for (const auto& [path, content] : outputs)
+            write(path, content);
+        if (output.empty())
+            std::cout << result.document.dump(4) << '\n';
+        return 0;
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+}

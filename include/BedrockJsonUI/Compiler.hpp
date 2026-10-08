@@ -1,0 +1,64 @@
+#pragma once
+#include <functional>
+#include <nlohmann/json.hpp>
+#include <string>
+#include <vector>
+
+namespace bedrock::jsonui {
+using Json = nlohmann::ordered_json;
+struct SourceSpan {
+    std::string file;
+    size_t begin = 0, end = 0; // UTF-8 byte offsets; end is exclusive.
+};
+struct Diagnostic {
+    std::string message;
+    SourceSpan source;
+};
+struct Symbol {
+    std::string name, kind, detail;
+    SourceSpan source;
+};
+struct Reference {
+    SourceSpan source, definition;
+};
+struct SourceMapping {
+    std::string pointer; // RFC 6901 pointer into compiled JSON.
+    SourceSpan source;
+    std::string instance, member;
+};
+struct Artifact {
+    std::string path; // Authored destination; interpreted by the host, never written by the library.
+    Json content;
+    SourceSpan source;
+};
+struct Result {
+    Json document = Json::object();
+    Json layout = Json::object();
+    std::vector<Diagnostic> diagnostics;
+    std::vector<Symbol> symbols;
+    std::vector<Reference> references;
+    std::vector<SourceMapping> mappings;
+    std::vector<std::string> dependencies;
+    std::vector<Artifact> artifacts;
+    bool ok() const {
+        return diagnostics.empty();
+    }
+    Json metadata() const;
+};
+struct Source {
+    std::string id, text;
+};
+struct Options {
+    // The host resolves relative paths, aliases and unsaved buffers. The core performs no IO.
+    std::function<Source(const std::string& importer, const std::string& specifier)> resolveImport;
+    uint64_t payloadCapacity = 1u << 24;
+};
+class Compiler {
+public:
+    explicit Compiler(Options options = {});
+    Result compileText(const std::string& sourceId, const std::string& text) const;
+
+private:
+    Options mOptions;
+};
+} // namespace bedrock::jsonui

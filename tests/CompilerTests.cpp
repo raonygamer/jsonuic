@@ -1,0 +1,211 @@
+#include "BedrockJsonUI/Compiler.hpp"
+#include <iostream>
+#include <regex>
+#include <functional>
+#include <stdexcept>
+using namespace bedrock::jsonui;
+void require(bool ok, const char* message) {
+    if (!ok)
+        throw std::runtime_error(message);
+}
+int main() {
+    try {
+        Compiler compiler;
+        auto plain = compiler.compileText(
+            "plain", R"jx({"namespace":"plain","x":{"value":1.0,"text":"!ref(a.b)"}})jx");
+        require(plain.ok() && plain.document["x"]["value"].is_number_float(),
+                "Plain JSON preserves float types");
+        auto source =
+            R"(!structure Liquid { type: radix<0,15>; amount: radix<0,6075>; offset: radix<0,64>; click: ItemSlot; }
+        {"namespace":"test", "main":{"type":"panel", "controls":[ !use Liquid as liquid at(15); {"fill":{"type":"image","clip_ratio":!expr(1.0 - (!ref(liquid.amount) / 6075))}} ]}})";
+        auto result = compiler.compileText("test", source);
+        if (!result.ok())
+            throw std::runtime_error(result.diagnostics.front().message);
+        require(result.layout["structures"]["Liquid"]["slot_count"] == 2, "Sequential radix packing");
+        require(result.layout["instances"]["main/liquid"]["fields"]["click"]["index"] == 16,
+                "Item slot offset");
+        require(result.layout["structures"]["Liquid"]["fields"]["offset"]["multiplier"] == 97216,
+                "Mixed radix multiplier");
+        require(result.references.size() == 2 && !result.mappings.empty(), "Metadata");
+        require(result.document.dump().find("__jx\"") == std::string::npos,
+                "No compiler directives in output");
+        // Native UIEval loses adjacent closing groups; check the entire generated
+        // decoder, including radix remainders and consumer expressions.
+        std::function<void(const nlohmann::ordered_json&)> checkGroups = [&](const nlohmann::ordered_json& node) {
+            if (node.is_object() && node.value("binding_type", "") == "view") {
+                auto expression = node.at("source_property_name").get<std::string>();
+                require(!std::regex_search(expression, std::regex(R"(\)\s*\))")),
+                        "Generated expressions separate closing groups for native UIEval");
+            }
+            if (node.is_structured()) for (const auto& child : node) checkGroups(child);
+        };
+        checkGroups(result.document);
+        auto aggressive = compiler.compileText(
+            "a", "!structure A { a: radix<0,15>; item: ItemSlot; b: radix<0,63>; } !pack_aggressive;");
+        require(aggressive.ok() && aggressive.layout["structures"]["A"]["slot_count"] == 2,
+                "Aggressive packing");
+        auto sequential =
+            compiler.compileText("a", "!structure A { a: radix<0,15>; item: ItemSlot; b: radix<0,63>; }");
+        require(sequential.ok() && sequential.layout["structures"]["A"]["slot_count"] == 3,
+                "Item breaks sequential packing");
+        auto bad = compiler.compileText("bad", "\n!structure A { a: radix<5,2>; }");
+        require(!bad.ok() && bad.diagnostics[0].source.begin > 1, "Located diagnostic");
+        Options options;
+        options.resolveImport = [](const std::string&, const std::string& specifier) {
+            return Source{specifier, "!export structure Shared { n: radix<0,3>; }"};
+        };
+        auto imported = Compiler(options).compileText(
+            "entry", "!import { Shared } from \"@shared/data.jsonui\"; "
+                     "{\"namespace\":\"x\",\"main\":{\"controls\":[!use Shared as data;]}}");
+        require(imported.ok() && imported.dependencies.size() == 2, "Host-resolved imports");
+        auto offsets = compiler.compileText("offsets", R"jx(
+            !structure A { value: radix<0,15>; item: ItemSlot; }
+            {"namespace":"x","main":{"controls":[
+                !use A as first at(15);
+                !use A as second at(!offsetof<first> + !sizeof<A> * 2);
+            ]}}
+        )jx");
+        require(offsets.ok() && offsets.layout["instances"]["main/second"]["start_index"] == 19,
+                "sizeof/offsetof allocation arithmetic");
+        auto loops = compiler.compileText("loops", R"jx(
+            !structure A { value: radix<0,15>; item: ItemSlot; }
+            {"namespace":"x","main":{"controls":[
+                !for i in range(3) !use A as "item_${i}" at(10 + i * !sizeof<A>);
+            ]}}
+        )jx");
+        require(loops.ok() && loops.layout["instances"]["main/item_2"]["start_index"] == 14,
+                "Loop allocation and interpolation");
+        auto literal = compiler.compileText("literal", R"jx({"main":{"__jx":"ref","member":"unchanged"}})jx");
+        require(literal.ok() && literal.document["main"]["__jx"] == "ref",
+                "Ordinary JSON is not an internal syntax node");
+        auto invalidExpression = compiler.compileText("invalid", R"jx({"main":{"size":!expr(1 +)}})jx");
+        require(!invalidExpression.ok() && invalidExpression.diagnostics.front().source.begin > 0,
+                "Malformed runtime expression is located");
+        auto vector = compiler.compileText("vector", R"jx({"main":{"size":[!expr(1.0/2.0),16]}})jx");
+        require(vector.ok() && vector.document["main"]["size"][0].is_string() &&
+                    vector.document["main"].contains("bindings"),
+                "Expressions in vector properties bind on their control");
+        auto incompatible = compiler.compileText(
+            "conditions", "!structure A { a: radix<0,15>, condition(once); b: radix<0,15>; }");
+        require(incompatible.ok() && incompatible.layout["structures"]["A"]["slot_count"] == 2,
+                "Incompatible sources do not share slots");
+        auto overflow =
+            compiler.compileText("capacity", "!structure A { a: radix<0,16777215>; b: radix<0,1>; }");
+        require(overflow.ok() && overflow.layout["structures"]["A"]["slot_count"] == 2,
+                "Payload capacity starts another slot");
+        auto overlap = compiler.compileText(
+            "overlap",
+            R"jx(!structure A { a: ItemSlot; } {"main":{"controls":[!use A as a at(0); !use A as b at(0);]}})jx");
+        require(!overlap.ok(), "Overlapping addresses are rejected");
+        auto zero = compiler.compileText(
+            "zero", R"jx(!structure A { a: ItemSlot; } {"main":{"controls":[!use A at(1/0);]}})jx");
+        require(!zero.ok() && zero.diagnostics[0].message.find("Division by zero") != std::string::npos,
+                "Allocation division by zero");
+        Options cycle;
+        cycle.resolveImport = [](const std::string&, const std::string&) {
+            return Source{"cycle", "!import { A } from \"cycle\";"};
+        };
+        auto cyclic = Compiler(cycle).compileText("cycle", "!import { A } from \"cycle\";");
+        require(!cyclic.ok(), "Import cycle is rejected");
+        require(compiler.compileText("test", source).layout == result.layout,
+                "Deterministic layout fingerprint");
+        auto emitted = compiler.compileText("emitted", R"jx(
+            !structure Data { count: radix<0,15>; click: ItemSlot; }
+            {"namespace":"test","main":{"controls":[
+                !use Data as first at(15);
+                {"container":{"type":"panel","controls":[!use Data as nested;]}}
+            ]}}
+            !emitlayout(first, container/nested) to "@shared/instanceddata.json";
+        )jx");
+        require(emitted.ok() && emitted.artifacts.size() == 1, "Layout emission returns a pure artifact");
+        require(emitted.artifacts[0].path == "@shared/instanceddata.json",
+                "Host owns destination resolution");
+        const auto& emittedInstances = emitted.artifacts[0].content["instances"];
+        require(emittedInstances.contains("main/container/nested") &&
+                    emittedInstances["main/container/nested"]["start_index"] == 17,
+                "Nested instance has its actual control path and allocation");
+        require(emitted.metadata()["artifacts"].size() == 1, "Editor receives emitted layout metadata");
+        auto missing = compiler.compileText("missing", R"jx(
+            !emitlayout(unknown) to "@shared/data.json";
+            {"namespace":"x"}
+        )jx");
+        require(!missing.ok() && missing.artifacts.empty() && missing.diagnostics[0].source.begin > 0,
+                "Unknown emitted selector is diagnosed at its source");
+        auto ambiguous = compiler.compileText("ambiguous", R"jx(
+            !structure Data { n: radix<0,1>; }
+            {"a":{"controls":[!use Data as data;]},"b":{"controls":[!use Data as data;]}}
+            !emitlayout(data) to "data.json";
+        )jx");
+        require(!ambiguous.ok() && ambiguous.diagnostics[0].message.find("Ambiguous") != std::string::npos,
+                "Ambiguous selector requires full path");
+        auto selected = compiler.compileText("selected", R"jx(
+            !structure Data { n: radix<0,1>; }
+            {"a":{"controls":[!use Data as data;]},"b":{"controls":[!use Data as data;]}}
+            !emitlayout(a/data) to "data.json";
+        )jx");
+        require(selected.ok() && selected.artifacts[0].content["instances"].size() == 1,
+                "Emit only selected instances");
+        Options constOptions;
+        constOptions.resolveImport = [](const std::string&, const std::string&) {
+            return Source{"shared", "!export const COUNT = 3; !export structure Cell { item: ItemSlot; progress: radix<0,31>; state: radix<0,1>; }"};
+        };
+        auto cells = Compiler(constOptions).compileText("cells", R"jx(
+            !import { COUNT, Cell } from "@shared/protocol.jsonui";
+            {"namespace":"test", "grid":{"controls":[
+                !for i in range(COUNT) {"cell_${i}":{"controls":[
+                    !use Cell as "data_${i}" at(59 + i * !sizeof<Cell>);
+                    {"image":{"visible":!ref("data_${i}".progress.present),
+                        "property_bag":{"#progress":!ref("data_${i}".progress)},
+                        "$index":!ref("data_${i}".item),
+                        "grid_position":[!expr(i - (i / 2) * 2), !expr(i / 2)],
+                        "size":[!sizeof<Cell>, !expr(!offsetof<"data_${i}"> + 1)]}}
+                ]}}
+            ]}}
+            !emitlayout(grid) to "@shared/layout.json";
+        )jx");
+        require(cells.ok(), "Shared constants and static grid arithmetic compile");
+        require(cells.artifacts[0].content["instances"].size() == 3, "Subtree emission includes every allocated instance");
+        require(cells.artifacts[0].content["constants"]["COUNT"] == 3, "Constants accompany generated layout");
+        const auto& cell = cells.document["grid"]["controls"][2]["cell_2"]["controls"][1]["image"];
+        require(cell["$index"] == 63 && cell["grid_position"] == Json::array({0,1}) && cell["size"] == Json::array({2,64}), "Construction properties are literal integers");
+        require(cell["property_bag"]["#progress"] == 0 && !cell["property_bag"].contains("bindings"), "Bag refs bind on owner, not inside the bag");
+        bool hasBagTarget = false, hasPresence = false;
+        for (const auto& b : cell["bindings"]) {
+            hasBagTarget |= b["target_property_name"] == "#progress";
+            hasPresence |= b["source_property_name"].get<std::string>().find("#jx_item = -1") != std::string::npos && b["target_property_name"] == "#visible";
+        }
+        require(hasBagTarget && hasPresence, "Bag relay and item presence are generated");
+        auto badArithmetic = compiler.compileText("bad", R"jx({"x":{"size":!expr(1 / 0)}})jx");
+        require(!badArithmetic.ok(), "Static divide-by-zero is a compile diagnostic");
+
+        const std::string groupedSource = R"jx(
+            !structure Cell { progress: radix<0,16>; state: radix<0,1>; item: ItemSlot; }
+            {"namespace":"test", "consumer":{"type":"panel","alpha":!ref(cell_0.progress)},
+             "root":{"type":"panel","controls":[
+                !packgroup shared at(10) !pack_aggressive [
+                    !for i in range(8) !use Cell as "cell_${i}"
+                ], {"child@test.consumer":{}}
+             ]}}
+             !emitlayout(root/shared/cell_0) to "layout.json";
+        )jx";
+        auto grouped = compiler.compileText("grouped", groupedSource);
+        require(grouped.ok(), "Cross-instance group compiles");
+        require(grouped.document == compiler.compileText("grouped", groupedSource).document, "Free-order packing is deterministic");
+        const auto& groupLayout = grouped.artifacts[0].content;
+        require(groupLayout["instances"].size() == 8, "Partial layout selection includes all shared-slot owners");
+        const auto& group = groupLayout["pack_groups"].begin().value();
+        require(group["data_slot_count"] == 2 && group["slot_count"] == 10, "Eight cells pack into two payloads plus eight items");
+        require(grouped.document["consumer"]["bindings"][0]["resolve_ancestor_scope"] == true, "Reusable consumer reads owning ancestor");
+        require(grouped.document["consumer"]["bindings"][0]["source_control_name"] == "root", "Stable owner name in view binding");
+        require(!compiler.compileText("bad", R"jx(!structure C { n: radix<0,1>; }
+            {"root":{"controls":[!packgroup data !pack_aggressive [!use C as a at(0)]]}})jx").ok(), "Reject member offsets owned by group");
+        require(!compiler.compileText("bad", R"jx(!structure C { n: radix<0,1>; }
+            {"root":{"controls":[!packgroup data !pack_aggressive [!use C as a, !use C as a]]}})jx").ok(), "Reject duplicate logical instance names");
+        require(!compiler.compileText("bad", R"jx(!structure C { n: radix<0,1>; }
+            {"root":{"controls":[!packgroup data !pack_aggressive [!use C as a], !use C as b at(0)]}})jx").ok(), "Reject standalone overlap with group");
+        std::cout << "Compiler tests passed\n";
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+}

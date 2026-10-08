@@ -1,0 +1,31 @@
+!import { ReservoirLiquid } from "@shared/reservoir.jsonui";
+
+{
+    "namespace": "reservoir_example",
+    "main": {
+        "type": "panel",
+        "controls": [
+            !use ReservoirLiquid as liquid at(15);
+            {
+                "amount": {
+                    "type": "label",
+                    "offset": [0, -20],
+                    "text": !expr("Amount: " + !ref(liquid.amount))
+                }
+            },
+            {
+                "fill": {
+                    "type": "image",
+                    "texture": "textures/ui/white",
+                    "size": [4, 16],
+                    "offset": [24, 0],
+                    "keep_ratio": false,
+                    "clip_direction": "down",
+                    "clip_ratio": !expr(1.0 - !ref(liquid.amount) / 6075.0)
+                }
+            }
+        ]
+    }
+}
+
+!emitlayout(main/liquid) to "@shared/instanceddata.json";

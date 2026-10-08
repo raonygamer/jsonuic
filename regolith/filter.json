@@ -1,0 +1,4 @@
+{
+    "description": "Compile Bedrock .jsonui sources and stage shared layout manifests for scripts.",
+    "filters": [{ "runWith": "nodejs", "script": "index.cjs" }]
+}

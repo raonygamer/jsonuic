@@ -1,0 +1,6 @@
+!export structure ReservoirLiquid {
+    type: radix<0, 15>;
+    amount: radix<0, 6075>;
+    offset: radix<0, 64>;
+    click: ItemSlot;
+} !collection("container_items");

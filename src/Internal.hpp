@@ -1,0 +1,67 @@
+#pragma once
+#include "BedrockJsonUI/Compiler.hpp"
+#include <map>
+#include <set>
+#include <stdexcept>
+namespace bedrock::jsonui::detail {
+struct Failure : std::runtime_error {
+    SourceSpan span;
+    Failure(std::string message, SourceSpan source) : std::runtime_error(message), span(std::move(source)) {}
+};
+struct Token {
+    std::string text;
+    SourceSpan span;
+};
+struct Field {
+    std::string name, kind, collection, scope = "collection", condition = "always";
+    int64_t min = 0, max = 0;
+    uint64_t radix = 1, multiplier = 1, slot = 0;
+    SourceSpan source;
+};
+struct Structure {
+    std::string name, collection = "container_items";
+    std::vector<Field> fields;
+    SourceSpan source;
+    bool exported = false, aggressive = false;
+    uint64_t slots = 0;
+};
+struct LayoutSelection {
+    std::string control;
+    SourceSpan source;
+};
+struct LayoutEmission {
+    std::vector<LayoutSelection> selections;
+    std::string destination;
+    SourceSpan source;
+};
+struct Constant {
+    int64_t value;
+    SourceSpan source;
+    bool exported;
+};
+struct Module {
+    std::map<std::string, Constant> constants;
+    std::map<std::string, Structure> structures;
+    Json document = Json::object();
+    std::set<std::string> directives; // Provenance distinguishes syntax nodes from ordinary JSON objects.
+    std::vector<LayoutEmission> emissions;
+};
+struct Context {
+    Options options;
+    Result result;
+    std::map<std::string, Module> modules;
+    std::set<std::string> loading;
+    std::map<std::string, SourceSpan> instanceSources;
+    Module load(const std::string& file, const std::string& text);
+};
+std::string pointerKey(std::string s);
+Json spanJson(const SourceSpan& span);
+SourceSpan getSpan(const Json& value);
+std::vector<Token> lex(const std::string& file, const std::string& text);
+void pack(Structure& structure, uint64_t capacity);
+void packFree(Structure& structure, uint64_t capacity);
+void lower(Context& context, Module& module);
+void emitLayouts(Context& context, const Module& module);
+void fingerprint(Json& layout);
+std::string controlPath(const std::string& pointer);
+} // namespace bedrock::jsonui::detail
