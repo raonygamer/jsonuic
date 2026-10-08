@@ -292,7 +292,7 @@ decoding (for example a property-bag `#one: 1.0` for clip ratios).
 
 ### Released rgl filter
 
-Install with `rgl add github.com/raonygamer/BedrockUICompiler/bedrock_ui@v0.1.0-alpha.2`.
+Install with `rgl add github.com/raonygamer/BedrockUICompiler/bedrock_ui@v0.1.0-alpha.3`.
 Run this filter before script bundling. Node.js 18+ and an authenticated GitHub CLI (`gh auth login`) are required.
 The private repository must be accessible to that account. On Windows/Linux
 x64 the filter downloads the compiler from its pinned GitHub prerelease, verifies
@@ -301,3 +301,7 @@ offline. `settings.compiler` (or `BEDROCK_UI_COMPILER`) overrides the download.
 The release also contains `bedrock_ui-filter.tar.gz` for manual installation.
 Update the filter version to move to another release; builds never silently switch
 compiler versions. Clone this repository with `--recurse-submodules` to build it.
+
+Generated JSON is compact by default in the filter. Set `settings.compact` to
+`false` for indented output. The CLI offers `--compact`. Serialization stays in
+C++ to preserve floating-point literals such as `1.0`; strings are unchanged.

@@ -12,11 +12,11 @@ std::string read(const fs::path& p) {
         throw std::runtime_error("Cannot read " + p.string());
     return {std::istreambuf_iterator<char>(f), {}};
 }
-void write(const fs::path& p, const Json& j) {
+void write(const fs::path& p, const Json& j, int indent) {
     if (!p.parent_path().empty())
         fs::create_directories(p.parent_path());
     std::ofstream f(p, std::ios::binary);
-    if (!(f << j.dump(4) << '\n'))
+    if (!(f << j.dump(indent) << '\n'))
         throw std::runtime_error("Cannot write " + p.string());
 }
 int main(int argc, char** argv) {
@@ -24,13 +24,15 @@ int main(int argc, char** argv) {
         if (argc < 2) {
             std::cerr
                 << "bedrock-ui-compiler INPUT.jsonui [-o OUTPUT.json] [--layout FILE] [--metadata FILE] "
-                   "[--shared DIRECTORY] [--plan]\n";
+                   "[--shared DIRECTORY] [--plan] [--compact]\n";
             return 2;
         }
         fs::path input = fs::weakly_canonical(argv[1]), output, layout, metadata, shared;
         bool plan = false;
+        int indent = 4;
         for (int i = 2; i < argc; ++i) {
             std::string flag = argv[i];
+            if (flag == "--compact") { indent = -1; continue; }
             if (flag == "--plan") {
                 plan = true;
                 continue;
@@ -77,13 +79,13 @@ int main(int argc, char** argv) {
         if (plan) {
             if (!output.empty() || !layout.empty() || !metadata.empty())
                 throw std::runtime_error("--plan cannot be combined with output options");
-            Json bundle = {{"document", result.document.dump(4)},
+            Json bundle = {{"document", result.document.dump(indent)},
                            {"dependencies", result.dependencies},
                            {"artifacts", Json::array()}};
             for (const auto& artifact : result.artifacts)
                 bundle["artifacts"].push_back({{"path", artifact.path},
                                               {"source", artifact.source.file},
-                                              {"content", artifact.content.dump(4)}});
+                                              {"content", artifact.content.dump(indent)}});
             std::cout << bundle.dump() << '\n';
             return 0;
         }
@@ -107,9 +109,9 @@ int main(int argc, char** argv) {
                     throw std::runtime_error("Output must not overwrite source: " + canonical.string());
         }
         for (const auto& [path, content] : outputs)
-            write(path, content);
+            write(path, content, indent);
         if (output.empty())
-            std::cout << result.document.dump(4) << '\n';
+            std::cout << result.document.dump(indent) << '\n';
         return 0;
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

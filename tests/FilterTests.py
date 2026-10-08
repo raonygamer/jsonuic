@@ -25,8 +25,8 @@ class FilterTests(unittest.TestCase):
         self.output = self.source.with_suffix('.json')
         self.manifest = self.work / 'data/bedrock_ui/shared/instanceddata.json'
 
-    def run_filter(self):
-        return subprocess.run(['node', str(FILTER), json.dumps({'compiler': COMPILER})],
+    def run_filter(self, **settings):
+        return subprocess.run(['node', str(FILTER), json.dumps({'compiler': COMPILER, **settings})],
             cwd=self.work, env={**os.environ, 'ROOT_DIR': str(self.project)}, capture_output=True, text=True)
 
     def test_compile_stage_register_and_preserve_sources(self):
@@ -40,6 +40,26 @@ class FilterTests(unittest.TestCase):
         self.assertIn('1.0', self.output.read_text())
         self.assertEqual(json.loads((self.work / 'RP/ui/_ui_defs.json').read_text())['ui_defs'], ['ui/reservoir.json'])
         self.assertTrue(json.loads(self.manifest.read_text())['instances'])
+
+    def test_compact_default_preserves_strings_and_float_literals(self):
+        result = self.run_filter()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        compact = self.output.read_text()
+        self.assertEqual(len(compact.splitlines()), 1)
+        self.assertIn('1.0', compact)
+        document = json.loads(compact)
+        self.output.unlink()
+        self.source.write_text((self.project / 'packs/RP/ui/reservoir.jsonui').read_text())
+        result = self.run_filter(compact=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        pretty = self.output.read_text()
+        self.assertGreater(len(pretty.splitlines()), 1)
+        self.assertEqual(json.loads(pretty), document)
+        self.assertLess(len(compact), len(pretty))
+
+    def test_invalid_compact_setting_is_rejected(self):
+        self.assertNotEqual(self.run_filter(compact='false').returncode, 0)
+        self.assertFalse(self.output.exists())
 
     def test_compile_error_writes_nothing(self):
         (self.work / 'RP/ui/broken.jsonui').write_text('{ invalid')

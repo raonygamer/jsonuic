@@ -24,8 +24,11 @@ function write(file, content) {
 async function run() {
     const settings = JSON.parse(process.argv[2] || '{}');
     for (const key of Object.keys(settings)) {
-        if (!['compiler', 'shared', 'register'].includes(key)) throw new Error(`Unknown setting: ${key}`);
+        if (!['compiler', 'shared', 'register', 'compact'].includes(key)) throw new Error(`Unknown setting: ${key}`);
     }
+    if (settings.compact !== undefined && typeof settings.compact !== 'boolean')
+        throw new Error('compact must be a boolean');
+    const compact = settings.compact !== false;
     if (settings.register !== undefined && typeof settings.register !== 'boolean')
         throw new Error('register must be a boolean');
     if (!process.env.ROOT_DIR) throw new Error('Run this filter through rgl/Regolith (ROOT_DIR is required).');
@@ -49,7 +52,7 @@ async function run() {
         if (fs.existsSync(sharedSource)) fs.cpSync(sharedSource, shared, { recursive: true });
         else fs.mkdirSync(shared);
         const compile = file => {
-            const result = spawnSync(compiler, [file, '--shared', shared, '--plan'], {
+            const result = spawnSync(compiler, [file, '--shared', shared, '--plan', ...(compact ? ['--compact'] : [])], {
                 encoding: 'utf8', maxBuffer: 128 * 1024 * 1024
             });
             if (result.error) throw result.error;
@@ -119,7 +122,7 @@ async function run() {
         fs.rmSync(sharedOutput, { recursive: true, force: true });
         fs.mkdirSync(path.dirname(sharedOutput), { recursive: true });
         fs.cpSync(shared, sharedOutput, { recursive: true });
-        if (definitions) write(defsPath, JSON.stringify(definitions, null, 4) + '\n');
+        if (definitions) write(defsPath, JSON.stringify(definitions, null, compact ? undefined : 4) + '\n');
         for (const file of inputs) fs.unlinkSync(file);
         console.log(`Compiled ${registered.length} UI document(s); shared files staged in data/bedrock_ui/shared.`);
     } finally {
