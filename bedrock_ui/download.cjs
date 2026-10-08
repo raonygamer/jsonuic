@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
+const { execFileSync } = require('node:child_process');
 const release = require('./compiler-release.json');
 module.exports = async function compilerDownload() {
   if (process.arch !== 'x64' || !['linux', 'win32'].includes(process.platform))
@@ -15,11 +16,14 @@ module.exports = async function compilerDownload() {
     const actual = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
     if (actual === fs.readFileSync(checksum, 'utf8').trim()) return file;
   }
-  const base = `https://github.com/${release.repository}/releases/download/${release.tag}/`;
-  async function get(asset) {
-    const response = await fetch(base + asset, { signal: AbortSignal.timeout(120000) });
-    if (!response.ok) throw new Error(`Compiler download failed (${response.status}): ${asset}`);
-    return Buffer.from(await response.arrayBuffer());
+  function get(asset) {
+    try {
+      return execFileSync('gh', ['release', 'download', release.tag, '--repo', release.repository,
+        '--pattern', asset, '--output', '-'], { maxBuffer: 64 * 1024 * 1024, timeout: 120000,
+        stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch {
+      throw new Error(`Could not download ${asset} with gh. Install GitHub CLI, run gh auth login, and ensure access to ${release.repository}.`);
+    }
   }
   const sums = (await get('SHA256SUMS')).toString('utf8');
   const entry = sums.split('\n').find(line => line.trim().split(/\s+/)[1] === name);

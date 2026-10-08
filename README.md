@@ -292,8 +292,9 @@ decoding (for example a property-bag `#one: 1.0` for clip ratios).
 
 ### Released rgl filter
 
-Install with `rgl add github.com/raonygamer/BedrockUICompiler/bedrock_ui@v0.1.0-alpha.1`.
-Run this filter before script bundling. Node.js 18+ is required. On Windows/Linux
+Install with `rgl add github.com/raonygamer/BedrockUICompiler/bedrock_ui@v0.1.0-alpha.2`.
+Run this filter before script bundling. Node.js 18+ and an authenticated GitHub CLI (`gh auth login`) are required.
+The private repository must be accessible to that account. On Windows/Linux
 x64 the filter downloads the compiler from its pinned GitHub prerelease, verifies
 SHA-256, and caches it under `~/.cache/bedrock-ui-compiler`. Later builds work
 offline. `settings.compiler` (or `BEDROCK_UI_COMPILER`) overrides the download.
