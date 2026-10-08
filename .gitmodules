@@ -1,3 +1,6 @@
 [submodule "vendor/json"]
 	path = vendor/json
 	url = https://github.com/nlohmann/json.git
+[submodule "vendor/brarchive-rs"]
+	path = vendor/brarchive-rs
+	url = https://github.com/bedrock-crustaceans/brarchive.git

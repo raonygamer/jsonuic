@@ -46,3 +46,23 @@ with tempfile.TemporaryDirectory(prefix="bedrock-ui-compiler-cli-") as directory
     assert not (root / "escape.json").exists()
     assert output.read_text() == original_output
     print("CLI layout artifact tests passed")
+
+# Packed entry points and relative imports are resolved without extracting files.
+import struct
+with tempfile.TemporaryDirectory(prefix="jsonui-packed-cli-") as temp:
+    root = pathlib.Path(temp).resolve()
+    archive_dir = root / "__brarchive"
+    archive_dir.mkdir()
+    entries = [("main.jsonui", '!import { Data } from "types.jsonui"; {"namespace":"packed","main":{"controls":[!use Data as data;]}}'),
+               ("types.jsonui", "!export structure Data { value: radix<0, 10>; }")]
+    table, payload = b"", b""
+    for name, text in entries:
+        name, data = name.encode(), text.encode()
+        table += struct.pack("<B247sII", len(name), name, len(payload), len(data))
+        payload += data
+    (archive_dir / "ui.brarchive").write_bytes(struct.pack("<QII", 0x267052A0B125277D, len(entries), 1) + table + payload)
+    run = subprocess.run([str(compiler), str(root / "ui/main.jsonui"), "--plan"], check=True, capture_output=True, text=True)
+    bundle = json.loads(run.stdout)
+    assert json.loads(bundle["document"])["namespace"] == "packed"
+    assert not (root / "ui").exists()
+    print("Packed CLI input/import tests passed")

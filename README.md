@@ -6,10 +6,11 @@ Emits ordinary Bedrock JSON, a layout manifest, and editor metadata.
 
 ## Build
 
-Requires CMake 3.24+, C++20 and nlohmann/json 3.10+ (CMake package, or an existing
+Requires CMake 3.24+, C++20, Rust/Cargo (stable) for archive-enabled host builds, and nlohmann/json 3.10+ (CMake package, or an existing
 `nlohmann_json::nlohmann_json` target when embedded).
 
 ```sh
+git submodule update --init --recursive
 cmake -S . -B build
 cmake --build build
 ctest --test-dir build --output-on-failure
@@ -305,3 +306,31 @@ compiler versions. Clone this repository with `--recurse-submodules` to build it
 Generated JSON is compact by default in the filter. Set `settings.compact` to
 `false` for indented output. The CLI offers `--compact`. Serialization stays in
 C++ to preserve floating-point literals such as `1.0`; strings are unchanged.
+
+## Packed resource files
+
+`BedrockUICompiler::PackFiles` is a separate host IO library backed by the pinned
+`vendor/brarchive-rs` submodule. The compiler core remains pure: `compileText`
+still receives source text and a host import resolver. Core-only builds can set
+`JSONUI_COMPILER_BUILD_CLI=OFF` and `JSONUI_COMPILER_BUILD_PACK_IO=OFF` to omit Rust.
+
+The CLI accepts normal logical paths such as `pack/ui/main.jsonui`, even when
+the entry lives in `pack/__brarchive/ui.brarchive`. Relative imports use the
+same reader. `PackFiles::list(pack, "ui")` merges loose and archived entries,
+including nested directory archives. Loose files take precedence; more specific
+directory archives take precedence over a parent archive. Archive entries are
+read-only; no extraction into the resource pack occurs. Duplicate entry names
+use the first entry. These precedence rules are tool policy, not a claim of
+verified native-game precedence.
+
+Archive contents are cached across reads with timestamp/size invalidation and
+a bounded cache (128 MiB payload budget; one larger active archive can exceed
+that budget). Input and decoded data are limited to 512 MiB per archive. Bad
+tables, offsets, versions and unsafe entry names produce errors. Payloads remain
+raw bytes: reading an archive does **not** decode compiled MCB content.
+
+Rust is statically linked, so distributed executables need no Cargo or Rust
+runtime installation. For cross-compilation, set `BEDROCK_ARCHIVE_RUST_TARGET`
+and install that target and its native linker. Windows/MSVC and Linux release
+builds use the same C ABI; Rust never frees memory allocated by C++ or unwinds
+through C++ frames. See `archive/THIRD_PARTY.md` for dependency notices.

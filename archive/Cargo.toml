@@ -1,0 +1,14 @@
+[package]
+name = "bedrock_archive_bridge"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+brarchive = { path = "../vendor/brarchive-rs/crates/lib" }
+
+[profile.release]
+panic = "unwind"

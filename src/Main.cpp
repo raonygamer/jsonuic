@@ -1,4 +1,5 @@
 #include "BedrockJsonUI/Compiler.hpp"
+#include "BedrockJsonUI/PackFiles.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -7,10 +8,7 @@
 namespace fs = std::filesystem;
 using namespace bedrock::jsonui;
 std::string read(const fs::path& p) {
-    std::ifstream f(p, std::ios::binary);
-    if (!f)
-        throw std::runtime_error("Cannot read " + p.string());
-    return {std::istreambuf_iterator<char>(f), {}};
+    return PackFiles::read(p);
 }
 void write(const fs::path& p, const Json& j, int indent) {
     if (!p.parent_path().empty())
@@ -102,10 +100,12 @@ int main(int argc, char** argv) {
         std::set<fs::path> destinations;
         for (const auto& [path, content] : outputs) {
             const auto canonical = fs::weakly_canonical(path);
+            if (PackFiles::archived(canonical))
+                throw std::runtime_error("Output must not overwrite archive entry: " + canonical.string());
             if (!destinations.insert(canonical).second)
                 throw std::runtime_error("Output destinations collide: " + canonical.string());
             for (const auto& dependency : result.dependencies)
-                if (canonical == fs::weakly_canonical(dependency))
+                if (canonical == fs::weakly_canonical(dependency) || canonical == PackFiles::backingFile(dependency))
                     throw std::runtime_error("Output must not overwrite source: " + canonical.string());
         }
         for (const auto& [path, content] : outputs)
