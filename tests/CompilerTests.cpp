@@ -29,6 +29,68 @@ int main() {
         require(result.references.size() == 2 && !result.mappings.empty(), "Metadata");
         require(result.document.dump().find("__jx\"") == std::string::npos,
                 "No compiler directives in output");
+
+        const auto templateSource = R"jx(
+        !structure Liquid { type: radix<0,15>; }
+        {"namespace":"templated",
+          !template<integer GeneratorIndex>
+          "base":{"type":"image","$index":GeneratorIndex,
+                  "visible":!ref(liquids[GeneratorIndex].type)},
+          !template<integer Index>
+          "derived@base<Index>":{"alpha":0.5},
+          !template<>
+          "empty":{"type":"panel"},
+          "main":{"type":"panel","controls":[
+            !packgroup data !pack_aggressive [ !use in range(2) Liquid as liquids[] ];
+            !for i in range(2) {"control_<i>@derived<i>":{}},
+            {"same@derived<0>":{}},
+            {"zero@empty<>":{}}
+          ]}
+        })jx";
+        auto templated = compiler.compileText("templates", templateSource);
+        if (!templated.ok()) throw std::runtime_error(templated.diagnostics.front().message);
+        require(templated.document.dump().find("!template") == std::string::npos,
+                "Templates are compile-time declarations");
+        const auto& controls = templated.document["main"]["controls"];
+        require(controls.size() == 5 && controls[1].begin().key().starts_with("control_0@derived__jx_template_"),
+                "Only base after @ is specialized; authored control name is preserved");
+        require(controls[1].begin().key().substr(controls[1].begin().key().find('@')) ==
+                controls[3].begin().key().substr(controls[3].begin().key().find('@')),
+                "Identical template arguments reuse a specialization");
+        require(templated.layout["instances"].contains("main/data/liquids_0") &&
+                templated.layout["instances"].contains("main/data/liquids_1"),
+                "Indexed use emits existing compatible logical instance names");
+        int bases = 0;
+        for (auto it = templated.document.begin(); it != templated.document.end(); ++it)
+            if (it.key().starts_with("base__jx_template_")) {
+                require(it.value()["$index"] == bases, "Nested template parameters are propagated");
+                require(it.value().contains("bindings"), "Indexed references lower into native bindings");
+                ++bases;
+            }
+        require(bases == 2, "Each distinct argument produces one specialized base");
+        auto forwardTemplate = compiler.compileText("forward-template", R"jx({"namespace":"t",
+            "main":{"controls":[{"control@base<3>":{}}]},
+            !template<integer Index> "base":{"type":"panel","$index":Index}})jx");
+        require(forwardTemplate.ok(), "Template declarations support forward references");
+        require(!compiler.compileText("arity", R"jx({"namespace":"t",
+            !template<integer I> "base":{},"main":{"controls":[{"c@base<>":{}}]}})jx").ok(),
+                "Template arity mismatches are rejected");
+        require(!compiler.compileText("typed", R"jx({"namespace":"t",
+            !template<integer I> "base":{},"main":{"controls":[{"c@base<1.5>":{}}]}})jx").ok(),
+                "Integer template parameters reject fractional arguments");
+        require(!compiler.compileText("recursive", R"jx({"namespace":"t",
+            !template<integer I> "base":{"controls":[{"c@base<I>":{}}]},
+            "main":{"controls":[{"c@base<0>":{}}]}})jx").ok(), "Recursive specialization is bounded");
+        auto ranged = compiler.compileText("ranged-use", R"jx(!structure S { value: radix<0,3>; }
+            {"namespace":"t","main":{"controls":[!use in range(2,6,2) S as slots[] at(10);
+                {"read":{"alpha":!ref(slots[4].value)}},
+                !use in range(0) S as empty[]]}})jx");
+        require(ranged.ok() && ranged.layout["instances"]["main/slots_2"]["start_index"] == 10 &&
+                ranged.layout["instances"]["main/slots_4"]["start_index"] == 11,
+                "Ranged use supports stepped indices, explicit allocation and empty ranges");
+        require(!compiler.compileText("duplicate-array", R"jx(!structure S { value: radix<0,3>; }
+            {"namespace":"t","main":{"controls":[!use in range(1) S as slots[]; !use S as slots_0]}})jx").ok(),
+                "Indexed arrays cannot silently collide with existing logical instance names");
         // Native UIEval loses adjacent closing groups; check the entire generated
         // decoder, including radix remainders and consumer expressions.
         std::function<void(const nlohmann::ordered_json&)> checkGroups = [&](const nlohmann::ordered_json& node) {

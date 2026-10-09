@@ -16,6 +16,27 @@ private:
     Module module;
     std::map<std::string, int64_t> constants;
     size_t expandedValues = 0;
+    struct ControlTemplate {
+        std::string key;
+        std::vector<Token> parameters;
+        std::map<std::string, int64_t> constants;
+        size_t body = 0, end = 0;
+        SourceSpan source;
+        SourceSpan keySource;
+    };
+    std::map<std::string, ControlTemplate> templates;
+    std::map<size_t, size_t> templateEnds;
+    std::map<std::string, SourceSpan> parameterSources;
+    std::map<std::string, std::string> specializations;
+    std::set<std::string> specializing;
+    Json generatedTemplates = Json::object();
+    std::string currentNamespace;
+    std::map<std::string, std::vector<SourceSpan>> arrayDeclarations;
+    std::vector<std::pair<std::string, SourceSpan>> arrayReferences;
+    void controlTemplate();
+    void discoverTemplates();
+    std::string specializeKey(std::string key, const SourceSpan& source);
+    std::string specialize(const std::string& name, const std::vector<int64_t>& arguments, const SourceSpan& source);
     const Token& peek() const {
         return tokens.at(position);
     }
@@ -37,7 +58,7 @@ private:
         throw Failure(message, peek().span);
     }
     Token identifier();
-    Token instanceName();
+    Token instanceName(bool indexed = false);
     std::string string();
     int64_t integer();
     void structure(bool exported);
@@ -45,6 +66,7 @@ private:
     void emitLayout();
     Json value(const std::string& path, size_t depth = 0);
     Json reference();
+    Json rangedUse(const std::string& path, size_t firstIndex);
     Json expression(int minimum = 0, size_t depth = 0);
     Json allocationExpression(int minimum = 0, size_t depth = 0);
 };
@@ -68,11 +90,20 @@ Token Parser::identifier() {
         fail("Expected identifier");
     return take();
 }
-Token Parser::instanceName() {
-    if (!peek().text.starts_with('"'))
-        return identifier();
+Token Parser::instanceName(bool indexed) {
     auto token = peek();
-    token.text = string();
+    if (token.text.starts_with('"')) token.text = string();
+    else {
+        token = identifier();
+        if (accept("<")) {
+            token.text += std::to_string(integer());
+            token.span.end = expect(">").span.end;
+        } else if (indexed && accept("[")) {
+            arrayReferences.emplace_back(token.text, token.span);
+            token.text += "_" + std::to_string(integer());
+            token.span.end = expect("]").span.end;
+        }
+    }
     static const std::regex valid("[A-Za-z_][A-Za-z_0-9]*");
     if (!std::regex_match(token.text, valid))
         throw Failure("Instance name must be an identifier after interpolation", token.span);
@@ -82,6 +113,16 @@ std::string Parser::string() {
     if (peek().text.empty() || peek().text.front() != '"')
         fail("Expected string");
     auto token = take();
+    for (const auto& [name, source] : parameterSources) {
+        for (const auto& marker : {"${" + name + "}", "<" + name + ">"}) {
+            size_t cursor = 0;
+            while ((cursor = token.text.find(marker, cursor)) != std::string::npos) {
+                const auto begin = token.span.begin + cursor + (marker.starts_with("${") ? 2 : 1);
+                c.result.references.push_back({{token.span.file, begin, begin + name.size()}, source});
+                cursor += marker.size();
+            }
+        }
+    }
     try {
         auto value = Json::parse(token.text).get<std::string>();
         for (auto& [name, number] : constants) {
@@ -93,7 +134,21 @@ std::string Parser::string() {
                 at += replacement.size();
             }
         }
-        return value;
+        if (value.find('<') == std::string::npos) return value;
+        const auto atSign = value.find('@');
+        const auto limit = atSign == std::string::npos ? value.size() : atSign;
+        static const std::regex angle("<([A-Za-z_][A-Za-z_0-9]*)>");
+        std::string prefix = value.substr(0, limit), expanded;
+        size_t cursor = 0;
+        for (std::sregex_iterator it(prefix.begin(), prefix.end(), angle), end; it != end; ++it) {
+            const auto name = (*it)[1].str();
+            if (!constants.contains(name)) continue;
+            const auto at = static_cast<size_t>(it->position());
+            expanded += prefix.substr(cursor, at - cursor) + std::to_string(constants.at(name));
+            cursor = at + static_cast<size_t>(it->length());
+        }
+        expanded += prefix.substr(cursor);
+        return expanded + value.substr(limit);
     } catch (const std::exception&) {
         throw Failure("Invalid JSON string", token.span);
     }
@@ -102,7 +157,8 @@ int64_t Parser::integer() {
     const bool negative = accept("-");
     auto token = take();
     if (constants.contains(token.text)) {
-        if (module.constants.contains(token.text)) c.result.references.push_back({token.span, module.constants.at(token.text).source});
+        if (parameterSources.contains(token.text)) c.result.references.push_back({token.span, parameterSources.at(token.text)});
+        else if (module.constants.contains(token.text)) c.result.references.push_back({token.span, module.constants.at(token.text).source});
         return (negative ? -1 : 1) * constants.at(token.text);
     }
     if (negative)
@@ -204,10 +260,221 @@ void Parser::structure(bool exported) {
                                     f.source});
     module.structures[s.name] = std::move(s);
 }
+void Parser::controlTemplate() {
+    const auto start = position;
+    auto directive = expect("!template");
+    expect("<");
+    ControlTemplate declaration;
+    std::set<std::string> names;
+    if (!accept(">")) {
+        do {
+            const auto type = identifier();
+            if (type.text != "integer") throw Failure("Template parameter type must be integer", type.span);
+            auto parameter = identifier();
+            if (!names.insert(parameter.text).second) throw Failure("Duplicate template parameter", parameter.span);
+            declaration.parameters.push_back(parameter);
+        } while (accept(","));
+        expect(">");
+    }
+    auto key = take();
+    if (!key.text.starts_with('"')) throw Failure("Expected control declaration after !template", key.span);
+    declaration.key = Json::parse(key.text).get<std::string>();
+    const auto name = declaration.key.substr(0, declaration.key.find('@'));
+    static const std::regex valid("[A-Za-z_][A-Za-z_0-9]*");
+    if (!std::regex_match(name, valid)) throw Failure("Template control name must be an identifier", key.span);
+    expect(":");
+    if (peek().text != "{") fail("Template control body must be an object");
+    declaration.body = position;
+    int nesting = 0;
+    do {
+        const auto token = take();
+        if (token.text.empty()) throw Failure("Unterminated template control", directive.span);
+        if (token.text == "{") ++nesting;
+        if (token.text == "}") --nesting;
+    } while (nesting > 0);
+    declaration.end = position;
+    declaration.keySource = key.span;
+    declaration.source = {key.span.file, key.span.begin + 1, key.span.begin + 1 + name.size()};
+    declaration.constants = constants;
+    if (templates.contains(name)) throw Failure("Duplicate template control: " + name, key.span);
+    c.result.symbols.push_back({name, "template", std::to_string(declaration.parameters.size()) + " integer parameters", declaration.source});
+    for (const auto& parameter : declaration.parameters)
+        c.result.symbols.push_back({name + "." + parameter.text, "template parameter", "integer", parameter.span});
+    // Index authored parameter uses before expansion, including unused templates.
+    for (const auto& parameter : declaration.parameters) {
+        for (size_t i = declaration.body; i < declaration.end; ++i) {
+            const auto& token = tokens[i];
+            if (token.text == parameter.text) {
+                if (i > 0 && tokens[i - 1].text == "!for")
+                    throw Failure("Loop index cannot shadow a template parameter", token.span);
+                c.result.references.push_back({token.span, parameter.span});
+            } else if (token.text.starts_with('"')) {
+                for (const auto& marker : {"${" + parameter.text + "}", "<" + parameter.text + ">"}) {
+                    size_t cursor = 0;
+                    while ((cursor = token.text.find(marker, cursor)) != std::string::npos) {
+                        const auto begin = token.span.begin + cursor + (marker.starts_with("${") ? 2 : 1);
+                        c.result.references.push_back({{token.span.file, begin, begin + parameter.text.size()}, parameter.span});
+                        cursor += marker.size();
+                    }
+                }
+            }
+        }
+    }
+    templateEnds[start] = position;
+    templates.emplace(name, std::move(declaration));
+}
+void Parser::discoverTemplates() {
+    const auto saved = position;
+    int nesting = 0;
+    for (; position < tokens.size() && !peek().text.empty(); ++position) {
+        if (nesting == 1 && peek().text == "!template") {
+            controlTemplate();
+            --position;
+            continue;
+        }
+        if (nesting == 1 && peek().text == "\"namespace\"" &&
+            position + 2 < tokens.size() && tokens[position + 1].text == ":" && tokens[position + 2].text.starts_with('"'))
+            currentNamespace = Json::parse(tokens[position + 2].text).get<std::string>();
+        if (peek().text == "{") ++nesting;
+        if (peek().text == "}" && --nesting == 0) break;
+    }
+    position = saved;
+}
+std::string Parser::specializeKey(std::string key, const SourceSpan& source) {
+    const auto at = key.find('@');
+    if (at == std::string::npos) return key;
+    const auto reference = key.substr(at + 1);
+    auto original = std::find_if(tokens.begin(), tokens.end(), [&](const Token& token) { return token.span.begin == source.begin; });
+    const auto rawAt = original == tokens.end() ? at + 1 : original->text.find('@');
+    const auto referenceBegin = source.begin + rawAt + 1;
+    const auto angle = reference.find('<');
+    if (angle == std::string::npos) {
+        auto name = reference;
+        if (name.starts_with(currentNamespace + ".")) name.erase(0, currentNamespace.size() + 1);
+        if (templates.contains(name)) throw Failure("Template control requires explicit <...> arguments: " + name, source);
+        return key;
+    }
+    if (!reference.ends_with('>')) throw Failure("Unterminated template arguments", source);
+    auto name = reference.substr(0, angle);
+    const auto dot = name.find('.');
+    std::string prefix;
+    if (dot != std::string::npos) {
+        if (name.substr(0, dot) != currentNamespace) throw Failure("Template must belong to this document's namespace", source);
+        prefix = name.substr(0, dot + 1);
+        name.erase(0, dot + 1);
+    }
+    auto argumentsText = reference.substr(angle + 1, reference.size() - angle - 2);
+    const auto argumentsTokens = lex(source.file, argumentsText);
+    std::vector<int64_t> arguments;
+    size_t cursor = 0;
+    while (!argumentsTokens[cursor].text.empty()) {
+        bool negative = argumentsTokens[cursor].text == "-";
+        if (negative) ++cursor;
+        const auto argumentToken = argumentsTokens[cursor++];
+        const auto token = argumentToken.text;
+        if (parameterSources.contains(token)) {
+            const auto base = referenceBegin + angle + 1;
+            c.result.references.push_back({{source.file, base + argumentToken.span.begin, base + argumentToken.span.end}, parameterSources.at(token)});
+        }
+        int64_t number;
+        if (constants.contains(token)) number = constants.at(token);
+        else {
+            try {
+                size_t used = 0;
+                number = std::stoll((negative ? "-" : "") + token, &used);
+                if (used != token.size() + (negative ? 1 : 0)) throw std::invalid_argument("integer");
+                negative = false;
+            } catch (...) { throw Failure("Template arguments must be integer literals or compile-time constants: " + token, source); }
+        }
+        if (negative) {
+            if (number == INT64_MIN) throw Failure("Template integer argument overflow", source);
+            number = -number;
+        }
+        arguments.push_back(number);
+        if (argumentsTokens[cursor].text.empty()) break;
+        if (argumentsTokens[cursor++].text != "," || argumentsTokens[cursor].text.empty())
+            throw Failure("Expected comma between template arguments", source);
+    }
+    return key.substr(0, at + 1) + prefix + specialize(name, arguments, {source.file, referenceBegin + prefix.size(), referenceBegin + prefix.size() + name.size()});
+}
+std::string Parser::specialize(const std::string& name, const std::vector<int64_t>& arguments, const SourceSpan& source) {
+    auto found = templates.find(name);
+    if (found == templates.end()) throw Failure("Unknown template control: " + name, source);
+    const auto& declaration = found->second;
+    if (arguments.size() != declaration.parameters.size()) throw Failure("Template argument count mismatch for " + name, source);
+    std::string signature = name;
+    for (const auto argument : arguments) signature += ":" + std::to_string(argument);
+    if (specializing.contains(signature) || specializing.size() >= 100)
+        throw Failure("Recursive template specialization: " + name, source);
+    c.result.references.push_back({source, declaration.source});
+    if (specializations.contains(signature)) return specializations.at(signature);
+    if (specializations.size() >= 10000) throw Failure("Template specialization limit exceeded", source);
+    const auto generatedName = name + "__jx_template_" + std::to_string(specializations.size());
+    specializations[signature] = generatedName;
+    specializing.insert(signature);
+    const auto savedPosition = position;
+    const auto savedConstants = constants;
+    const auto savedParameters = parameterSources;
+    constants = declaration.constants;
+    parameterSources.clear();
+    for (size_t i = 0; i < arguments.size(); ++i) {
+        constants[declaration.parameters[i].text] = arguments[i];
+        parameterSources[declaration.parameters[i].text] = declaration.parameters[i].span;
+    }
+    const auto inheritedKey = specializeKey(declaration.key, declaration.keySource);
+    const auto at = inheritedKey.find('@');
+    const auto outputKey = generatedName + (at == std::string::npos ? "" : inheritedKey.substr(at));
+    position = declaration.body;
+    generatedTemplates[outputKey] = value("/" + pointerKey(outputKey), 1);
+    position = savedPosition;
+    constants = savedConstants;
+    parameterSources = savedParameters;
+    specializing.erase(signature);
+    return generatedName;
+}
+Json Parser::rangedUse(const std::string& path, size_t firstIndex) {
+    const auto begin = expect("!use");
+    expect("in"); expect("range"); expect("(");
+    const auto first = integer();
+    int64_t start = 0, end = first, step = 1;
+    if (accept(",")) {
+        start = first; end = integer();
+        if (accept(",")) step = integer();
+    }
+    expect(")");
+    if (step <= 0 || start < 0 || end < start || end > 1000000 ||
+        (end - start) / step + ((end - start) % step != 0) > 10000)
+        fail("range requires 0 <= start <= end <= 1000000, positive step and at most 10000 iterations");
+    const auto type = identifier();
+    expect("as"); const auto name = identifier(); expect("["); expect("]");
+    arrayDeclarations[name.text].push_back(name.span);
+    c.result.symbols.push_back({name.text, "instance array", type.text, name.span});
+    Json allocation;
+    if (accept("at")) { expect("("); allocation = allocationExpression(); expect(")"); }
+    const auto source = SourceSpan{begin.span.file, begin.span.begin, tokens.at(position - 1).span.end};
+    Json items = Json::array();
+    for (auto i = start; i < end; i += std::min(step, end - i)) {
+        if (++expandedValues > 100000) throw Failure("Expansion exceeds 100000 values", source);
+        const auto index = std::to_string(firstIndex + items.size());
+        const auto itemPath = path + "/" + index;
+        const auto instance = name.text + "_" + std::to_string(i);
+        Json item = {{"__jx", "use"}, {"type", type.text}, {"name", instance}, {"source", spanJson(source)}};
+        if (!allocation.is_null()) {
+            if (!module.structures.contains(type.text)) throw Failure("Unknown structure: " + type.text, type.span);
+            item["start"] = {{"operation", "+"}, {"left", allocation},
+                {"right", static_cast<uint64_t>(items.size()) * module.structures.at(type.text).slots},
+                {"source", spanJson(source)}};
+        }
+        module.directives.insert(itemPath);
+        c.result.mappings.push_back({itemPath, source, instance, {}});
+        items.push_back(std::move(item));
+    }
+    return items;
+}
 Json Parser::reference() {
     auto begin = expect("!ref");
     expect("(");
-    auto instance = instanceName();
+    auto instance = instanceName(true);
     expect(".");
     auto member = identifier();
     bool present = false;
@@ -246,7 +513,8 @@ Json Parser::expression(int minimum, size_t depth) {
     else {
         auto token = take();
         if (constants.contains(token.text)) {
-            if (module.constants.contains(token.text)) c.result.references.push_back({token.span, module.constants.at(token.text).source});
+            if (parameterSources.contains(token.text)) c.result.references.push_back({token.span, parameterSources.at(token.text)});
+        else if (module.constants.contains(token.text)) c.result.references.push_back({token.span, module.constants.at(token.text).source});
             token.text = std::to_string(constants.at(token.text));
         }
         auto literal = Json::parse(token.text, nullptr, false);
@@ -307,15 +575,24 @@ Json Parser::value(const std::string& path, size_t depth) {
     if (peek().text == "!ref" || peek().text == "!expr" || peek().text == "!use" || peek().text == "!packgroup")
         module.directives.insert(path);
     Json result;
+    if (peek().text == "{" && path.empty()) discoverTemplates();
     if (accept("{")) {
         result = Json::object();
         while (!accept("}")) {
+            if (peek().text == "!template") {
+                if (!path.empty()) fail("Control templates must be declared at the document root");
+                position = templateEnds.at(position);
+                if (accept("}")) break;
+                expect(",");
+                continue;
+            }
             auto keySource = peek().span;
-            auto key = string();
+            auto key = specializeKey(string(), keySource);
             expect(":");
             if (result.contains(key))
                 throw Failure("Duplicate object key '" + key + "'", keySource);
             result[key] = value(path + "/" + pointerKey(key), depth + 1);
+            if (path.empty() && key == "namespace" && result[key].is_string()) currentNamespace = result[key].get<std::string>();
             if (accept("}"))
                 break;
             expect(",");
@@ -323,7 +600,10 @@ Json Parser::value(const std::string& path, size_t depth) {
     } else if (accept("[")) {
         result = Json::array();
         while (!accept("]")) {
-            if (accept("!for")) {
+            if (peek().text == "!use" && tokens.at(position + 1).text == "in") {
+                auto items = rangedUse(path, result.size());
+                for (auto& item : items) result.push_back(std::move(item));
+            } else if (accept("!for")) {
                 auto variable = identifier();
                 expect("in");
                 expect("range");
@@ -347,7 +627,7 @@ Json Parser::value(const std::string& path, size_t depth) {
                     constants[variable.text] = start;
                     value(path + "/" + std::to_string(result.size()), depth + 1);
                 }
-                for (auto i = start; i < end; i += step) {
+                for (auto i = start; i < end; i += std::min(step, end - i)) {
                     position = body;
                     constants[variable.text] = i;
                     result.push_back(value(path + "/" + std::to_string(result.size()), depth + 1));
@@ -397,7 +677,8 @@ Json Parser::value(const std::string& path, size_t depth) {
         result = string();
     else if (constants.contains(peek().text)) {
         auto token = take();
-        if (module.constants.contains(token.text)) c.result.references.push_back({token.span, module.constants.at(token.text).source});
+        if (parameterSources.contains(token.text)) c.result.references.push_back({token.span, parameterSources.at(token.text)});
+        else if (module.constants.contains(token.text)) c.result.references.push_back({token.span, module.constants.at(token.text).source});
         result = constants.at(token.text);
     }
     else {
@@ -502,12 +783,19 @@ Module Parser::parse() {
     }
     if (!peek().text.empty())
         module.document = value("");
+    for (auto it = generatedTemplates.begin(); it != generatedTemplates.end(); ++it) {
+        if (module.document.contains(it.key())) throw Failure("Generated template name collides with a control: " + it.key(), {});
+        module.document[it.key()] = it.value();
+    }
     while (peek().text == "!emitlayout")
         emitLayout();
     if (!peek().text.empty())
         fail("Unexpected content after document");
     if (!module.document.is_object())
         fail("UI document must be an object");
+    for (const auto& [name, source] : arrayReferences)
+        if (arrayDeclarations.contains(name) && arrayDeclarations.at(name).size() == 1)
+            c.result.references.push_back({source, arrayDeclarations.at(name).front()});
     return module;
 }
 } // namespace bedrock::jsonui::detail

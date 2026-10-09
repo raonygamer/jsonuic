@@ -334,3 +334,46 @@ runtime installation. For cross-compilation, set `BEDROCK_ARCHIVE_RUST_TARGET`
 and install that target and its native linker. Windows/MSVC and Linux release
 builds use the same C ABI; Rust never frees memory allocated by C++ or unwinds
 through C++ frames. See `archive/THIRD_PARTY.md` for dependency notices.
+
+### Typed control templates and indexed instances
+
+Declare a template immediately before a root control. Arguments specialize only
+its inherited base after `@`; the instance itself is an ordinary control name.
+
+```jsonui
+!structure Liquid { type: radix<0,5>; amount: radix<0,16000>; }
+!const LAYERS = 6;
+{
+    "namespace": "example",
+    !template<integer LayerIndex>
+    "layer": {
+        "type": "image",
+        "visible": !expr(!ref(liquids[LayerIndex].amount) > 0)
+    },
+    "main": {
+        "type": "panel",
+        "controls": [
+            !packgroup data !pack_aggressive [
+                !use in range(LAYERS) Liquid as liquids[];
+            ];
+            !for i in range(LAYERS) {
+                "layer_<i>@layer<i>": {}
+            }
+        ]
+    }
+}
+```
+
+`!template<>` is supported and instantiated with `"instance@base<>"`.
+Templates currently belong to their declaring document and take integer literals
+or compile-time constants. Identical arguments reuse one generated definition;
+recursive specialization is rejected. A loop index cannot shadow a template
+parameter. Template source metadata identifies authored declarations and uses,
+including parameters in unused template bodies.
+
+`!use in range(start, end, step) Type as records[] at(offset)` generates names
+`records_<index>`; explicit allocations advance by the structure size for each
+emitted instance. The end is exclusive. Empty ranges emit nothing. Indexed
+references use `!ref(records[Index].field)`. Use a pack group when a separately
+declared reusable control must access those instances through an ancestor.
+Existing `!use`, `!for`, `${...}`, and quoted `!ref` syntax remain supported.
