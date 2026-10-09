@@ -30,6 +30,49 @@ int main() {
         require(result.document.dump().find("__jx\"") == std::string::npos,
                 "No compiler directives in output");
 
+        auto aliases = compiler.compileText("aliases", R"jx(
+            !structure Data { item: ItemSlot; }
+            {"namespace":"test","main":{"controls":[
+                !packgroup data !alias("stable_group") !aggressive [
+                    !use Data as header !alias("header"),
+                    !use in range(2,6,2) Data as records[] !alias((I) -> "item_<I>"),
+                    !use Data as plain
+                ],
+                !use Data as other !alias("standalone"),
+                !use Data as unchanged
+            ]}}
+            !emitlayout(main/data/header) to "group.json";
+            !emitlayout(other) to "single.json";
+        )jx");
+        if (!aliases.ok()) throw std::runtime_error(aliases.diagnostics.front().message);
+        require(aliases.layout["aliases"] == Json({
+            {"stable_group", "main/data"}, {"stable_group/header", "main/data/header"},
+            {"stable_group/item_2", "main/data/records_2"}, {"stable_group/item_4", "main/data/records_4"},
+            {"stable_group/plain", "main/data/plain"}, {"standalone", "main/other"}
+        }), "Aliases preserve real paths and use the group alias as relative prefix");
+        require(aliases.artifacts[0].content["aliases"].size() == 5 &&
+                aliases.artifacts[1].content["aliases"] == Json({{"standalone", "main/other"}}),
+                "Emitted aliases include whole selected groups and exclude unrelated paths");
+        require(!result.layout.contains("aliases"), "Without aliases the existing manifest contract is unchanged");
+        auto rangedAlias = compiler.compileText("standalone-range-alias", R"jx(
+            !const I = 9;
+            !structure Data { item: ItemSlot; }
+            {"root":{"controls":[!use in range(2) Data as items[] !alias((I) -> "slot_<I>"),
+                !use Data as tail !alias("tail_<I>")]}}
+        )jx");
+        require(rangedAlias.ok() && rangedAlias.layout["aliases"]["slot_1"] == "root/items_1" &&
+                rangedAlias.layout["aliases"]["tail_9"] == "root/tail", "Alias range parameters do not leak or overwrite constants");
+        for (const auto& entries : {
+            "!use D as a !alias(\"same\"), !use D as b !alias(\"same\")",
+            "!use in range(2) D as items[] !alias((I) -> \"same\")",
+            "!packgroup group !alias(\"group\") [!use D as a !alias(\"same\"), !use D as b !alias(\"same\")]",
+            "!use D as a !alias(\"\")",
+            "!use D as a !alias(\"a/b\")",
+            "!use in range(0) D as empty[] !alias(\"invalid_range_form\")",
+            "!packgroup group !alias(\"one\") !alias(\"two\") [!use D as a]"
+        }) require(!compiler.compileText("invalid-alias", std::string("!structure D { item: ItemSlot; } {\"root\":{\"controls\":[") + entries + "]}}").ok(),
+                   "Reject duplicate, empty, malformed and incorrectly ranged aliases");
+
         auto metadata = compiler.compileText("slot-metadata", R"jx(
             !structure Data { value: radix<0,15>; item: ItemSlot, collection("other_items"); }
             {"namespace":"slots","main":{"controls":[!use Data as data at(15),

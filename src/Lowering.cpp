@@ -107,6 +107,15 @@ public:
     std::string exposed(const Instance& i, const Field& f, bool presence = false) const {
         return "#__jx_" + std::to_string(i.group.size()) + "_" + i.group + "_" + std::to_string(i.name.size()) + "_" + i.name + "_" + f.name + (presence ? "_present" : "");
     }
+    void addAlias(const std::string& alias, const std::string& path, const SourceSpan& source) {
+        auto& aliases = c.result.layout["aliases"];
+        if (aliases.is_null()) aliases = Json::object();
+        if (aliases.contains(alias)) throw Failure("Duplicate layout alias '" + alias + "'", source);
+        // A path has one canonical alias; never choose arbitrarily during migration.
+        for (const auto& value : aliases)
+            if (value == path) throw Failure("Control path has multiple layout aliases", source);
+        aliases[alias] = path;
+    }
     void collectGroups(Json& node, const std::string& path) {
         if (module.directives.contains(path) && node.is_object() && node.value("__jx", "") == "packgroup") {
             const auto span = getSpan(node["source"]);
@@ -166,6 +175,9 @@ public:
             next[combined.collection] = start + combined.slots;
             Instance packed{combined, name, start, span, {}, {}};
             const auto groupPath = path + "/" + pointerKey(name);
+            const auto groupControlPath = controlPath(groupPath);
+            const std::string groupAlias = node.value("alias", "");
+            if (!groupAlias.empty()) addAlias(groupAlias, groupControlPath, span);
             Json generated = generate(packed, groupPath);
             auto& parent = parentRelays[parentPath];
             if (parent.is_null()) parent = Json::object();
@@ -194,6 +206,11 @@ public:
                     parent["property_bag"][property] = item ? Json(false) : Json(f.min);
                 }
                 const auto instancePath = controlPath(groupPath) + "/" + i.name;
+                const auto& member = node["members"][manifestMembers.size()];
+                if (member.contains("alias") || !groupAlias.empty()) {
+                    const std::string memberAlias = member.value("alias", i.name);
+                    addAlias(groupAlias.empty() ? memberAlias : groupAlias + "/" + memberAlias, instancePath, i.source);
+                }
                 c.instanceSources[instancePath] = i.source;
                 c.result.layout["instances"][instancePath] = {{"structure", i.structure.name}, {"start_index", start},
                     {"pack_group", controlPath(groupPath)}, {"ordinal", manifestMembers.size()}, {"fields", fields}};
@@ -259,6 +276,7 @@ public:
                 if (!allocated.insert(slot).second)
                     throw Failure("Instance overlaps an allocated collection slot", span);
             const auto instancePath = controlPath(path + "/" + pointerKey(name));
+            if (node.contains("alias")) addAlias(node["alias"], instancePath, span);
             c.instanceSources[instancePath] = span;
             c.result.layout["instances"][instancePath] = {
                 {"structure", type}, {"start_index", start}, {"fields", fields}};
@@ -575,9 +593,10 @@ public:
             auto& parent = module.document[Json::json_pointer(path)];
             if (!parent.contains("bindings")) parent["bindings"] = Json::array();
             if (!parent["bindings"].is_array()) throw Failure("Pack group owner bindings must be an array", {});
-            for (const auto& binding : relay["bindings"]) parent["bindings"].push_back(binding);
+            if (relay.contains("bindings"))
+                for (const auto& binding : relay["bindings"]) parent["bindings"].push_back(binding);
             if (!parent.contains("property_bag")) parent["property_bag"] = Json::object();
-            parent["property_bag"].update(relay["property_bag"]);
+            if (relay.contains("property_bag")) parent["property_bag"].update(relay["property_bag"]);
         }
         const auto groupNext = next;
         const auto groupAllocated = allocated;

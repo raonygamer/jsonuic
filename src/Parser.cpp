@@ -71,6 +71,7 @@ private:
     Json reference();
     Json slotMetadata();
     Json rangedUse(const std::string& path, size_t firstIndex);
+    std::string alias(bool ranged = false, int64_t index = 0);
     Json expression(int minimum = 0, size_t depth = 0);
     Json allocationExpression(int minimum = 0, size_t depth = 0);
 };
@@ -476,6 +477,31 @@ std::string Parser::specialize(const std::string& name, const std::vector<int64_
     specializing.erase(signature);
     return generatedName;
 }
+std::string Parser::alias(bool ranged, int64_t index) {
+    const auto begin = expect("!alias");
+    expect("(");
+    std::string name;
+    if (ranged) {
+        expect("(");
+        const auto parameter = identifier();
+        expect(")"); expect("-"); expect(">");
+        const auto old = constants.find(parameter.text);
+        const bool shadowed = old != constants.end();
+        const auto previous = shadowed ? old->second : 0;
+        const auto savedParameters = parameterSources;
+        parameterSources[parameter.text] = parameter.span;
+        c.result.symbols.push_back({parameter.text, "alias parameter", "integer range index", parameter.span});
+        constants[parameter.text] = index;
+        name = string();
+        parameterSources = savedParameters;
+        if (shadowed) constants[parameter.text] = previous;
+        else constants.erase(parameter.text);
+    } else name = string();
+    expect(")");
+    if (!std::regex_match(name, std::regex("[A-Za-z_][A-Za-z_0-9]*")))
+        throw Failure("Alias must be an identifier after interpolation", begin.span);
+    return name;
+}
 Json Parser::rangedUse(const std::string& path, size_t firstIndex) {
     const auto begin = expect("!use");
     expect("in"); expect("range"); expect("(");
@@ -495,6 +521,10 @@ Json Parser::rangedUse(const std::string& path, size_t firstIndex) {
     c.result.symbols.push_back({name.text, "instance array", type.text, name.span});
     Json allocation;
     if (accept("at")) { expect("("); allocation = allocationExpression(); expect(")"); }
+    const auto aliasStart = position;
+    const bool hasAlias = peek().text == "!alias";
+    if (hasAlias) alias(true, start); // Validate even an empty range.
+    const auto aliasEnd = position;
     const auto source = SourceSpan{begin.span.file, begin.span.begin, tokens.at(position - 1).span.end};
     Json items = Json::array();
     for (auto i = start; i < end; i += std::min(step, end - i)) {
@@ -503,6 +533,11 @@ Json Parser::rangedUse(const std::string& path, size_t firstIndex) {
         const auto itemPath = path + "/" + index;
         const auto instance = name.text + "_" + std::to_string(i);
         Json item = {{"__jx", "use"}, {"type", type.text}, {"name", instance}, {"source", spanJson(source)}};
+        if (hasAlias) {
+            position = aliasStart;
+            item["alias"] = alias(true, i);
+            position = aliasEnd;
+        }
         if (!allocation.is_null()) {
             if (!module.structures.contains(type.text)) throw Failure("Unknown structure: " + type.text, type.span);
             item["start"] = {{"operation", "+"}, {"left", allocation},
@@ -739,11 +774,15 @@ Json Parser::value(const std::string& path, size_t depth) {
             expect("("); result["start"] = allocationExpression(); expect(")");
         }
         bool aggressive = false, hasCarrier = false;
-        while (peek().text == "!pack_aggressive" || peek().text == "!aggressive" || peek().text == "!carrier") {
+        while (peek().text == "!pack_aggressive" || peek().text == "!aggressive" || peek().text == "!carrier" || peek().text == "!alias") {
             const auto modifier = take();
             if (modifier.text == "!pack_aggressive" || modifier.text == "!aggressive") {
                 if (aggressive) throw Failure("Duplicate packing modifier", modifier.span);
                 aggressive = true;
+            } else if (modifier.text == "!alias") {
+                if (result.contains("alias")) throw Failure("Duplicate alias modifier", modifier.span);
+                --position;
+                result["alias"] = alias();
             } else {
                 if (hasCarrier) throw Failure("Duplicate carrier modifier", modifier.span);
                 result["count_carrier"] = carrier();
@@ -763,6 +802,7 @@ Json Parser::value(const std::string& path, size_t depth) {
             result["start"] = allocationExpression();
             expect(")");
         }
+        if (peek().text == "!alias") result["alias"] = alias();
     } else if (peek().text.starts_with('"'))
         result = string();
     else if (constants.contains(peek().text)) {

@@ -488,6 +488,49 @@ native float, string, boolean and comparison semantics. Mandatory declaration,
 loop and allocation evaluation always runs. Packing policy remains controlled
 by `!packgroup` / `!aggressive` and is not affected by these options.
 
+### Stable layout aliases (alpha.11)
+
+`!alias` adds an optional stable identity to the layout manifest without renaming
+native controls or changing `!ref` resolution. Existing declarations without an
+alias keep their real paths and produce the same manifest as before.
+
+```jsonui
+!packgroup data !alias("forge_data") !aggressive [
+    !use Header as header !alias("header"),
+    !use in range(3) Item as items[] !alias((I) -> "item_<I>"),
+    !use Liquid as reservoir
+]
+```
+
+The manifest keeps its ordinary `instances` paths and adds:
+
+```json
+"aliases": {
+    "forge_data": "root/data",
+    "forge_data/header": "root/data/header",
+    "forge_data/item_0": "root/data/items_0",
+    "forge_data/item_1": "root/data/items_1",
+    "forge_data/item_2": "root/data/items_2",
+    "forge_data/reservoir": "root/data/reservoir"
+}
+```
+
+A group alias is the relative prefix for all its members. Members without their
+own alias use their declared instance name beneath that prefix. Without a group
+alias, an explicit member alias is a standalone identity. Standalone `!use` also
+accepts `!alias("name")`; ranged `!use` requires `!alias((I) -> "name_<I>")` and
+uses the actual range index, including nonzero starts and steps. `${I}` interpolation
+also works. Names must be nonempty identifiers after interpolation. Duplicate
+final aliases are errors across the document. Aliases are metadata only and must
+remain stable across compatible versions.
+
+`!emitlayout` exports aliases for the selected instances and complete packed
+groups, excluding unrelated aliases. A migrator can match `alias.field` across
+layout changes while native bindings and scripting paths keep their existing
+control names. Introduce aliases before moving previously unaliased controls;
+a saved historical path alone cannot identify a control after a simultaneous
+rename or move.
+
 ### Native expression lowering (alpha.10)
 
 Generated expressions attach closing parentheses to their final operand, because

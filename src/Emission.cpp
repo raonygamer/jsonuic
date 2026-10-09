@@ -110,6 +110,14 @@ void emitLayouts(Context& context, const Module& module) {
                 }
             }
         }
+        if (context.result.layout.contains("aliases")) {
+            for (const auto& [alias, path] : context.result.layout["aliases"].items()) {
+                const auto key = path.get<std::string>();
+                if (layout["instances"].contains(key) ||
+                    (layout.contains("pack_groups") && layout["pack_groups"].contains(key)))
+                    layout["aliases"][alias] = path;
+            }
+        }
         fingerprint(layout);
         context.result.artifacts.push_back({emission.destination, std::move(layout), emission.source});
     }
