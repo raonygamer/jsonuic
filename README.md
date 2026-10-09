@@ -487,3 +487,17 @@ module; imports do not override the importing module. These passes preserve
 native float, string, boolean and comparison semantics. Mandatory declaration,
 loop and allocation evaluation always runs. Packing policy remains controlled
 by `!packgroup` / `!aggressive` and is not affected by these options.
+
+### Native expression lowering (alpha.10)
+
+Generated expressions attach closing parentheses to their final operand, because
+UIEval can skip a group after committing that operand on whitespace. String
+contents retain their whitespace. Adjacent nested closing groups still receive
+a neutral arithmetic separator.
+
+With constexpr disabled, constant-only expressions remain native definition-time
+expressions. Integer geometry entries still evaluate into JSON numbers as a mandatory
+lowering step: native grid arrays cannot evaluate expressions. Sizes and grid
+positions do not receive runtime property references, and no source-less view
+binding is emitted. Typed JSON variables
+preserve string and float literals during definition evaluation.

@@ -268,8 +268,9 @@ int main() {
                 "Malformed runtime expression is located");
         auto vector = compiler.compileText("vector", R"jx({"main":{"size":[!expr(1.0/2.0),16]}})jx");
         require(vector.ok() && vector.document["main"]["size"][0].is_string() &&
-                    vector.document["main"].contains("bindings"),
-                "Expressions in vector properties bind on their control");
+                    !vector.document["main"].contains("bindings") &&
+                    vector.document["main"]["size"][0].get<std::string>().starts_with('('),
+                "Constant vector expressions evaluate in the native definition, without size bindings");
         auto incompatible = compiler.compileText(
             "conditions", "!structure A { a: radix<0,15>, condition(once); b: radix<0,15>; }");
         require(incompatible.ok() && incompatible.layout["structures"]["A"]["slot_count"] == 2,
@@ -430,6 +431,41 @@ int main() {
             !const N = !expr(2 * 3); {"root":{"alpha":!expr(N * 4)}})jx");
         require(disabled.ok() && disabled.layout["constants"]["N"] == 6 && disabled.document["root"]["alpha"].is_string(),
             "Disabled optional optimization still evaluates mandatory declarations");
+        require(!disabled.document["root"].contains("bindings") &&
+            disabled.document["root"]["alpha"].get<std::string>().starts_with('('),
+            "Unfolded constant values remain native definition-time expressions, without source-less views");
+        const auto staticGeometry = compiler.compileText("static-geometry", R"jx(!compiler optimize disable
+            !const COLUMNS = 4;
+            {"grid":{"size":[!expr(COLUMNS * 24),!expr(14 * 18)],
+                "grid_position":[!expr(5 - (5 / COLUMNS) * COLUMNS),!expr(5 / COLUMNS)],
+                "$gain":2.0,"alpha":!expr(!ref(this.variable.gain) / 2.0)}})jx");
+        require(staticGeometry.ok() && !staticGeometry.document["grid"].contains("bindings"),
+            "Static sizes, grid positions and variable-only expressions do not create runtime bindings");
+        for (const auto& key : {"size", "grid_position"})
+            for (const auto& value : staticGeometry.document["grid"][key])
+                require(value.is_number_integer(),
+                    "Geometry arrays require mandatory constant evaluation even with optimization disabled");
+        for (const auto* options : {"max", "disable"}) {
+            const auto delimiters = compiler.compileText("native-delimiters", std::string("!compiler optimize ") + options + R"jx(
+                {"root":{"property_bag":{"#type":4,"#unit":0,
+                    "#name":!expr(("%." + 128 * (!ref(this.property.type) = 0) + "s") * "Lava" +
+                        ("%." + 128 * (!ref(this.property.type) = 4) + "s") * "Molten Iron"),
+                    "#suffix":!expr(("%." + 8 * (!ref(this.property.unit) = 0) + "s") * "K"),
+                    "#nested":!expr(3 * ((!ref(this.property.type) + 5) / 6))},
+                    "text":!expr(" ( spaced ) " + !ref(this.property.name))}})jx");
+            require(delimiters.ok(), "Fuel selectors and nested numeric expressions compile under both option modes");
+            for (const auto& binding : delimiters.document["root"]["bindings"]) {
+                const auto expression = binding["source_property_name"].get<std::string>();
+                require(!std::regex_search(expression, std::regex(R"(\s\))")),
+                    "Native group delimiters attach to their final operand instead of following whitespace");
+                require(!std::regex_search(expression, std::regex(R"(\)\s*\))")),
+                    "Nested closing groups retain their neutral operand separator");
+            }
+            bool retained = false;
+            for (const auto& value : delimiters.document["root"]["property_bag"])
+                retained |= value == " ( spaced ) ";
+            require(retained, "Whitespace inside literal strings is preserved");
+        }
         const auto partial = compiler.compileText("partial", R"jx(!compiler optimize constexpr disable
             !compiler optimize fold enable
             {"root":{"alpha":!expr(!ref(this.property.amount) + 2 * 3)}})jx");
@@ -446,6 +482,10 @@ int main() {
         const auto floatExpr = compiler.compileText("float", R"jx(!compiler optimize max
             {"root":{"alpha":!expr(1.0 / 2.0)}})jx");
         require(floatExpr.ok() && floatExpr.document["root"]["alpha"].is_string(), "Optimization retains native float expressions");
+        require(floatExpr.document["root"]["$jx_literal_0"].is_number_float() &&
+            floatExpr.document["root"]["$jx_literal_1"].is_number_float() &&
+            !floatExpr.document["root"].contains("bindings"),
+            "Definition-time float arithmetic uses typed numeric variables rather than native inline number tokens");
         std::cout << "Compiler tests passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

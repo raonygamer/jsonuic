@@ -6,10 +6,7 @@
 #include <set>
 
 namespace bedrock::jsonui::detail {
-void view(Json& control, const std::string& expression, const std::string& target,
-          const std::string& source = {}) {
-    if (!control.contains("bindings"))
-        control["bindings"] = Json::array();
+std::string nativeExpression(const std::string& expression) {
     // Native UIEval can swallow adjacent closing groups. Separate them with
     // neutral arithmetic, as Core's native-tested math generator does. Quoted
     // strings are data and must not be rewritten.
@@ -18,19 +15,35 @@ void view(Json& control, const std::string& expression, const std::string& targe
     bool escaped = false;
     for (size_t n = 0; n < expression.size(); ++n) {
         char ch = expression[n];
-        safe += ch;
         if (quote) {
+            safe += ch;
             if (escaped) escaped = false;
             else if (ch == '\\') escaped = true;
             else if (ch == quote) quote = 0;
             continue;
         }
-        if (ch == '\'' || ch == '"') { quote = ch; continue; }
+        if (ch == '\'' || ch == '"') { safe += ch; quote = ch; continue; }
+        // UIEval commits a token on a space. A ')' encountered afterward
+        // without an accumulated operand can be skipped instead of closing
+        // its group. Keep the operand attached to the closing delimiter.
+        if (ch == ')')
+            while (!safe.empty() && std::isspace(static_cast<unsigned char>(safe.back())))
+                safe.pop_back();
+        if (std::isspace(static_cast<unsigned char>(ch)) && !safe.empty() && safe.back() == '(')
+            continue;
+        safe += ch;
         if (ch != ')') continue;
         size_t next = n + 1;
         while (next < expression.size() && std::isspace(static_cast<unsigned char>(expression[next]))) ++next;
         if (next < expression.size() && expression[next] == ')') safe += " + 0";
     }
+    return safe;
+}
+void view(Json& control, const std::string& expression, const std::string& target,
+          const std::string& source = {}) {
+    if (!control.contains("bindings"))
+        control["bindings"] = Json::array();
+    auto safe = nativeExpression(expression);
     if (target == "#visible" || target == "#enabled")
         safe = "(" + safe + " = true)";
     Json binding = {
@@ -392,10 +405,12 @@ public:
         view(consumer, "#" + member, target, readerName(i, *found));
         return target;
     }
-    void lowerValue(Json& v, Json& added, const std::string& path, const std::string& property = {}) {
+    void lowerValue(Json& v, Json& added, const std::string& path, const std::string& property = {}, bool staticLayout = false) {
         if (v.is_array()) {
+            const bool geometry = property == "size" || property == "min_size" || property == "max_size" ||
+                property == "offset" || property == "grid_position" || property == "grid_dimensions";
             for (size_t i = 0; i < v.size(); ++i)
-                lowerValue(v[i], added, path + "/" + std::to_string(i));
+                lowerValue(v[i], added, path + "/" + std::to_string(i), {}, staticLayout || geometry);
             return;
         }
         const auto directive = module.directives.contains(path);
@@ -428,12 +443,41 @@ public:
                 if (part.is_object() && part.value("__jx", "") == "static")
                     part = std::to_string(allocation(part.at("value")));
             const auto optimized = IntegerExpression(v["pieces"], getSpan(v["source"])).lower(
-                module.optimization.fold, module.optimization.constexprExpressions);
+                module.optimization.fold, module.optimization.constexprExpressions || staticLayout);
             if (optimized.is_number_integer()) {
                 v = optimized;
                 return;
             }
             v["pieces"] = optimized;
+            // Definition-time expressions do not need a view binding. In
+            // particular, size/grid coordinates cannot consume a #property,
+            // and a constant-only view has no property notification source.
+            // Keep the native expression when constexpr is disabled rather
+            // than replacing it with an unusable runtime binding.
+            bool definitionTime = true;
+            for (const auto& part : v["pieces"])
+                if (part.is_object() &&
+                    !(part.value("__jx", "") == "ref" && part.value("local", "") == "variable"))
+                    definitionTime = false;
+            if (definitionTime) {
+                std::string expression = "(";
+                for (const auto& part : v["pieces"]) {
+                    auto token = part.is_object() ? ref(part, added) : part.get<std::string>();
+                    if (!part.is_object()) {
+                        const auto literal = Json::parse(token, nullptr, false);
+                        if (literal.is_number_float() || literal.is_string()) {
+                            // Native inline fractional literals may be parsed
+                            // as integers. Typed JSON variables retain floats
+                            // and strings during definition-time evaluation.
+                            token = "$jx_literal_" + std::to_string(bindingId++);
+                            added[token] = literal;
+                        }
+                    }
+                    expression += token + " ";
+                }
+                v = nativeExpression(expression + ")");
+                return;
+            }
             std::string expression = "(";
             for (auto& part : v["pieces"]) {
                 auto token = part.is_object()
@@ -492,6 +536,8 @@ public:
             for (auto it = added["property_bag"].begin(); it != added["property_bag"].end(); ++it)
                 node["property_bag"][it.key()] = it.value();
         }
+        for (auto it = added.begin(); it != added.end(); ++it)
+            if (it.key().starts_with('$')) node[it.key()] = it.value();
     }
     void run() {
         c.result.layout = {
