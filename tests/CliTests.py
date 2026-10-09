@@ -5,6 +5,8 @@ import sys
 import tempfile
 
 compiler = pathlib.Path(sys.argv[1]).resolve()
+version = subprocess.run([str(compiler), "--version"], check=True, capture_output=True, text=True)
+assert "0.1.0-alpha.9" in version.stdout and "language 2" in version.stdout
 with tempfile.TemporaryDirectory(prefix="bedrock-ui-compiler-cli-") as directory:
     root = pathlib.Path(directory)
     shared = root / "shared"
@@ -23,6 +25,7 @@ with tempfile.TemporaryDirectory(prefix="bedrock-ui-compiler-cli-") as directory
     plan = subprocess.run([str(compiler), str(source), "--shared", str(shared), "--plan"],
                           check=True, capture_output=True, text=True)
     bundle = json.loads(plan.stdout)
+    assert bundle["language_version"] == 2 and bundle["compiler_version"] == "0.1.0-alpha.9"
     assert json.loads(bundle["document"])["namespace"] == "test"
     assert bundle["artifacts"][0]["path"] == "@shared/instanceddata.json"
     assert not output.exists() and not (shared / "instanceddata.json").exists()

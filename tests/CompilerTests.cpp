@@ -388,6 +388,64 @@ int main() {
             {"root":{"controls":[!packgroup data !pack_aggressive [!use C as a, !use C as a]]}})jx").ok(), "Reject duplicate logical instance names");
         require(!compiler.compileText("bad", R"jx(!structure C { n: radix<0,1>; }
             {"root":{"controls":[!packgroup data !pack_aggressive [!use C as a], !use C as b at(0)]}})jx").ok(), "Reject standalone overlap with group");
+        const auto local = compiler.compileText("local", R"jx(
+            !compiler optimize max
+            !const NUGGET = 16;
+            !const INGOT = !expr(NUGGET * 9);
+            !const BLOCK = INGOT * 9;
+            {"root":{"type":"panel", "$caption":"Forge", "$gain":2.0,
+                "property_bag":{"#amount":1296,"#capacity":!expr(!ref(this.property.amount) / BLOCK)},
+                "text":!ref(this.variable.caption),
+                "alpha":!expr(!ref(this.property.amount) * !ref(this.variable.gain)),
+                "visible":!expr(0 < !ref(this.property.capacity))}}
+        )jx");
+        require(local.ok(), "Local property/variable references and dependent constant expressions compile");
+        require(local.layout["constants"]["BLOCK"] == 1296, "Constant arithmetic respects precedence and dependencies");
+        require(local.document["root"]["text"] == "$caption", "Direct variable reference preserves native variable resolution");
+        require(local.document["root"]["bindings"].size() == 3, "Local expressions generate only their destination bindings");
+        for (const auto& binding : local.document["root"]["bindings"])
+            require(!binding.contains("source_control_name"), "Local properties stay on the consumer");
+        require(local.metadata()["language_version"] == 2, "Metadata advertises language version independently of layout schema");
+        const auto prefixed = compiler.compileText("quoted", R"jx({"root":{"text":!ref(this.variable."$caption"),
+            "alpha":!ref(this.property."#amount")}})jx");
+        require(prefixed.ok() && prefixed.document["root"]["text"] == "$caption", "Quoted matching prefixes are accepted");
+        for (const auto& code : {
+            R"jx({"root":{"alpha":!ref(this.binding.amount)}})jx",
+            R"jx({"root":{"alpha":!ref(this.property."$amount")}})jx",
+            R"jx({"root":{"collection_index":!indexof(!ref(this.property.amount))}})jx",
+            R"jx(!structure C { n: radix<0,1>; } {"root":{"controls":[!use C as this]}})jx",
+            R"jx(!const X = !expr(!ref(this.property.amount)); {})jx",
+            R"jx(!const X = !expr(1.0 + 2); {})jx",
+            R"jx(!const X = Y + 1; !const Y = 2; {})jx",
+            R"jx(!const X = 1 / 0; {})jx",
+            R"jx(!const X = 9223372036854775807 + 1; {})jx",
+            R"jx(!const X = -9223372036854775808 / -1; {})jx",
+            R"jx(!compiler optimize unknown {})jx",
+            R"jx(!compiler optimize fold maybe {})jx"})
+            require(!compiler.compileText("bad-v2", code).ok(), "Reject invalid local references, constants and options");
+        const auto large = compiler.compileText("large", R"jx(!const BIG = 1000001 * 2;
+            !const MIN = -9223372036854775808; {"root":{"size":!expr(BIG + 1)}})jx");
+        require(large.ok() && large.document["root"]["size"] == 2000003, "Checked arithmetic supports signed 64-bit constants");
+        const auto disabled = compiler.compileText("disabled", R"jx(!compiler optimize disable;
+            !const N = !expr(2 * 3); {"root":{"alpha":!expr(N * 4)}})jx");
+        require(disabled.ok() && disabled.layout["constants"]["N"] == 6 && disabled.document["root"]["alpha"].is_string(),
+            "Disabled optional optimization still evaluates mandatory declarations");
+        const auto partial = compiler.compileText("partial", R"jx(!compiler optimize constexpr disable
+            !compiler optimize fold enable
+            {"root":{"alpha":!expr(!ref(this.property.amount) + 2 * 3)}})jx");
+        require(partial.ok() && partial.document["root"]["bindings"][0]["source_property_name"].get<std::string>().find("6") != std::string::npos,
+            "fold simplifies constant arithmetic subtrees of runtime expressions");
+        const auto noFold = compiler.compileText("no-fold", R"jx(!compiler optimize disable
+            {"root":{"alpha":!expr(!ref(this.property.amount) + 2 * 3)}})jx");
+        require(noFold.ok() && noFold.document["root"]["bindings"][0]["source_property_name"].get<std::string>().find("2 * 3") != std::string::npos,
+            "disable preserves authored runtime arithmetic");
+        const auto constexprOnly = compiler.compileText("constexpr", R"jx(!compiler optimize disable
+            !compiler optimize constexpr enable
+            {"root":{"alpha":!expr(2 * 3)}})jx");
+        require(constexprOnly.ok() && constexprOnly.document["root"]["alpha"] == 6, "constexpr may be enabled independently of fold");
+        const auto floatExpr = compiler.compileText("float", R"jx(!compiler optimize max
+            {"root":{"alpha":!expr(1.0 / 2.0)}})jx");
+        require(floatExpr.ok() && floatExpr.document["root"]["alpha"].is_string(), "Optimization retains native float expressions");
         std::cout << "Compiler tests passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

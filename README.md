@@ -435,3 +435,55 @@ emitted instance. The end is exclusive. Empty ranges emit nothing. Indexed
 references use `!ref(records[Index].field)`. Use a pack group when a separately
 declared reusable control must access those instances through an ancestor.
 Existing `!use`, `!for`, `${...}`, and quoted `!ref` syntax remain supported.
+
+## Language version 2 (alpha.9)
+
+`--version` reports the compiler and language versions. Metadata and `--plan`
+include `language_version: 2`; transport/layout schema versions are unchanged.
+
+Local references use `!ref(this.property.name)` for `#name` (a property bag or
+binding value) and `!ref(this.variable.name)` for `$name`. They use the current
+control's native scope, including inherited values. No `this.binding` namespace
+exists. Quoted names may include their matching prefix, such as
+`!ref(this.property."#amount")`. Local references have no collection metadata.
+A direct variable reference emits `$name`; local properties in expressions do
+not need relay controls or intermediate bindings.
+
+```jsonui
+!const MB_PER_NUGGET = 16;
+!const MB_PER_INGOT = !expr(MB_PER_NUGGET * 9);
+!const MB_PER_BLOCK = MB_PER_INGOT * 9;
+!compiler optimize max
+{
+    "item": {
+        "property_bag": {
+            "#capacity_blocks": !expr(!ref(header.capacity) / MB_PER_BLOCK)
+        },
+        "visible": !expr(0 < !ref(this.property.capacity_blocks))
+    }
+}
+```
+
+Constants accept integer arithmetic, parentheses and references to earlier
+constants, with or without `!expr(...)`. Division truncates toward zero. Unknown
+names, runtime references, floats, division by zero and signed 64-bit overflow
+are errors. Imported constants keep their source navigation.
+
+Compiler directives belong before the document, optionally ending with `;`:
+
+```jsonui
+!compiler optimize disable
+!compiler optimize max
+!compiler optimize fold enable
+!compiler optimize constexpr enable
+!compiler optimize constexpr disable
+```
+
+Both passes are enabled by default. `disable` disables both; `max` enables both.
+`fold` folds integer arithmetic subtrees inside runtime expressions without
+reassociation. `constexpr` evaluates wholly constant integer `!expr` values into
+JSON numbers. Later options override earlier ones. Options apply to the current
+module; imports do not override the importing module. These passes preserve
+native float, string, boolean and comparison semantics. Mandatory declaration,
+loop and allocation evaluation always runs. Packing policy remains controlled
+by `!packgroup` / `!aggressive` and is not affected by these options.

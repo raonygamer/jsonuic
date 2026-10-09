@@ -1,4 +1,5 @@
 #include "Internal.hpp"
+#include "Expression.hpp"
 #include <algorithm>
 #include <regex>
 #include <set>
@@ -64,6 +65,7 @@ private:
     bool carrier();
     void structure(bool exported);
     void constant(bool exported);
+    void compilerOptions();
     void emitLayout();
     Json value(const std::string& path, size_t depth = 0);
     Json reference();
@@ -106,6 +108,7 @@ Token Parser::instanceName(bool indexed) {
             token.span.end = expect("]").span.end;
         }
     }
+    if (token.text == "this") throw Failure("this is reserved for local references", token.span);
     static const std::regex valid("[A-Za-z_][A-Za-z_0-9]*");
     if (!std::regex_match(token.text, valid))
         throw Failure("Instance name must be an identifier after interpolation", token.span);
@@ -178,7 +181,15 @@ int64_t Parser::integer() {
 void Parser::constant(bool exported) {
     auto name = identifier();
     expect("=");
-    auto number = integer();
+    const auto source = peek().span;
+    const bool wrapped = accept("!expr");
+    if (wrapped) expect("(");
+    auto pieces = expression();
+    if (wrapped) expect(")");
+    auto evaluated = IntegerExpression(pieces, source).lower(true, true);
+    if (!evaluated.is_number_integer())
+        throw Failure("Constant declarations require integer arithmetic using earlier constants", source);
+    auto number = evaluated.get<int64_t>();
     expect(";");
     if (constants.contains(name.text) || module.structures.contains(name.text))
         throw Failure("Duplicate declaration '" + name.text + "'", name.span);
@@ -186,6 +197,24 @@ void Parser::constant(bool exported) {
     module.constants[name.text] = {number, name.span, exported};
     c.result.symbols.push_back({name.text, "constant", std::to_string(number), name.span});
 }
+void Parser::compilerOptions() {
+    expect("!compiler");
+    expect("optimize");
+    auto option = identifier();
+    if (option.text == "disable" || option.text == "max") {
+        const bool enabled = option.text == "max";
+        module.optimization.fold = enabled;
+        module.optimization.constexprExpressions = enabled;
+    } else if (option.text == "fold" || option.text == "constexpr") {
+        auto setting = identifier();
+        if (setting.text != "enable" && setting.text != "disable")
+            throw Failure("Expected enable or disable", setting.span);
+        if (option.text == "fold") module.optimization.fold = setting.text == "enable";
+        else module.optimization.constexprExpressions = setting.text == "enable";
+    } else throw Failure("Unknown compiler optimization option '" + option.text + "'", option.span);
+    accept(";");
+}
+
 bool Parser::carrier() {
     expect("(");
     const auto width = take();
@@ -489,8 +518,22 @@ Json Parser::rangedUse(const std::string& path, size_t firstIndex) {
 Json Parser::reference() {
     auto begin = expect("!ref");
     expect("(");
-    auto instance = instanceName(true);
+    auto instance = peek().text == "this" ? take() : instanceName(true);
     expect(".");
+    if (instance.text == "this") {
+        auto space = identifier();
+        if (space.text != "property" && space.text != "variable")
+            throw Failure("this supports only property and variable", space.span);
+        expect(".");
+        auto nameSource = peek().span;
+        auto name = peek().text.starts_with('"') ? string() : identifier().text;
+        const char prefix = space.text == "property" ? '#' : '$';
+        if (!name.empty() && name.front() == prefix) name.erase(0, 1);
+        if (!std::regex_match(name, std::regex("[A-Za-z_][A-Za-z_0-9]*")))
+            throw Failure("Local reference name must be an identifier with its optional matching prefix", nameSource);
+        begin.span.end = expect(")").span.end;
+        return {{"__jx", "ref"}, {"local", space.text}, {"member", name}, {"source", spanJson(begin.span)}};
+    }
     auto member = identifier();
     bool present = false;
     if (accept(".")) { expect("present"); present = true; }
@@ -508,6 +551,8 @@ Json Parser::slotMetadata() {
     auto field = reference();
     auto end = expect(")");
     begin.span.end = end.span.end;
+    if (field.contains("local"))
+        throw Failure(begin.text + " requires a structure field; local values have no collection slot", begin.span);
     if (field.value("present", false))
         throw Failure(begin.text + " requires a field reference without .present", begin.span);
     return {{"__jx", begin.text.substr(1)}, {"reference", field}, {"source", spanJson(begin.span)}};
@@ -525,13 +570,15 @@ Json Parser::expression(int minimum, size_t depth) {
         parts.push_back(")");
     } else if (peek().text == "-" || peek().text == "not") {
         auto op = take().text;
-        parts.push_back("(");
-        if (op == "-")
-            parts.push_back("0");
-        parts.push_back(op);
-        for (auto& part : expression(6, depth + 1))
-            parts.push_back(part);
-        parts.push_back(")");
+        if (op == "-" && !peek().text.empty() && std::isdigit(static_cast<unsigned char>(peek().text.front()))) {
+            parts.push_back("-" + take().text);
+        } else {
+            parts.push_back("(");
+            if (op == "-") parts.push_back("0");
+            parts.push_back(op);
+            for (auto& part : expression(6, depth + 1)) parts.push_back(part);
+            parts.push_back(")");
+        }
     } else if (peek().text == "!indexof" || peek().text == "!collectionof")
         parts.push_back(slotMetadata());
     else if (peek().text == "!ref")
@@ -768,7 +815,9 @@ void Parser::emitLayout() {
 }
 Module Parser::parse() {
     while (peek().text.starts_with("!")) {
-        if (peek().text == "!emitlayout")
+        if (peek().text == "!compiler")
+            compilerOptions();
+        else if (peek().text == "!emitlayout")
             emitLayout();
         else if (accept("!import")) {
             expect("{");

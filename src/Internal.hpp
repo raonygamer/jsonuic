@@ -39,7 +39,11 @@ struct Constant {
     SourceSpan source;
     bool exported;
 };
+struct Optimization {
+    bool fold = true, constexprExpressions = true;
+};
 struct Module {
+    Optimization optimization;
     std::map<std::string, Constant> constants;
     std::map<std::string, Structure> structures;
     Json document = Json::object();

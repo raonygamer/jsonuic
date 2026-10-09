@@ -36,7 +36,7 @@ Result Compiler::compileText(const std::string& file, const std::string& text) c
     return context.result;
 }
 Json Result::metadata() const {
-    Json output = {{"schema_version", 1},       {"dependencies", dependencies},
+    Json output = {{"schema_version", 1}, {"language_version", LanguageVersion}, {"compiler_version", CompilerVersion},       {"dependencies", dependencies},
                    {"symbols", Json::array()},  {"references", Json::array()},
                    {"mappings", Json::array()}, {"artifacts", Json::array()}};
     for (auto& s : symbols)

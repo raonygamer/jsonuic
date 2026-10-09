@@ -19,6 +19,10 @@ void write(const fs::path& p, const Json& j, int indent) {
 }
 int main(int argc, char** argv) {
     try {
+        if (argc == 2 && std::string(argv[1]) == "--version") {
+            std::cout << "bedrock-ui-compiler " << CompilerVersion << " (language " << LanguageVersion << ")\n";
+            return 0;
+        }
         if (argc < 2) {
             std::cerr
                 << "bedrock-ui-compiler INPUT.jsonui [-o OUTPUT.json] [--layout FILE] [--metadata FILE] "
@@ -77,7 +81,8 @@ int main(int argc, char** argv) {
         if (plan) {
             if (!output.empty() || !layout.empty() || !metadata.empty())
                 throw std::runtime_error("--plan cannot be combined with output options");
-            Json bundle = {{"document", result.document.dump(indent)},
+            Json bundle = {{"language_version", LanguageVersion}, {"compiler_version", CompilerVersion},
+                           {"document", result.document.dump(indent)},
                            {"dependencies", result.dependencies},
                            {"artifacts", Json::array()}};
             for (const auto& artifact : result.artifacts)

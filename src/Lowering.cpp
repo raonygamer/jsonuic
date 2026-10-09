@@ -1,4 +1,5 @@
 #include "Internal.hpp"
+#include "Expression.hpp"
 #include <algorithm>
 #include <cctype>
 #include <regex>
@@ -358,6 +359,14 @@ public:
     }
 
     std::string ref(const Json& r, Json& consumer, const std::string& requestedTarget = {}) {
+        if (r.contains("local")) {
+            const auto token = std::string(r.at("local") == "property" ? "#" : "$") + r.at("member").get<std::string>();
+            if (!requestedTarget.empty() && r.at("local") == "property" && requestedTarget != token) {
+                view(consumer, token, requestedTarget);
+                return requestedTarget;
+            }
+            return token;
+        }
         const auto [instance, found] = resolveReference(r);
         const auto& i = *instance;
         const auto span = getSpan(r["source"]);
@@ -397,6 +406,10 @@ public:
         } else if (directive && v.is_object() && v.value("__jx", "") == "ref") {
             auto target = property.empty() ? "#jx_value_" + std::to_string(bindingId++) : "#" + property;
             auto expression = ref(v, added, target);
+            if (expression.starts_with('$')) {
+                v = expression;
+                return;
+            }
             if (!expression.starts_with('#')) {
                 if (v.value("present", false))
                     throw Failure("ItemSlot has no data presence reader", getSpan(v["source"]));
@@ -411,49 +424,16 @@ public:
                 if (part.is_object() && (part.value("__jx", "") == "indexof" || part.value("__jx", "") == "collectionof"))
                     part = slotMetadata(part).dump();
             }
-            // Fold only integer arithmetic, for construction-time grid positions and
-            // indices. Float/string/boolean expressions retain native runtime semantics.
-            std::vector<std::string> staticTokens;
-            bool isStatic = true;
-            for (auto& part : v["pieces"]) {
-                if (part.is_object()) {
-                    if (part.value("__jx", "") == "static")
-                        staticTokens.push_back(std::to_string(allocation(part.at("value"))));
-                    else { isStatic = false; break; }
-                } else {
-                    auto token = part.get<std::string>();
-                    auto number = Json::parse(token, nullptr, false);
-                    if (!(number.is_number_integer() || token == "+" || token == "-" ||
-                          token == "*" || token == "/" || token == "(" || token == ")")) {
-                        isStatic = false; break;
-                    }
-                    staticTokens.push_back(token);
-                }
-            }
-            if (isStatic) {
-                size_t pos = 0;
-                std::function<int64_t(int)> evaluate = [&](int min) -> int64_t {
-                    auto token = staticTokens.at(pos++);
-                    int64_t left;
-                    if (token == "(") { left = evaluate(0); ++pos; }
-                    else left = std::stoll(token);
-                    while (pos < staticTokens.size()) {
-                        auto op = staticTokens[pos];
-                        int priority = op == "+" || op == "-" ? 1 : op == "*" || op == "/" ? 2 : -1;
-                        if (priority < min) break;
-                        ++pos;
-                        auto right = evaluate(priority + 1);
-                        if (left < -1000000 || left > 1000000 || right < -1000000 || right > 1000000)
-                            throw Failure("Static arithmetic operand exceeds supported range", getSpan(v["source"]));
-                        if (op == "/" && right == 0)
-                            throw Failure("Division by zero in static expression", getSpan(v["source"]));
-                        left = op == "+" ? left + right : op == "-" ? left - right : op == "*" ? left * right : left / right;
-                    }
-                    return left;
-                };
-                v = evaluate(0);
+            for (auto& part : v["pieces"])
+                if (part.is_object() && part.value("__jx", "") == "static")
+                    part = std::to_string(allocation(part.at("value")));
+            const auto optimized = IntegerExpression(v["pieces"], getSpan(v["source"])).lower(
+                module.optimization.fold, module.optimization.constexprExpressions);
+            if (optimized.is_number_integer()) {
+                v = optimized;
                 return;
             }
+            v["pieces"] = optimized;
             std::string expression = "(";
             for (auto& part : v["pieces"]) {
                 auto token = part.is_object()
