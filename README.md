@@ -81,6 +81,12 @@ Forward offset queries are errors (ordinary runtime `!ref` can refer forward).
 These queries work inside `at(...)`, including loop indices and parentheses.
 
 `!ref(instance.member)` becomes a live view binding, not a compile-time value.
+Use `!indexof(!ref(instance.member))` for the field's final physical slot index
+and `!collectionof(!ref(instance.member))` for its collection name. These are
+compile-time literals for both radix and ItemSlot fields, including indexed
+templates and pack groups. They do not generate bindings or decode a radix value.
+`!indexof` also works inside `!expr` arithmetic. Both require a field reference
+without `.present`.
 For `ItemSlot`, it exposes the allocated index. `!expr(...)` combines references
 and Bedrock runtime arithmetic. Write a float denominator for fractional
 division: `!expr(1.0 - !ref(liquid.amount) / 6075.0)`. Floating constants are

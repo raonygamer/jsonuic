@@ -30,6 +30,46 @@ int main() {
         require(result.document.dump().find("__jx\"") == std::string::npos,
                 "No compiler directives in output");
 
+        auto metadata = compiler.compileText("slot-metadata", R"jx(
+            !structure Data { value: radix<0,15>; item: ItemSlot, collection("other_items"); }
+            {"namespace":"slots","main":{"controls":[!use Data as data at(15),
+                {"button":{"type":"button","collection_index":!indexof(!ref(data.item)),
+                    "collection_name":!collectionof(!ref(data.item)),
+                    "size":[!expr(!indexof(!ref(data.value)) + 2),18]}}
+            ]}}
+        )jx");
+        if (!metadata.ok()) throw std::runtime_error(metadata.diagnostics.front().message);
+        const auto& metadataButton = metadata.document["main"]["controls"][1]["button"];
+        const auto& metadataFields = metadata.layout["instances"]["main/data"]["fields"];
+        require(metadataButton["collection_index"] == metadataFields["item"]["index"] &&
+                metadataButton["collection_name"] == "other_items", "Field metadata uses the actual index and field collection");
+        require(metadataButton["size"][0] == metadataFields["value"]["index"].get<int>() + 2 &&
+                !metadataButton.contains("bindings"), "Index metadata folds without runtime bindings, including radix fields");
+        require(metadata.references.size() == 4, "Metadata references retain field navigation");
+        auto groupedMetadata = compiler.compileText("group-metadata", R"jx(
+            !structure Data { value: radix<0,15>; item: ItemSlot; }
+            {"namespace":"slots", !template<integer I> "button": {
+                "type":"button", "collection_index":!indexof(!ref(records[I].item)),
+                "collection_name":!collectionof(!ref(records[I].value))
+            },"main":{"controls":[!packgroup data at(10) !aggressive [!use in range(3) Data as records[]],
+                {"a@button<2>":{}}]}}
+        )jx");
+        require(groupedMetadata.ok(), "Metadata resolves indexed template references after group packing");
+        bool foundMetadataButton = false;
+        for (auto it = groupedMetadata.document.begin(); it != groupedMetadata.document.end(); ++it) {
+            if (!it.value().is_object() || it.value().value("type", "") != "button") continue;
+            foundMetadataButton = true;
+            require(it.value()["collection_index"] == groupedMetadata.layout["instances"]["main/data/records_2"]["fields"]["item"]["index"] &&
+                    it.value()["collection_name"] == "container_items", "Metadata uses final packed field allocation");
+        }
+        require(foundMetadataButton, "Specialized metadata button emitted");
+        for (const auto& call : {"!indexof(!ref(data.missing))", "!collectionof(!ref(missing.item))",
+                                "!indexof(!ref(data.item.present))", "!collectionof(1)", "!indexof(16)"}) {
+            require(!compiler.compileText("invalid-metadata", std::string("!structure D { item: ItemSlot; } ") +
+                "{\"main\":{\"controls\":[!use D as data,{\"button\":{\"collection_index\":" + call + "}}]}}").ok(),
+                "Metadata rejects invalid references, presence expressions and numeric arguments");
+        }
+
         auto carrier = compiler.compileText("carrier", R"jx(
             !structure Data { color: radix<0,16777215>; count: radix<0,63>; item: ItemSlot; } !carrier(30bit);
             {"namespace":"carrier","main":{"controls":[!use Data as data]}}

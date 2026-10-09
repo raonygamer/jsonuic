@@ -337,7 +337,7 @@ public:
             control["controls"].push_back({{"__jx_" + i.name + "_slot_" + std::to_string(slot), reader}});
         return control;
     }
-    std::string ref(const Json& r, Json& consumer, const std::string& requestedTarget = {}) {
+    std::pair<const Instance*, const Field*> resolveReference(const Json& r) {
         auto span = getSpan(r["source"]);
         const std::string name = r["instance"], member = r["member"];
         if (!instances.contains(name))
@@ -348,6 +348,20 @@ public:
         if (found == i.structure.fields.end())
             throw Failure("Unknown member '" + member + "'", span);
         c.result.references.push_back({span, found->source});
+        return {&i, &*found};
+    }
+
+    Json slotMetadata(const Json& value) {
+        const auto [instance, field] = resolveReference(value.at("reference"));
+        if (value.at("__jx") == "indexof") return instance->start + field->slot;
+        return field->collection;
+    }
+
+    std::string ref(const Json& r, Json& consumer, const std::string& requestedTarget = {}) {
+        const auto [instance, found] = resolveReference(r);
+        const auto& i = *instance;
+        const auto span = getSpan(r["source"]);
+        const std::string member = r["member"];
         if (!i.group.empty()) {
             const bool presence = r.value("present", false);
             if (found->kind == "ItemSlot" && !presence) return std::to_string(i.start + found->slot);
@@ -378,6 +392,8 @@ public:
         const auto directive = module.directives.contains(path);
         if (directive && v.is_object() && v.value("__jx", "") == "static") {
             v = allocation(v.at("value"));
+        } else if (directive && v.is_object() && (v.value("__jx", "") == "indexof" || v.value("__jx", "") == "collectionof")) {
+            v = slotMetadata(v);
         } else if (directive && v.is_object() && v.value("__jx", "") == "ref") {
             auto target = property.empty() ? "#jx_value_" + std::to_string(bindingId++) : "#" + property;
             auto expression = ref(v, added, target);
@@ -391,6 +407,10 @@ public:
             // an extra alias callback on every direct !ref.
             v = target;
         } else if (directive && v.is_object() && v.value("__jx", "") == "expr") {
+            for (auto& part : v["pieces"]) {
+                if (part.is_object() && (part.value("__jx", "") == "indexof" || part.value("__jx", "") == "collectionof"))
+                    part = slotMetadata(part).dump();
+            }
             // Fold only integer arithmetic, for construction-time grid positions and
             // indices. Float/string/boolean expressions retain native runtime semantics.
             std::vector<std::string> staticTokens;

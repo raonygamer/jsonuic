@@ -67,6 +67,7 @@ private:
     void emitLayout();
     Json value(const std::string& path, size_t depth = 0);
     Json reference();
+    Json slotMetadata();
     Json rangedUse(const std::string& path, size_t firstIndex);
     Json expression(int minimum = 0, size_t depth = 0);
     Json allocationExpression(int minimum = 0, size_t depth = 0);
@@ -501,6 +502,17 @@ Json Parser::reference() {
             {"present", present},
             {"source", spanJson(begin.span)}};
 }
+Json Parser::slotMetadata() {
+    auto begin = take();
+    expect("(");
+    auto field = reference();
+    auto end = expect(")");
+    begin.span.end = end.span.end;
+    if (field.value("present", false))
+        throw Failure(begin.text + " requires a field reference without .present", begin.span);
+    return {{"__jx", begin.text.substr(1)}, {"reference", field}, {"source", spanJson(begin.span)}};
+}
+
 Json Parser::expression(int minimum, size_t depth) {
     if (depth > 128)
         fail("Maximum expression depth exceeded");
@@ -520,7 +532,9 @@ Json Parser::expression(int minimum, size_t depth) {
         for (auto& part : expression(6, depth + 1))
             parts.push_back(part);
         parts.push_back(")");
-    } else if (peek().text == "!ref")
+    } else if (peek().text == "!indexof" || peek().text == "!collectionof")
+        parts.push_back(slotMetadata());
+    else if (peek().text == "!ref")
         parts.push_back(reference());
     else if (peek().text == "!sizeof" || peek().text == "!offsetof")
         parts.push_back({{"__jx", "static"}, {"value", allocationExpression(3)}});
@@ -586,7 +600,8 @@ Json Parser::value(const std::string& path, size_t depth) {
     if (++expandedValues > 100000)
         fail("Expansion exceeds 100000 values");
     const auto begin = peek().span;
-    if (peek().text == "!ref" || peek().text == "!expr" || peek().text == "!use" || peek().text == "!packgroup")
+    if (peek().text == "!ref" || peek().text == "!indexof" || peek().text == "!collectionof" ||
+        peek().text == "!expr" || peek().text == "!use" || peek().text == "!packgroup")
         module.directives.insert(path);
     Json result;
     if (peek().text == "{" && path.empty()) discoverTemplates();
@@ -657,7 +672,9 @@ Json Parser::value(const std::string& path, size_t depth) {
             if (!accept(";"))
                 expect(",");
         }
-    } else if (peek().text == "!ref")
+    } else if (peek().text == "!indexof" || peek().text == "!collectionof")
+        result = slotMetadata();
+    else if (peek().text == "!ref")
         result = reference();
     else if (peek().text == "!sizeof" || peek().text == "!offsetof") {
         module.directives.insert(path);
