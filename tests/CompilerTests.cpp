@@ -30,6 +30,85 @@ int main() {
         require(result.document.dump().find("__jx\"") == std::string::npos,
                 "No compiler directives in output");
 
+        auto carrier = compiler.compileText("carrier", R"jx(
+            !structure Data { color: radix<0,16777215>; count: radix<0,63>; item: ItemSlot; } !carrier(30bit);
+            {"namespace":"carrier","main":{"controls":[!use Data as data]}}
+            !emitlayout(main/data) to "layout.json";
+        )jx");
+        if (!carrier.ok()) throw std::runtime_error(carrier.diagnostics.front().message);
+        require(carrier.layout["structures"]["Data"]["slot_count"] == 2, "30 bits share one carrier plus the item slot");
+        require(carrier.layout["instances"]["main/data"]["fields"]["count"]["multiplier"] == 16777216,
+                "Count extends the RGB24 payload using an integer multiplier");
+        require(carrier.layout["schema_version"] == 2 && carrier.artifacts[0].content["schema_version"] == 2,
+                "Extended transport versions both the full and emitted contracts");
+        require(carrier.layout["payload"]["count_min"] == 1 && carrier.layout["payload"]["count_max"] == 64 &&
+                carrier.layout["payload"]["capacity"] == 1073741824, "Physical count excludes zero");
+        require(carrier.document.dump().find("item_durability") == std::string::npos,
+                "30-bit carriers need no durability bindings");
+        require(!compiler.compileText("too-wide", "!structure D { n: radix<0,1073741823>; }").ok(),
+                "Large fields require an explicit 30-bit carrier");
+        require(compiler.compileText("wide", "!structure D { n: radix<0,1073741823>; } !carrier(30bit);").ok(),
+                "A whole 30-bit field is allowed");
+        require(!compiler.compileText("overflow", "!structure D { n: radix<0,1073741824>; } !carrier(30bit);").ok(),
+                "Carrier arithmetic never exceeds its 30-bit capacity");
+        require(!compiler.compileText("unknown-carrier", "!structure D { n: radix<0,1>; } !carrier(31bit);").ok(),
+                "Unknown carrier widths produce diagnostics");
+        require(!compiler.compileText("duplicate-carrier", "!structure D { n: radix<0,1>; } !carrier(24bit) !carrier(30bit);").ok(),
+                "Duplicate carrier modifiers produce diagnostics");
+        require(!compiler.compileText("global-carrier", "!structure D { n: radix<0,1>, scope(global); } !carrier(30bit);").ok(),
+                "Stack-count carriers require a collection provider");
+        auto carrierGroup = compiler.compileText("carrier-group", R"jx(
+            !structure D { n: radix<0,1023>; }
+            {"namespace":"g","main":{"controls":[
+                !packgroup data !pack_aggressive !carrier(30bit) [!use in range(3) D as records[]]
+            ]}}
+        )jx");
+        require(carrierGroup.ok() && carrierGroup.layout["pack_groups"]["main/data"]["data_slot_count"] == 1,
+                "Free-order packing uses all 30 bits across instances");
+        require(carrierGroup.layout["instances"]["main/data/records_2"]["fields"]["n"]["channel"] == "color_count",
+                "Group channel assignments override the standalone structure layout");
+        for (const auto& modifier : {"", "!carrier(24bit)", "!carrier(30bit)"}) {
+            auto inheritedCarrier = compiler.compileText("inherited-carrier", std::string(R"jx(
+                !structure D { n: radix<0,1023>; } !carrier(30bit);
+                {"namespace":"g","main":{"controls":[!packgroup data )jx") + modifier + R"jx( !pack_aggressive [
+                    !use in range(3) D as records[]
+                ]]}})jx");
+            if (!inheritedCarrier.ok()) throw std::runtime_error(inheritedCarrier.diagnostics.front().message);
+            const bool legacy = std::string(modifier) == "!carrier(24bit)";
+            require(inheritedCarrier.layout["pack_groups"]["main/data"]["data_slot_count"] == (legacy ? 2 : 1),
+                    "Group inherits a 30-bit member unless its carrier is explicitly overridden");
+            const auto& field = inheritedCarrier.layout["instances"]["main/data/records_0"]["fields"]["n"];
+            require(field.value("channel", "color") == (legacy ? "color" : "color_count"),
+                    "Inherited and overridden carrier match the emitted instance channel");
+        }
+        auto explicitLegacy = compiler.compileText("legacy", "!structure D { n: radix<0,1>; } !carrier(24bit);");
+        require(explicitLegacy.ok() && explicitLegacy.layout["schema_version"] == 1,
+                "Explicit and default 24-bit carriers keep the existing manifest contract");
+        const std::string packingFixture = R"jx(
+            !structure D {
+                a: radix<0,4095>; b: radix<0,4095>; item: ItemSlot;
+                c: radix<0,262143>; d: radix<0,262143>;
+            } !carrier(30bit);
+            {"namespace":"packing","main":{"controls":[!packgroup data )jx";
+        const auto opportunistic = compiler.compileText("packing", packingFixture + "[!use D as record]]}}");
+        require(opportunistic.ok(), "Pack groups need no packing modifier");
+        const auto& ordinaryGroup = opportunistic.layout["pack_groups"]["main/data"];
+        require(ordinaryGroup["packing"] == "opportunistic" && ordinaryGroup["data_slot_count"] == 3,
+                "Default group preserves radix declaration order rather than reordering to save a slot");
+        const auto& ordinaryFields = opportunistic.layout["instances"]["main/data/record"]["fields"];
+        require(ordinaryFields["a"]["index"] == 0 && ordinaryFields["b"]["index"] == 0 &&
+                ordinaryFields["b"]["multiplier"] == 4096 && ordinaryFields["c"]["index"] == 1 &&
+                ordinaryFields["d"]["index"] == 2 && ordinaryFields["item"]["index"] == 3,
+                "Opportunistic groups fill existing carriers first and allocate item slots after data");
+        const auto reordered = compiler.compileText("packing", packingFixture + "!aggressive [!use D as record]]}}");
+        const auto legacyReordered = compiler.compileText("packing", packingFixture + "!pack_aggressive [!use D as record]]}}");
+        require(reordered.ok() && legacyReordered.ok() && reordered.document == legacyReordered.document &&
+                reordered.layout == legacyReordered.layout &&
+                reordered.layout["pack_groups"]["main/data"]["data_slot_count"] == 2,
+                "Both aggressive spellings reorder fields into the same smaller layout");
+        require(!compiler.compileText("packing", packingFixture + "!aggressive !pack_aggressive [!use D as record]]}}").ok(),
+                "Combining aliases is a duplicate modifier");
+
         const auto templateSource = R"jx(
         !structure Liquid { type: radix<0,15>; }
         {"namespace":"templated",
@@ -106,6 +185,10 @@ int main() {
             "a", "!structure A { a: radix<0,15>; item: ItemSlot; b: radix<0,63>; } !pack_aggressive;");
         require(aggressive.ok() && aggressive.layout["structures"]["A"]["slot_count"] == 2,
                 "Aggressive packing");
+        const auto shortAggressive = compiler.compileText(
+            "a", "!structure A { a: radix<0,15>; item: ItemSlot; b: radix<0,63>; } !aggressive;");
+        require(shortAggressive.ok() && shortAggressive.layout == aggressive.layout,
+                "Aggressive alias also preserves standalone structure semantics");
         auto sequential =
             compiler.compileText("a", "!structure A { a: radix<0,15>; item: ItemSlot; b: radix<0,63>; }");
         require(sequential.ok() && sequential.layout["structures"]["A"]["slot_count"] == 3,

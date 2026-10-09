@@ -13,7 +13,7 @@ struct Token {
     SourceSpan span;
 };
 struct Field {
-    std::string name, kind, collection, scope = "collection", condition = "always";
+    std::string name, kind, collection, scope = "collection", condition = "always", channel = "color";
     int64_t min = 0, max = 0;
     uint64_t radix = 1, multiplier = 1, slot = 0;
     SourceSpan source;
@@ -22,7 +22,7 @@ struct Structure {
     std::string name, collection = "container_items";
     std::vector<Field> fields;
     SourceSpan source;
-    bool exported = false, aggressive = false;
+    bool exported = false, aggressive = false, countCarrier = false;
     uint64_t slots = 0;
 };
 struct LayoutSelection {
@@ -60,6 +60,7 @@ SourceSpan getSpan(const Json& value);
 std::vector<Token> lex(const std::string& file, const std::string& text);
 void pack(Structure& structure, uint64_t capacity);
 void packFree(Structure& structure, uint64_t capacity);
+uint64_t channelCapacity(const Field& field, uint64_t colorCapacity);
 void lower(Context& context, Module& module);
 void emitLayouts(Context& context, const Module& module);
 void fingerprint(Json& layout);

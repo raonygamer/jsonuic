@@ -61,6 +61,7 @@ private:
     Token instanceName(bool indexed = false);
     std::string string();
     int64_t integer();
+    bool carrier();
     void structure(bool exported);
     void constant(bool exported);
     void emitLayout();
@@ -184,6 +185,15 @@ void Parser::constant(bool exported) {
     module.constants[name.text] = {number, name.span, exported};
     c.result.symbols.push_back({name.text, "constant", std::to_string(number), name.span});
 }
+bool Parser::carrier() {
+    expect("(");
+    const auto width = take();
+    if (width.text != "24" && width.text != "30")
+        throw Failure("Supported carriers: 24bit (color) and 30bit (color plus count)", width.span);
+    expect("bit");
+    expect(")");
+    return width.text == "30";
+}
 void Parser::structure(bool exported) {
     auto name = identifier();
     Structure s;
@@ -204,11 +214,10 @@ void Parser::structure(bool exported) {
             expect(",");
             f.max = integer();
             expect(">");
-            if (f.min < -16777216 || f.max > 16777215 || f.min > f.max)
-                throw Failure("Radix bounds must be ordered and fit the 24-bit transport", f.source);
+            if (f.min < -1073741824 || f.max > 1073741823 || f.min > f.max)
+                throw Failure("Radix bounds must be ordered and fit signed 30-bit field bounds", f.source);
             f.radix = static_cast<uint64_t>(f.max - f.min) + 1;
-            if (f.radix > c.options.payloadCapacity)
-                throw Failure("Field exceeds payload capacity", f.source);
+            if (f.radix > (1u << 30)) throw Failure("Field exceeds the largest transport channel", f.source);
         } else if (f.kind != "ItemSlot")
             throw Failure("Unknown field type '" + f.kind + "'", f.source);
         std::set<std::string> modifiers;
@@ -238,15 +247,20 @@ void Parser::structure(bool exported) {
             throw Failure("Duplicate member '" + f.name + "'", f.source);
         s.fields.push_back(f);
     }
-    while (peek().text == "!collection" || peek().text == "!pack_aggressive" ||
-           peek().text == "!pack_sequential_radixes") {
+    bool hasCarrier = false;
+    while (peek().text == "!collection" || peek().text == "!pack_aggressive" || peek().text == "!aggressive" ||
+           peek().text == "!pack_sequential_radixes" || peek().text == "!carrier") {
         auto modifier = take();
         if (modifier.text == "!collection") {
             expect("(");
             s.collection = string();
             expect(")");
+        } else if (modifier.text == "!carrier") {
+            if (hasCarrier) throw Failure("Duplicate carrier modifier", modifier.span);
+            s.countCarrier = carrier();
+            hasCarrier = true;
         } else
-            s.aggressive = modifier.text == "!pack_aggressive";
+            s.aggressive = modifier.text == "!pack_aggressive" || modifier.text == "!aggressive";
     }
     accept(";");
     pack(s, c.options.payloadCapacity);
@@ -660,7 +674,19 @@ Json Parser::value(const std::string& path, size_t depth) {
         if (accept("at")) {
             expect("("); result["start"] = allocationExpression(); expect(")");
         }
-        expect("!pack_aggressive");
+        bool aggressive = false, hasCarrier = false;
+        while (peek().text == "!pack_aggressive" || peek().text == "!aggressive" || peek().text == "!carrier") {
+            const auto modifier = take();
+            if (modifier.text == "!pack_aggressive" || modifier.text == "!aggressive") {
+                if (aggressive) throw Failure("Duplicate packing modifier", modifier.span);
+                aggressive = true;
+            } else {
+                if (hasCarrier) throw Failure("Duplicate carrier modifier", modifier.span);
+                result["count_carrier"] = carrier();
+                hasCarrier = true;
+            }
+        }
+        result["aggressive"] = aggressive;
         result["members"] = value(path + "/members", depth + 1);
         if (!result["members"].is_array() || result["members"].empty())
             throw Failure("Pack group requires a nonempty array of !use instances", name.span);

@@ -41,7 +41,7 @@ Bounds are inclusive. The fields above use bases 16, 6076, 65 and fit in one
 a visible item renderer; presentation remains authored JSONUI.
 
 Adjacent compatible radix fields pack by default. `ItemSlot` breaks the group;
-`!pack_aggressive` uses deterministic first-fit packing across those boundaries
+`!aggressive` (also spelled `!pack_aggressive`) uses deterministic first-fit packing across those boundaries
 and places item slots afterward. Collection, scope and condition must match to
 share storage. Incompatible fields start a new slot. A member can override the
 default with `collection("name")`. Source scopes are `collection` and `global`;
@@ -257,8 +257,13 @@ A group belongs directly inside a control's `controls` array:
 ]
 ```
 
-The compiler searches deterministic alternative field orders with a bounded work
-budget. It packs compatible radix fields across instances, then allocates each
+Without a packing modifier, `!packgroup` uses opportunistic first-fit packing:
+radix fields are visited in declaration order across members and placed in the
+first compatible carrier with space. Item slots are allocated after the data.
+Fields are not reordered to seek a tighter arrangement.
+
+Add `!aggressive` (or its compatible spelling `!pack_aggressive`) to search
+deterministic alternative field orders with a bounded work budget. It packs compatible radix fields across instances, then allocates each
 `ItemSlot` separately. A logarithmic lower bound can terminate the search early;
 otherwise the output is the best arrangement found, not a general optimality
 claim. Fields with different update conditions never share a payload. Members
@@ -285,6 +290,53 @@ other instances sharing it. A layout hash changes when packing changes; stored
 payloads must be re-encoded using the old and new manifests rather than copied
 by old numeric slot positions.
 
+### 30-bit color/count carriers
+
+Opt in with `!carrier(30bit)` on a structure or a pack group:
+
+```jsonui
+!structure Data {
+    value: radix<0, 1073741823>;
+} !carrier(30bit);
+
+"controls": [
+    !packgroup data !carrier(30bit) !aggressive [
+        !use Header as header,
+        !use in range(54) Cell as items[]
+    ]
+]
+```
+
+The group modifier applies to all its members regardless of their standalone
+structure layouts. Without an explicit group modifier, a group inherits the
+widest carrier requested by its members, so structures marked `!carrier(30bit)`
+also use 30-bit packing inside groups. Unmarked structures default to RGB24;
+`!carrier(24bit)` selects it explicitly. The 30-bit carrier item needs `minecraft:dyeable` and
+`minecraft:max_stack_size: 64`. It does not need durability.
+
+```text
+payload = RGB24 + (stack_count - 1) * 16777216
+RGB24   = payload % 16777216
+count   = floor(payload / 16777216) + 1
+```
+
+The payload range is `0..1073741823`; physical counts are always `1..64`.
+Payload zero means a black item of count one, not an empty slot. The native
+count binding returns an empty string for count one. The generated expression
+`(0 + #jx_count_text + (#jx_count_text = '') * 1)` reparses decimal counts and
+normalizes that blank to integer one. Each slot has one shared count conversion
+and one color/count combination binding; radix fields use integer division and
+subtraction. No float-to-integer decoder is generated.
+
+Manifests using this transport have `schema_version: 2`, payload encoding
+`item_custom_color_rgb24_stack_count`, capacity `1073741824`, color capacity
+`16777216`, and the count bounds/default. Each extended radix field records
+`channel: "color_count"`. A missing channel remains RGB24, allowing both modes
+in one document. Writers must understand version 2 before enabling the mode.
+All words fit signed 32-bit integer arithmetic. Native numeric comparisons can
+round large integers through float32; compare decoded small fields or their
+integer difference rather than relying on whole-word equality.
+
 RGB24 decoding relies on the native **integer** `#item_custom_color` provider.
 Each field uses one view expression with integer division/multiplication and
 subtraction; there are no bit-by-bit comparison controls. Preview overrides for
@@ -293,7 +345,7 @@ decoding (for example a property-bag `#one: 1.0` for clip ratios).
 
 ### Released rgl filter
 
-Install with `rgl add github.com/raonygamer/BedrockUICompiler/bedrock_ui@v0.1.0-alpha.3`.
+Install with `rgl add github.com/raonygamer/BedrockUICompiler/bedrock_ui@v0.1.0-alpha.7`.
 Run this filter before script bundling. Node.js 18+ and an authenticated GitHub CLI (`gh auth login`) are required.
 The private repository must be accessible to that account. On Windows/Linux
 x64 the filter downloads the compiler from its pinned GitHub prerelease, verifies
