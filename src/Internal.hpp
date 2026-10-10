@@ -46,6 +46,11 @@ struct Module {
     Optimization optimization;
     std::map<std::string, Constant> constants;
     std::map<std::string, Structure> structures;
+    struct InstanceArray {
+        std::string type;
+        std::vector<std::pair<int64_t, std::string>> members;
+    };
+    std::map<std::string, InstanceArray> instanceArrays;
     Json document = Json::object();
     std::set<std::string> directives; // Provenance distinguishes syntax nodes from ordinary JSON objects.
     std::vector<LayoutEmission> emissions;

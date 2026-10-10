@@ -439,7 +439,7 @@ Existing `!use`, `!for`, `${...}`, and quoted `!ref` syntax remain supported.
 ## Language version 2 (alpha.9)
 
 `--version` reports the compiler and language versions. Metadata and `--plan`
-include `language_version: 2`; transport/layout schema versions are unchanged.
+include `language_version: 3`; transport/layout schema versions are unchanged.
 
 Local references use `!ref(this.property.name)` for `#name` (a property bag or
 binding value) and `!ref(this.variable.name)` for `$name`. They use the current
@@ -544,3 +544,35 @@ lowering step: native grid arrays cannot evaluate expressions. Sizes and grid
 positions do not receive runtime property references, and no source-less view
 binding is emitted. Typed JSON variables
 preserve string and float literals during definition evaluation.
+
+### Runtime array selection (language v3, alpha.12)
+
+Numeric array fields can be selected using a runtime index:
+
+```jsonui
+"property_bag": {
+    "#selected_liquid": !ref(header.reservoir_selected_liquid_index),
+    "#liquid_type": !ref(liquids[
+        !compiledrange(this.property.selected_liquid - 1, 0, LAYER_COUNT)
+    ].liquid_type)
+}
+```
+
+`!compiledrange(value, minimum, maximum)` is valid inside a `!ref` array
+index. Bounds are compile-time integers, with an exclusive maximum. It emits
+numeric selection bindings only for declared records in that interval. A
+negative, fractional, missing or out-of-range runtime index returns `0`; it
+does not clamp to another record. An empty range/array also returns `0`.
+
+The wrapper is optional: `!ref(liquids[this.property.selected_liquid - 1].type)`
+selects from the entire declared array. Inside the index, `this.property.name`
+and `this.variable.name` are shorthand for their nested `!ref(...)` forms;
+structure values still use nested references, e.g. `!ref(header.index) - 1`.
+Constant arithmetic indices remain static references. Explicit compiled ranges
+also enforce their bounds for constant indices.
+
+The selection never changes physical slots or layout identity. `ItemSlot`,
+`!indexof` and `!collectionof` still require compile-time indices. Packed
+metadata `.present` remains unsupported. Selection emits a linear number of
+bindings in the number of matching records, so prefer a small explicit range
+for large arrays. Optional optimization settings do not disable this lowering.

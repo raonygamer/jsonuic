@@ -253,6 +253,58 @@ int main() {
         require(!compiler.compileText("duplicate-array", R"jx(!structure S { value: radix<0,3>; }
             {"namespace":"t","main":{"controls":[!use in range(1) S as slots[]; !use S as slots_0]}})jx").ok(),
                 "Indexed arrays cannot silently collide with existing logical instance names");
+        for (const auto* options : {"max", "disable"}) {
+            const auto dynamic = compiler.compileText("dynamic", std::string("!compiler optimize ") + options + R"jx(
+                !structure S { value: radix<0,100>; item: ItemSlot; }
+                !const LIMIT = 6;
+                {"namespace":"dynamic","main":{"type":"panel","controls":[
+                    !packgroup data [!use in range(2,6,2) S as records[]],
+                    {"consumer":{"property_bag":{"#selected":3,
+                        "#value":!ref(records[!compiledrange(this.property.selected - 1, 0, LIMIT)].value)},
+                        "alpha":!expr(!ref(records[!ref(this.property.selected) - 1].value) + 1)}}
+                ]}}
+            )jx");
+            require(dynamic.ok(), "Runtime indices and compiled ranges compile in both optimization modes");
+            const auto& consumer = dynamic.document["main"]["controls"][1]["consumer"];
+            size_t choices = 0;
+            for (const auto& binding : consumer["bindings"])
+                if (binding["target_property_name"].get<std::string>().starts_with("#jx_choice_")) ++choices;
+            require(choices == 4, "Two references emit only the two declared sparse records each");
+            require(dynamic.document.dump().find("compiledrange") == std::string::npos,
+                    "Runtime selectors lower entirely to native bindings");
+            require(dynamic.layout["instances"].size() == 2, "Runtime references never allocate new slots");
+        }
+        const std::string indexedFixture = R"jx(!structure S { value: radix<0,100>; item: ItemSlot; }
+            {"main":{"controls":[!use in range(4) S as records[],
+            {"consumer":{"property_bag":{"#selected":2},"alpha":)jx";
+        const auto bounded = compiler.compileText("bounded", indexedFixture +
+            "!ref(records[!compiledrange(this.property.selected, 1, 3)].value)}}]}}");
+        require(bounded.ok(), "Explicit compiled range bounds compile");
+        size_t branches = 0;
+        for (const auto& binding : bounded.document["main"]["controls"][4]["consumer"]["bindings"])
+            if (binding["target_property_name"].get<std::string>().starts_with("#jx_choice_")) ++branches;
+        require(branches == 2, "Explicit upper bound is exclusive and limits generated readers");
+        const auto constant = compiler.compileText("constant-index", indexedFixture + "!ref(records[1 + 1].value)}}]}}");
+        require(constant.ok(), "Constant index arithmetic stays a single static reference");
+        const auto missingIndex = compiler.compileText("missing-index", indexedFixture +
+            "!ref(records[!compiledrange(0, 1, 3)].value)}}]}}");
+        require(missingIndex.ok() && missingIndex.document["main"]["controls"][4]["consumer"]["property_bag"]["#alpha"] == 0,
+                "Compile-time indices outside an explicit range return zero");
+        const auto empty = compiler.compileText("empty-selector", R"jx(!structure S { value: radix<0,100>; }
+            {"main":{"controls":[!use in range(0) S as records[],
+            {"consumer":{"alpha":!ref(records[this.property.selected].value)}}]}})jx");
+        require(empty.ok() && empty.document["main"]["controls"][0]["consumer"]["property_bag"]["#alpha"] == 0,
+                "A declared empty array safely returns zero");
+        for (const auto* invalid : {
+            "!ref(records[this.property.selected].item)",
+            "!indexof(!ref(records[this.property.selected].value))",
+            "!collectionof(!ref(records[this.property.selected].value))",
+            "!ref(missing[this.property.selected].value)",
+            "!ref(records[!compiledrange(this.property.selected, 3, 1)].value)",
+            "!ref(records[!compiledrange(this.property.selected, -1, 3)].value)"})
+            require(!compiler.compileText("bad-index", indexedFixture + invalid + "}}]}}").ok(),
+                    "Invalid ranges, unknown arrays and runtime physical slot metadata are rejected");
+
         // Native UIEval loses adjacent closing groups; check the entire generated
         // decoder, including radix remainders and consumer expressions.
         std::function<void(const nlohmann::ordered_json&)> checkGroups = [&](const nlohmann::ordered_json& node) {
@@ -449,7 +501,7 @@ int main() {
         require(local.document["root"]["bindings"].size() == 3, "Local expressions generate only their destination bindings");
         for (const auto& binding : local.document["root"]["bindings"])
             require(!binding.contains("source_control_name"), "Local properties stay on the consumer");
-        require(local.metadata()["language_version"] == 2, "Metadata advertises language version independently of layout schema");
+        require(local.metadata()["language_version"] == 3, "Metadata advertises language version independently of layout schema");
         const auto prefixed = compiler.compileText("quoted", R"jx({"root":{"text":!ref(this.variable."$caption"),
             "alpha":!ref(this.property."#amount")}})jx");
         require(prefixed.ok() && prefixed.document["root"]["text"] == "$caption", "Quoted matching prefixes are accepted");

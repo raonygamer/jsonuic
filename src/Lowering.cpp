@@ -379,7 +379,7 @@ public:
                                   [&](auto& f) { return f.name == member; });
         if (found == i.structure.fields.end())
             throw Failure("Unknown member '" + member + "'", span);
-        c.result.references.push_back({span, found->source});
+        c.result.references.push_back({r.contains("member_source") ? getSpan(r.at("member_source")) : span, found->source});
         return {&i, &*found};
     }
 
@@ -387,6 +387,90 @@ public:
         const auto [instance, field] = resolveReference(value.at("reference"));
         if (value.at("__jx") == "indexof") return instance->start + field->slot;
         return field->collection;
+    }
+
+    std::string indexedRef(const Json& r, Json& consumer, const std::string& requestedTarget) {
+        const auto span = getSpan(r.at("source"));
+        const std::string name = r.at("instance");
+        if (!module.instanceArrays.contains(name))
+            throw Failure("Unknown instance array '" + name + "'", span);
+        const auto& array = module.instanceArrays.at(name);
+        const auto& structure = module.structures.at(array.type);
+        const std::string member = r.at("member");
+        const auto field = std::find_if(structure.fields.begin(), structure.fields.end(),
+                                       [&](const auto& f) { return f.name == member; });
+        if (field == structure.fields.end()) throw Failure("Unknown member '" + member + "'", span);
+        if (field->kind == "ItemSlot")
+            throw Failure("Runtime array indices require a numeric field; ItemSlot identities are compile-time", span);
+        c.result.references.push_back({r.contains("member_source") ? getSpan(r.at("member_source")) : span, field->source});
+
+        const auto constantIndex = IntegerExpression(r.at("index"), span).lower(true, true);
+        const auto inRange = [&](int64_t index) {
+            return !r.contains("range") || (index >= r["range"][0].get<int64_t>() && index < r["range"][1].get<int64_t>());
+        };
+        if (constantIndex.is_number_integer() ||
+            std::none_of(array.members.begin(), array.members.end(), [&](const auto& element) { return inRange(element.first); })) {
+            const auto index = constantIndex.is_number_integer() ? constantIndex.get<int64_t>() : -1;
+            const auto found = std::find_if(array.members.begin(), array.members.end(),
+                                            [&](const auto& element) { return inRange(index) && element.first == index; });
+            if (found != array.members.end()) {
+                auto element = r;
+                element.erase("index");
+                element["instance"] = found->second;
+                return ref(element, consumer, requestedTarget);
+            }
+            const auto target = requestedTarget.empty() ? "#jx_ref_" + std::to_string(bindingId++) : requestedTarget;
+            consumer["property_bag"][target] = 0;
+            return target;
+        }
+
+        const auto indexTarget = "#jx_index_" + std::to_string(bindingId++);
+        std::string indexExpression = "(";
+        bool definitionTime = true;
+        for (const auto& part : r.at("index")) {
+            std::string token;
+            if (part.is_object()) {
+                const auto kind = part.value("__jx", "");
+                if (kind == "indexof" || kind == "collectionof") token = slotMetadata(part).dump();
+                else if (kind == "static") token = std::to_string(allocation(part.at("value")));
+                else {
+                    definitionTime &= part.value("local", "") == "variable";
+                    token = ref(part, consumer);
+                }
+            } else {
+                token = part.get<std::string>();
+                const auto literal = Json::parse(token, nullptr, false);
+                if (literal.is_number_float() || literal.is_string()) {
+                    token = "#jx_literal_" + std::to_string(bindingId++);
+                    consumer["property_bag"][token] = literal;
+                    definitionTime = false;
+                }
+            }
+            indexExpression += token + " ";
+        }
+        indexExpression = nativeExpression(indexExpression + ")");
+        if (definitionTime) {
+            const auto variable = "$" + indexTarget.substr(1);
+            consumer[variable] = indexExpression;
+            consumer["property_bag"][indexTarget] = variable;
+        } else view(consumer, indexExpression, indexTarget);
+
+        // Readers remain statically allocated. Missing/sparse/negative indices
+        // match no branch and return zero instead of clamping to a record.
+        std::string sum = "(0";
+        for (const auto& [index, instance] : array.members) {
+            if (!inRange(index)) continue;
+            auto element = r;
+            element.erase("index");
+            element["instance"] = instance;
+            const auto value = ref(element, consumer);
+            const auto branch = "#jx_choice_" + std::to_string(bindingId++);
+            view(consumer, "(" + value + " * (" + indexTarget + " = " + std::to_string(index) + "))", branch);
+            sum += " + " + branch;
+        }
+        const auto target = requestedTarget.empty() ? "#jx_ref_" + std::to_string(bindingId++) : requestedTarget;
+        view(consumer, sum + ")", target);
+        return target;
     }
 
     std::string ref(const Json& r, Json& consumer, const std::string& requestedTarget = {}) {
@@ -398,6 +482,7 @@ public:
             }
             return token;
         }
+        if (r.contains("index")) return indexedRef(r, consumer, requestedTarget);
         const auto [instance, found] = resolveReference(r);
         const auto& i = *instance;
         const auto span = getSpan(r["source"]);

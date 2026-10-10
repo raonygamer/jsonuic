@@ -34,6 +34,7 @@ private:
     std::string currentNamespace;
     std::map<std::string, std::vector<SourceSpan>> arrayDeclarations;
     std::vector<std::pair<std::string, SourceSpan>> arrayReferences;
+    size_t indexDepth = 0;
     void controlTemplate();
     void discoverTemplates();
     std::string specializeKey(std::string key, const SourceSpan& source);
@@ -69,6 +70,7 @@ private:
     void emitLayout();
     Json value(const std::string& path, size_t depth = 0);
     Json reference();
+    Json localReference();
     Json slotMetadata();
     Json rangedUse(const std::string& path, size_t firstIndex);
     std::string alias(bool ranged = false, int64_t index = 0);
@@ -516,8 +518,13 @@ Json Parser::rangedUse(const std::string& path, size_t firstIndex) {
         (end - start) / step + ((end - start) % step != 0) > 10000)
         fail("range requires 0 <= start <= end <= 1000000, positive step and at most 10000 iterations");
     const auto type = identifier();
+    if (!module.structures.contains(type.text)) throw Failure("Unknown structure: " + type.text, type.span);
     expect("as"); const auto name = identifier(); expect("["); expect("]");
     arrayDeclarations[name.text].push_back(name.span);
+    auto& array = module.instanceArrays[name.text];
+    if (!array.type.empty() && array.type != type.text)
+        throw Failure("An instance array must use the same structure type", name.span);
+    array.type = type.text;
     c.result.symbols.push_back({name.text, "instance array", type.text, name.span});
     Json allocation;
     if (accept("at")) { expect("("); allocation = allocationExpression(); expect(")"); }
@@ -532,6 +539,7 @@ Json Parser::rangedUse(const std::string& path, size_t firstIndex) {
         const auto index = std::to_string(firstIndex + items.size());
         const auto itemPath = path + "/" + index;
         const auto instance = name.text + "_" + std::to_string(i);
+        array.members.emplace_back(i, instance);
         Json item = {{"__jx", "use"}, {"type", type.text}, {"name", instance}, {"source", spanJson(source)}};
         if (hasAlias) {
             position = aliasStart;
@@ -550,35 +558,73 @@ Json Parser::rangedUse(const std::string& path, size_t firstIndex) {
     }
     return items;
 }
+Json Parser::localReference() {
+    auto begin = expect("this");
+    expect(".");
+    auto space = identifier();
+    if (space.text != "property" && space.text != "variable")
+        throw Failure("this supports only property and variable", space.span);
+    expect(".");
+    auto nameSource = peek().span;
+    auto name = peek().text.starts_with('"') ? string() : identifier().text;
+    const char prefix = space.text == "property" ? '#' : '$';
+    if (!name.empty() && name.front() == prefix) name.erase(0, 1);
+    if (!std::regex_match(name, std::regex("[A-Za-z_][A-Za-z_0-9]*")))
+        throw Failure("Local reference name must be an identifier with its optional matching prefix", nameSource);
+    begin.span.end = tokens.at(position - 1).span.end;
+    return {{"__jx", "ref"}, {"local", space.text}, {"member", name}, {"source", spanJson(begin.span)}};
+}
 Json Parser::reference() {
     auto begin = expect("!ref");
     expect("(");
-    auto instance = peek().text == "this" ? take() : instanceName(true);
-    expect(".");
-    if (instance.text == "this") {
-        auto space = identifier();
-        if (space.text != "property" && space.text != "variable")
-            throw Failure("this supports only property and variable", space.span);
-        expect(".");
-        auto nameSource = peek().span;
-        auto name = peek().text.starts_with('"') ? string() : identifier().text;
-        const char prefix = space.text == "property" ? '#' : '$';
-        if (!name.empty() && name.front() == prefix) name.erase(0, 1);
-        if (!std::regex_match(name, std::regex("[A-Za-z_][A-Za-z_0-9]*")))
-            throw Failure("Local reference name must be an identifier with its optional matching prefix", nameSource);
+    if (peek().text == "this") {
+        auto local = localReference();
         begin.span.end = expect(")").span.end;
-        return {{"__jx", "ref"}, {"local", space.text}, {"member", name}, {"source", spanJson(begin.span)}};
+        local["source"] = spanJson(begin.span);
+        return local;
     }
+    auto instance = instanceName();
+    Json index;
+    Json range;
+    if (accept("[")) {
+        arrayReferences.emplace_back(instance.text, instance.span);
+        if (++indexDepth > 128) fail("Maximum reference index depth exceeded");
+        const auto source = peek().span;
+        if (accept("!compiledrange")) {
+            expect("(");
+            index = expression();
+            expect(",");
+            const auto minimum = integer();
+            expect(",");
+            const auto maximum = integer();
+            expect(")");
+            if (minimum < 0 || maximum < minimum || maximum > 1000000)
+                throw Failure("!compiledrange requires 0 <= minimum <= maximum <= 1000000 (maximum exclusive)", source);
+            range = Json::array({minimum, maximum});
+        } else index = expression();
+        index = IntegerExpression(index, source).lower(true, true);
+        --indexDepth;
+        expect("]");
+        if (index.is_number_integer() && range.is_null()) {
+            instance.text += "_" + std::to_string(index.get<int64_t>());
+            index = nullptr;
+        } else if (index.is_number_integer()) index = Json::array({std::to_string(index.get<int64_t>())});
+    }
+    expect(".");
     auto member = identifier();
     bool present = false;
     if (accept(".")) { expect("present"); present = true; }
     auto end = expect(")");
     begin.span.end = end.span.end;
-    return {{"__jx", "ref"},
+    Json result = {{"__jx", "ref"},
             {"instance", instance.text},
             {"member", member.text},
+            {"member_source", spanJson(member.span)},
             {"present", present},
             {"source", spanJson(begin.span)}};
+    if (!index.is_null()) result["index"] = std::move(index);
+    if (!range.is_null()) result["range"] = std::move(range);
+    return result;
 }
 Json Parser::slotMetadata() {
     auto begin = take();
@@ -588,6 +634,8 @@ Json Parser::slotMetadata() {
     begin.span.end = end.span.end;
     if (field.contains("local"))
         throw Failure(begin.text + " requires a structure field; local values have no collection slot", begin.span);
+    if (field.contains("index"))
+        throw Failure(begin.text + " requires a compile-time array index", begin.span);
     if (field.value("present", false))
         throw Failure(begin.text + " requires a field reference without .present", begin.span);
     return {{"__jx", begin.text.substr(1)}, {"reference", field}, {"source", spanJson(begin.span)}};
@@ -618,6 +666,8 @@ Json Parser::expression(int minimum, size_t depth) {
         parts.push_back(slotMetadata());
     else if (peek().text == "!ref")
         parts.push_back(reference());
+    else if (indexDepth && peek().text == "this")
+        parts.push_back(localReference());
     else if (peek().text == "!sizeof" || peek().text == "!offsetof")
         parts.push_back({{"__jx", "static"}, {"value", allocationExpression(3)}});
     else {
