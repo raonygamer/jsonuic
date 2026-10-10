@@ -69,7 +69,7 @@ public:
     std::map<std::string, Json> parentRelays;
     std::map<std::string, uint64_t> next;
     std::set<std::pair<std::string, uint64_t>> allocated;
-    std::string definition;
+    std::string definition, currentPath;
     size_t bindingId = 0;
     Lowerer(Context& context, Module& m) : c(context), module(m) {}
     void enableCountCarrier() {
@@ -379,7 +379,7 @@ public:
                                   [&](auto& f) { return f.name == member; });
         if (found == i.structure.fields.end())
             throw Failure("Unknown member '" + member + "'", span);
-        c.result.references.push_back({r.contains("member_source") ? getSpan(r.at("member_source")) : span, found->source});
+        c.result.references.push_back({r.contains("member_source") ? getSpan(r.at("member_source")) : span, i.source});
         return {&i, &*found};
     }
 
@@ -402,7 +402,7 @@ public:
         if (field == structure.fields.end()) throw Failure("Unknown member '" + member + "'", span);
         if (field->kind == "ItemSlot")
             throw Failure("Runtime array indices require a numeric field; ItemSlot identities are compile-time", span);
-        c.result.references.push_back({r.contains("member_source") ? getSpan(r.at("member_source")) : span, field->source});
+        c.result.references.push_back({r.contains("member_source") ? getSpan(r.at("member_source")) : span, array.source});
 
         const auto constantIndex = IntegerExpression(r.at("index"), span).lower(true, true);
         const auto inRange = [&](int64_t index) {
@@ -473,9 +473,149 @@ public:
         return target;
     }
 
+    bool declaresProperty(const Json& control, const std::string& token) const {
+        if (!control.is_object()) return false;
+        if (control.contains("property_bag") && control["property_bag"].contains(token)) return true;
+        if (control.contains("bindings") && control["bindings"].is_array())
+            for (const auto& binding : control["bindings"])
+                if (binding.is_object() && binding.value("target_property_name", "") == token) return true;
+        // Follow same-module inheritance; external definitions can use an explicit source name.
+        return false;
+    }
+
+    bool declaresAt(const std::string& pointer, const std::string& key, const std::string& token,
+                    std::set<std::string>& visited) const {
+        if (!visited.insert(pointer).second) return false;
+        const auto& control = module.document.at(Json::json_pointer(pointer));
+        if (declaresProperty(control, token)) return true;
+        const auto at = key.find('@');
+        if (at == std::string::npos) return false;
+        auto base = key.substr(at + 1);
+        const auto dot = base.find('.');
+        if (dot != std::string::npos) {
+            if (base.substr(0, dot) != module.document.value("namespace", "")) return false;
+            base = base.substr(dot + 1);
+        }
+        for (auto it = module.document.begin(); it != module.document.end(); ++it)
+            if (it.key().substr(0, it.key().find('@')) == base)
+                return declaresAt("/" + pointerKey(it.key()), it.key(), token, visited);
+        return false;
+    }
+
+    std::string scopedSource(const Json& reference, const std::string& token) const {
+        if (reference.contains("control")) {
+            const std::string name = reference.at("control");
+            // Explicit dynamic names cannot be resolved statically; native lookup still can.
+            if (name.starts_with('$')) return {};
+            for (const auto& [pointer, span] : module.declarations) {
+                if (!module.document.contains(Json::json_pointer(pointer))) continue;
+                const auto& value = module.document.at(Json::json_pointer(pointer));
+                auto native = controlPath(pointer);
+                if (value.is_object() && native.substr(native.rfind('/') + 1) == name) return pointer;
+            }
+            return {};
+        }
+        const auto scope = reference.at("context").get<std::string>();
+        auto path = currentPath;
+        const auto parent = path.rfind("/controls/");
+        if (scope == "ancestor") {
+            while (true) {
+                const auto at = path.rfind("/controls/");
+                if (at == std::string::npos) break;
+                path.resize(at);
+                std::set<std::string> visited;
+                const auto key = Json::json_pointer(path).back();
+                if (declaresAt(path, key, token, visited)) {
+                    auto name = controlPath(path);
+                    return path;
+                }
+            }
+        } else if (parent != std::string::npos) {
+            const auto controls = path.substr(0, parent) + "/controls";
+            const auto& siblings = module.document.at(Json::json_pointer(controls));
+            std::vector<std::string> candidates;
+            for (size_t i = 0; i < siblings.size(); ++i) {
+                if (!siblings[i].is_object()) continue;
+                for (auto it = siblings[i].begin(); it != siblings[i].end(); ++it) {
+                    const auto pointer = controls + "/" + std::to_string(i) + "/" + pointerKey(it.key());
+                    if (pointer == currentPath) continue;
+                    std::set<std::string> visited;
+                    if (declaresAt(pointer, it.key(), token, visited))
+                        candidates.push_back(pointer);
+                }
+            }
+            if (candidates.size() == 1) return candidates.front();
+            if (candidates.size() > 1)
+                throw Failure("Ambiguous sibling property " + token + "; specify sibling(\"control_name\")", getSpan(reference.at("source")));
+        }
+        throw Failure("No authored " + scope + " declares " + token + "; specify " + scope +
+                      "(\"control_name\") for a source outside this definition", getSpan(reference.at("source")));
+    }
+
+    const SourceSpan* localDeclaration(const std::string& owner, const std::string& token,
+                                      std::set<std::string>& visited) const {
+        if (owner.empty() || !visited.insert(owner).second) return nullptr;
+        const auto declaration = owner + (token.starts_with('#') ? "/property_bag/" : "/") + pointerKey(token);
+        if (module.declarations.contains(declaration)) return &module.declarations.at(declaration);
+        if (token.starts_with('$') && module.declarations.contains(declaration + "|default"))
+            return &module.declarations.at(declaration + "|default");
+        const auto& body = module.document.at(Json::json_pointer(owner));
+        if (body.contains("bindings") && body["bindings"].is_array())
+            for (size_t i = 0; i < body["bindings"].size(); ++i) {
+                const auto& binding = body["bindings"][i];
+                const auto pointer = owner + "/bindings/" + std::to_string(i) + "/target_property_name";
+                if (binding.is_object() && binding.value("target_property_name", "") == token && module.declarations.contains(pointer))
+                    return &module.declarations.at(pointer);
+            }
+        const auto key = Json::json_pointer(owner).back();
+        const auto at = key.find('@');
+        if (at == std::string::npos) return nullptr;
+        auto base = key.substr(at + 1);
+        const auto dot = base.find('.');
+        if (dot != std::string::npos) {
+            if (base.substr(0, dot) != module.document.value("namespace", "")) return nullptr;
+            base = base.substr(dot + 1);
+        }
+        for (auto it = module.document.begin(); it != module.document.end(); ++it)
+            if (it.key().substr(0, it.key().find('@')) == base)
+                return localDeclaration("/" + pointerKey(it.key()), token, visited);
+        return nullptr;
+    }
+
+    void localNavigation(const Json& reference, const std::string& path, const std::string& token) {
+        if (path.empty()) return;
+        if (reference.contains("context_source") && module.declarations.contains(path))
+            c.result.references.push_back({getSpan(reference.at("context_source")), module.declarations.at(path)});
+        auto owner = path;
+        std::set<std::string> visited;
+        while (!owner.empty()) {
+            if (const auto* declaration = localDeclaration(owner, token, visited)) {
+                c.result.references.push_back({getSpan(reference.at("member_source")), *declaration});
+                return;
+            }
+            // Construction-time variables inherit through parents; properties do not.
+            const auto parent = owner.rfind("/controls/");
+            if (token.starts_with('$') && reference.value("context", "this") == "this" && parent != std::string::npos)
+                owner.resize(parent);
+            else break;
+        }
+    }
+
     std::string ref(const Json& r, Json& consumer, const std::string& requestedTarget = {}) {
         if (r.contains("local")) {
             const auto token = std::string(r.at("local") == "property" ? "#" : "$") + r.at("member").get<std::string>();
+            const auto context = r.value("context", "this");
+            if (context != "this") {
+                auto target = requestedTarget.empty() ? "#jx_ref_" + std::to_string(bindingId++) : requestedTarget;
+                const auto sourcePath = scopedSource(r, token);
+                auto source = r.contains("control") ? r.at("control").get<std::string>() : controlPath(sourcePath);
+                if (!r.contains("control")) source = source.substr(source.rfind('/') + 1);
+                localNavigation(r, sourcePath, token);
+                view(consumer, token, target, source);
+                consumer["bindings"].back()["resolve_" + context + "_scope"] = true;
+                return target;
+            }
+            localNavigation(r, currentPath, token);
             if (!requestedTarget.empty() && r.at("local") == "property" && requestedTarget != token) {
                 view(consumer, token, requestedTarget);
                 return requestedTarget;
@@ -610,6 +750,13 @@ public:
         }
         if (!node.is_object())
             return;
+        // Only definition/control bodies own runtime bindings; nested bag and binding objects do not.
+        const auto previousPath = currentPath;
+        const auto controlAt = path.rfind("/controls/");
+        if (path.find('/', 1) == std::string::npos ||
+            (controlAt != std::string::npos && path.find('/', controlAt + 10) != std::string::npos &&
+             path.find('/', path.find('/', controlAt + 10) + 1) == std::string::npos))
+            currentPath = path;
         Json added = Json::object();
         for (auto it = node.begin(); it != node.end(); ++it) {
             if (it.key() == "property_bag" && it.value().is_object()) {
@@ -641,6 +788,7 @@ public:
         }
         for (auto it = added.begin(); it != added.end(); ++it)
             if (it.key().starts_with('$')) node[it.key()] = it.value();
+        currentPath = previousPath;
     }
     void run() {
         c.result.layout = {

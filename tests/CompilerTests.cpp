@@ -501,7 +501,7 @@ int main() {
         require(local.document["root"]["bindings"].size() == 3, "Local expressions generate only their destination bindings");
         for (const auto& binding : local.document["root"]["bindings"])
             require(!binding.contains("source_control_name"), "Local properties stay on the consumer");
-        require(local.metadata()["language_version"] == 3, "Metadata advertises language version independently of layout schema");
+        require(local.metadata()["language_version"] == 4, "Metadata advertises language version independently of layout schema");
         const auto prefixed = compiler.compileText("quoted", R"jx({"root":{"text":!ref(this.variable."$caption"),
             "alpha":!ref(this.property."#amount")}})jx");
         require(prefixed.ok() && prefixed.document["root"]["text"] == "$caption", "Quoted matching prefixes are accepted");
@@ -581,6 +581,37 @@ int main() {
             floatExpr.document["root"]["$jx_literal_1"].is_number_float() &&
             !floatExpr.document["root"].contains("bindings"),
             "Definition-time float arithmetic uses typed numeric variables rather than native inline number tokens");
+        const std::string navigationSource = R"jx({"namespace":"nav", "base":{"$gain|default":2,"property_bag":{"#value":9}},
+            "root@nav.base":{"alpha":!expr(!ref(this.variable.gain) * !ref(this.property.value))}})jx";
+        const auto navigation = compiler.compileText("navigation", navigationSource);
+        require(navigation.ok(), "Inherited local references compile");
+        for (const auto& reference : navigation.references) {
+            const auto use = navigationSource.substr(reference.source.begin, reference.source.end - reference.source.begin);
+            const auto declaration = navigationSource.substr(reference.definition.begin, reference.definition.end - reference.definition.begin);
+            if (use == "this") require(declaration == "\"root@nav.base\"", "this navigates to the current authored control");
+            if (use == "gain") require(declaration == "\"$gain|default\"", "Inherited variable navigates to its declaration");
+            if (use == "value") require(declaration == "\"#value\"", "Inherited property navigates to its declaration");
+        }
+        const auto scopes = compiler.compileText("scopes", R"jx({"namespace":"scope", "root":{"property_bag":{"#value":10},
+            "controls":[{"peer":{"property_bag":{"#other":20}}},
+                {"parent":{"property_bag":{"#value":30},"controls":[
+                    {"child":{"property_bag":{"#a":!ref(ancestor.property.value),
+                        "#b":!ref(ancestor("root").property.value)}}}]}},
+                {"consumer":{"property_bag":{"#c":!ref(sibling.property.other)}}}]}})jx");
+        require(scopes.ok(), "Ancestor and sibling scopes compile");
+        const auto& child = scopes.document["root"]["controls"][1]["parent"]["controls"][0]["child"];
+        require(child["bindings"][0]["source_control_name"] == "parent" &&
+            child["bindings"][0]["resolve_ancestor_scope"] == true &&
+            child["bindings"][1]["source_control_name"] == "root", "Nearest ancestor and explicit source are retained");
+        const auto& sibling = scopes.document["root"]["controls"][2]["consumer"]["bindings"][0];
+        require(sibling["source_control_name"] == "peer" && sibling["resolve_sibling_scope"] == true &&
+            !sibling.contains("resolve_ancestor_scope"), "Sibling lookup emits a named native scope");
+        for (const auto& code : {
+            R"jx({"root":{"text":!ref(ancestor.variable.caption)}})jx",
+            R"jx({"root":{"text":!ref(ancestor.property.missing)}})jx",
+            R"jx({"root":{"controls":[{"a":{"property_bag":{"#x":1}}},{"b":{"property_bag":{"#x":2}}},
+                {"c":{"text":!ref(sibling.property.x)}}]}})jx"})
+            require(!compiler.compileText("bad-scope", code).ok(), "Missing, ambiguous and construction-time scopes fail clearly");
         std::cout << "Compiler tests passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

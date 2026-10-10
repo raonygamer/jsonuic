@@ -111,7 +111,8 @@ Token Parser::instanceName(bool indexed) {
             token.span.end = expect("]").span.end;
         }
     }
-    if (token.text == "this") throw Failure("this is reserved for local references", token.span);
+    if (token.text == "this" || token.text == "ancestor" || token.text == "sibling")
+        throw Failure("Native reference contexts are reserved instance names", token.span);
     static const std::regex valid("[A-Za-z_][A-Za-z_0-9]*");
     if (!std::regex_match(token.text, valid))
         throw Failure("Instance name must be an identifier after interpolation", token.span);
@@ -525,6 +526,7 @@ Json Parser::rangedUse(const std::string& path, size_t firstIndex) {
     if (!array.type.empty() && array.type != type.text)
         throw Failure("An instance array must use the same structure type", name.span);
     array.type = type.text;
+    array.source = name.span;
     c.result.symbols.push_back({name.text, "instance array", type.text, name.span});
     Json allocation;
     if (accept("at")) { expect("("); allocation = allocationExpression(); expect(")"); }
@@ -559,11 +561,17 @@ Json Parser::rangedUse(const std::string& path, size_t firstIndex) {
     return items;
 }
 Json Parser::localReference() {
-    auto begin = expect("this");
+    auto begin = take();
+    const auto contextSource = begin.span;
+    const auto context = begin.text;
+    std::string control;
+    if (context != "this" && accept("(")) { control = string(); expect(")"); }
     expect(".");
     auto space = identifier();
     if (space.text != "property" && space.text != "variable")
-        throw Failure("this supports only property and variable", space.span);
+        throw Failure("Native contexts support property and variable", space.span);
+    if (context != "this" && space.text != "property")
+        throw Failure("Ancestor and sibling contexts support only runtime properties", space.span);
     expect(".");
     auto nameSource = peek().span;
     auto name = peek().text.starts_with('"') ? string() : identifier().text;
@@ -572,12 +580,16 @@ Json Parser::localReference() {
     if (!std::regex_match(name, std::regex("[A-Za-z_][A-Za-z_0-9]*")))
         throw Failure("Local reference name must be an identifier with its optional matching prefix", nameSource);
     begin.span.end = tokens.at(position - 1).span.end;
-    return {{"__jx", "ref"}, {"local", space.text}, {"member", name}, {"source", spanJson(begin.span)}};
+    Json result = {{"__jx", "ref"}, {"local", space.text}, {"context", context},
+        {"member", name}, {"context_source", spanJson(contextSource)},
+        {"member_source", spanJson(nameSource)}, {"source", spanJson(begin.span)}};
+    if (!control.empty()) result["control"] = control;
+    return result;
 }
 Json Parser::reference() {
     auto begin = expect("!ref");
     expect("(");
-    if (peek().text == "this") {
+    if (peek().text == "this" || peek().text == "ancestor" || peek().text == "sibling") {
         auto local = localReference();
         begin.span.end = expect(")").span.end;
         local["source"] = spanJson(begin.span);
@@ -666,7 +678,7 @@ Json Parser::expression(int minimum, size_t depth) {
         parts.push_back(slotMetadata());
     else if (peek().text == "!ref")
         parts.push_back(reference());
-    else if (indexDepth && peek().text == "this")
+    else if (indexDepth && (peek().text == "this" || peek().text == "ancestor" || peek().text == "sibling"))
         parts.push_back(localReference());
     else if (peek().text == "!sizeof" || peek().text == "!offsetof")
         parts.push_back({{"__jx", "static"}, {"value", allocationExpression(3)}});
@@ -752,6 +764,7 @@ Json Parser::value(const std::string& path, size_t depth) {
             expect(":");
             if (result.contains(key))
                 throw Failure("Duplicate object key '" + key + "'", keySource);
+            module.declarations[path + "/" + pointerKey(key)] = keySource;
             result[key] = value(path + "/" + pointerKey(key), depth + 1);
             if (path.empty() && key == "namespace" && result[key].is_string()) currentNamespace = result[key].get<std::string>();
             if (accept("}"))

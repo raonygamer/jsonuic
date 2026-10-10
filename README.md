@@ -576,3 +576,22 @@ The selection never changes physical slots or layout identity. `ItemSlot`,
 metadata `.present` remains unsupported. Selection emits a linear number of
 bindings in the number of matching records, so prefer a small explicit range
 for large arrays. Optional optimization settings do not disable this lowering.
+
+## Language version 4 (alpha.13)
+
+`!ref(ancestor.property.amount)` reads the nearest authored ancestor that
+declares `#amount`; `!ref(sibling.property.amount)` reads the unique authored
+sibling declaring it. The compiler emits a named native view binding with the
+matching scope flag. Missing or ambiguous inferred sources are diagnostics.
+
+For a reusable definition whose source is outside the authored tree, specify
+`!ref(ancestor("source_name").property.amount)` or
+`!ref(sibling("source_name").property.amount)`. A source name can be a native
+variable such as `"$source_control_name"`. These contexts only expose runtime
+properties; `$variables` use `this.variable` and native construction inheritance.
+
+Go to definition on `this`, `ancestor` or `sibling` selects the resolved control.
+Property/variable names select their declaration, including property bags,
+binding targets and same-module inheritance. External runtime declarations
+remain unresolved statically. A structure member reference selects its `!use`
+instantiation; runtime array members select the ranged `!use` declaration.

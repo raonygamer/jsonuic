@@ -48,10 +48,12 @@ struct Module {
     std::map<std::string, Structure> structures;
     struct InstanceArray {
         std::string type;
+        SourceSpan source;
         std::vector<std::pair<int64_t, std::string>> members;
     };
     std::map<std::string, InstanceArray> instanceArrays;
     Json document = Json::object();
+    std::map<std::string, SourceSpan> declarations;
     std::set<std::string> directives; // Provenance distinguishes syntax nodes from ordinary JSON objects.
     std::vector<LayoutEmission> emissions;
 };
