@@ -595,3 +595,18 @@ Property/variable names select their declaration, including property bags,
 binding targets and same-module inheritance. External runtime declarations
 remain unresolved statically. A structure member reference selects its `!use`
 instantiation; runtime array members select the ranged `!use` declaration.
+
+## Workspace imports (alpha.14)
+
+Hosts discover `jsonui.config.json` in the importer directory or its ancestors:
+
+```json
+{"imports": {"@ages/core": "Ages-Core/packs/RP/ui"}}
+```
+
+`!import { LIQUID_TYPE_LAVA } from "@ages/core/liquids.jsonui";` reads the
+authoritative Core file directly. Paths are relative to the configuration file.
+The longest matching scope wins; directory traversal outside its root is rejected.
+`@shared` retains its existing addon-local contract. Configuration files are
+reported as dependencies for host reloads. Imports only bring exported declarations
+into the consumer; the imported UI controls remain in their owning pack.

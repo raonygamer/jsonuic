@@ -6,7 +6,7 @@ import tempfile
 
 compiler = pathlib.Path(sys.argv[1]).resolve()
 version = subprocess.run([str(compiler), "--version"], check=True, capture_output=True, text=True)
-assert "0.1.0-alpha.13" in version.stdout and "language 4" in version.stdout
+assert "0.1.0-alpha.14" in version.stdout and "language 4" in version.stdout
 with tempfile.TemporaryDirectory(prefix="bedrock-ui-compiler-cli-") as directory:
     root = pathlib.Path(directory)
     shared = root / "shared"
@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory(prefix="bedrock-ui-compiler-cli-") as directory
     plan = subprocess.run([str(compiler), str(source), "--shared", str(shared), "--plan"],
                           check=True, capture_output=True, text=True)
     bundle = json.loads(plan.stdout)
-    assert bundle["language_version"] == 4 and bundle["compiler_version"] == "0.1.0-alpha.13"
+    assert bundle["language_version"] == 4 and bundle["compiler_version"] == "0.1.0-alpha.14"
     assert json.loads(bundle["document"])["namespace"] == "test"
     assert bundle["artifacts"][0]["path"] == "@shared/instanceddata.json"
     assert not output.exists() and not (shared / "instanceddata.json").exists()
@@ -69,3 +69,22 @@ with tempfile.TemporaryDirectory(prefix="jsonui-packed-cli-") as temp:
     assert json.loads(bundle["document"])["namespace"] == "packed"
     assert not (root / "ui").exists()
     print("Packed CLI input/import tests passed")
+
+# Workspace module imports resolve one authoritative file, without staged copies.
+with tempfile.TemporaryDirectory(prefix="jsonui-scoped-") as directory:
+    root = pathlib.Path(directory)
+    (root / "core/ui").mkdir(parents=True)
+    (root / "forge/ui").mkdir(parents=True)
+    (root / "jsonui.config.json").write_text(json.dumps({"imports": {"@ages/core": "core/ui"}}))
+    core = root / "core/ui/liquids.jsonui"
+    core.write_text("!export const LAVA = 1; {}")
+    source = root / "forge/ui/main.jsonui"
+    source.write_text('!import { LAVA } from "@ages/core/liquids.jsonui"; {"x":{"value":LAVA}}')
+    plan = subprocess.run([str(compiler), str(source), '--plan'], capture_output=True, text=True, check=True)
+    result = json.loads(plan.stdout)
+    assert json.loads(result["document"])["x"]["value"] == 1
+    assert str(root / "jsonui.config.json") in result["dependencies"]
+    for specifier in ["@ages/core/../../../outside.jsonui", "@unknown/liquids.jsonui"]:
+        source.write_text(f'!import {{ LAVA }} from "{specifier}"; {{}}')
+        failure = subprocess.run([str(compiler), str(source), '--plan'], capture_output=True, text=True)
+        assert failure.returncode != 0

@@ -1,4 +1,5 @@
 #include "BedrockJsonUI/Compiler.hpp"
+#include "BedrockJsonUI/ImportPaths.hpp"
 #include "BedrockJsonUI/PackFiles.hpp"
 #include <filesystem>
 #include <fstream>
@@ -52,6 +53,7 @@ int main(int argc, char** argv) {
             else
                 throw std::runtime_error("Unknown option " + flag);
         }
+        std::set<std::string> importConfigurations;
         auto resolvePath = [&](const std::string& importer, const std::string& specifier) {
             fs::path p;
             if (specifier.starts_with("@shared/")) {
@@ -61,6 +63,10 @@ int main(int argc, char** argv) {
                 auto relative = p.lexically_relative(shared);
                 if (relative.empty() || *relative.begin() == "..")
                     throw std::runtime_error("Path escapes shared directory");
+            } else if (specifier.starts_with('@')) {
+                const auto resolved = scopedImportPath(fs::path(importer), specifier, [](const fs::path& path) { return read(path); });
+                importConfigurations.insert(resolved.configuration.string());
+                p = resolved.path;
             } else
                 p = fs::weakly_canonical(fs::path(importer).parent_path() / specifier);
             return p;
@@ -71,6 +77,7 @@ int main(int argc, char** argv) {
             return Source{path.string(), read(path)};
         };
         auto result = Compiler(options).compileText(input.string(), read(input));
+        for (const auto& configuration : importConfigurations) result.dependencies.push_back(configuration);
         for (auto& d : result.diagnostics)
             std::cerr << d.source.file << ':' << d.source.begin << ':' << d.source.end << ": " << d.message
                       << '\n';
