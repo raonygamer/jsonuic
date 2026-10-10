@@ -6,7 +6,7 @@ import tempfile
 
 compiler = pathlib.Path(sys.argv[1]).resolve()
 version = subprocess.run([str(compiler), "--version"], check=True, capture_output=True, text=True)
-assert "0.1.0-alpha.14" in version.stdout and "language 4" in version.stdout
+assert "0.1.0-alpha.15" in version.stdout and "language 4" in version.stdout
 with tempfile.TemporaryDirectory(prefix="bedrock-ui-compiler-cli-") as directory:
     root = pathlib.Path(directory)
     shared = root / "shared"
@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory(prefix="bedrock-ui-compiler-cli-") as directory
     plan = subprocess.run([str(compiler), str(source), "--shared", str(shared), "--plan"],
                           check=True, capture_output=True, text=True)
     bundle = json.loads(plan.stdout)
-    assert bundle["language_version"] == 4 and bundle["compiler_version"] == "0.1.0-alpha.14"
+    assert bundle["language_version"] == 4 and bundle["compiler_version"] == "0.1.0-alpha.15"
     assert json.loads(bundle["document"])["namespace"] == "test"
     assert bundle["artifacts"][0]["path"] == "@shared/instanceddata.json"
     assert not output.exists() and not (shared / "instanceddata.json").exists()
@@ -83,7 +83,7 @@ with tempfile.TemporaryDirectory(prefix="jsonui-scoped-") as directory:
     plan = subprocess.run([str(compiler), str(source), '--plan'], capture_output=True, text=True, check=True)
     result = json.loads(plan.stdout)
     assert json.loads(result["document"])["x"]["value"] == 1
-    assert str(root / "jsonui.config.json") in result["dependencies"]
+    assert (root / "jsonui.config.json").resolve() in [pathlib.Path(value).resolve() for value in result["dependencies"]]
     for specifier in ["@ages/core/../../../outside.jsonui", "@unknown/liquids.jsonui"]:
         source.write_text(f'!import {{ LAVA }} from "{specifier}"; {{}}')
         failure = subprocess.run([str(compiler), str(source), '--plan'], capture_output=True, text=True)

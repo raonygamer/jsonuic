@@ -7,7 +7,7 @@
 namespace bedrock::jsonui {
 using Json = nlohmann::ordered_json;
 inline constexpr int LanguageVersion = 4;
-inline constexpr const char* CompilerVersion = "0.1.0-alpha.14";
+inline constexpr const char* CompilerVersion = "0.1.0-alpha.15";
 struct SourceSpan {
     std::string file;
     size_t begin = 0, end = 0; // UTF-8 byte offsets; end is exclusive.
