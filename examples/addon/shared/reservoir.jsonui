@@ -1,3 +1,5 @@
+!language 5;
+
 !export structure ReservoirLiquid {
     type: radix<0, 15>;
     amount: radix<0, 6075>;

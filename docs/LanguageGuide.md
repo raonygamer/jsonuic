@@ -5,6 +5,45 @@ Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
 
+## Language version declaration
+
+Every source file, including imported declaration-only modules, must begin with
+`!language N;`. Comments and whitespace may precede it. `N` can be a literal integer from **1 through 5**, or **`latest`**;
+the semicolon is required. `!language latest;` selects the compiler's highest
+supported version (currently 5), including future versions after upgrades. Numeric
+declarations stay pinned. Metadata records the resolved numeric version. There is
+no implicit latest version. Missing, repeated, misplaced and unsupported versions are errors.
+Ordinary native `.json` files loaded directly by the editor do not use this header.
+
+```jsonui
+!language 5;
+
+!const COUNT = 2;
+{"namespace": "example", "main": {"type": "panel"}}
+```
+
+Each feature requires its introduction version or newer:
+
+| Minimum | Features |
+| --- | --- |
+| 1 | Structures, literal/constant integer bounds, imports, templates, static indices, packing, slot metadata and layout emission |
+| 2 | Arithmetic constant declarations, `this` references, `!compiler` options and `!alias` |
+| 3 | Array index expressions, runtime selection and `!expandrange` |
+| 4 | `ancestor` and `sibling` references |
+| 5 | Nested structures/field paths and arithmetic, parentheses or `!expr` in radix type parameters |
+
+Simple earlier constants in `radix<MIN, MAX>` were already accepted before v5;
+v5 adds full expressions such as `radix<0, COUNT * 16 - 1>`.
+A version-2 file using `!expandrange` gets a source-located error stating that it
+requires `!language 3;` or newer. Unused templates also respect feature versions.
+Every import validates its own header and features; its declared version must
+not exceed the importing file's version. `Result.languageVersion`, metadata and
+CLI `--plan` report the entry file's declared version; `--version` reports the
+compiler's highest supported version. The directive is removed from generated JSON.
+
+Examples below are source fragments unless they explicitly show a file header;
+place them after the declaration appropriate for their features.
+
 ## Compilation and runtime values
 
 The language has two evaluation stages:
@@ -214,11 +253,16 @@ implicit sources fail. Explicit sources help reusable definitions whose owning
 control exists at runtime. There is no `this.binding` namespace.
 
 ```jsonui
-!ref(records[!compiledrange(this.property.selected - 1, 0, COUNT)].stats.amount)
+!ref(records[!expandrange(this.property.selected - 1, 0, COUNT)].stats.amount)
 ```
 
-`!compiledrange` limits generated runtime selector branches. Its maximum is
-**exclusive**; bounds must satisfy `0 <= min <= max <= 1000000`. Negative,
+`!expandrange` limits generated runtime selector branches. Use it sparingly: each
+selected declared record can add selector expressions and bindings, increasing
+output size and runtime binding work. Prefer a compile-time index or a small
+interval. VS Code reports this as a non-blocking Hint (normally gray). The old
+`!compiledrange` spelling remains an alias with a rename hint.
+
+`!expandrange` requires language 3 or newer. Its maximum is **exclusive**; bounds must satisfy `0 <= min <= max <= 1000000`. Negative,
 fractional, missing and out-of-range selections return zero. It supports nested
 radix leaves, not whole structures. Physical slots remain statically allocated;
 ItemSlot, !indexof and !collectionof require compile-time indices.

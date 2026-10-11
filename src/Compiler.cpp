@@ -49,9 +49,11 @@ Result Compiler::compileText(const std::string& file, const std::string& text) c
     return context.result;
 }
 Json Result::metadata() const {
-    Json output = {{"schema_version", 1}, {"language_version", LanguageVersion}, {"compiler_version", CompilerVersion},       {"dependencies", dependencies},
+    Json output = {{"schema_version", 1}, {"language_version", languageVersion}, {"compiler_version", CompilerVersion},       {"dependencies", dependencies},
                    {"symbols", Json::array()},  {"references", Json::array()},
-                   {"mappings", Json::array()}, {"artifacts", Json::array()}};
+                   {"mappings", Json::array()}, {"artifacts", Json::array()}, {"hints", Json::array()}};
+    for (const auto& hint : hints)
+        output["hints"].push_back({{"message", hint.message}, {"source", spanJson(hint.source)}});
     for (auto& s : symbols)
         output["symbols"].push_back(
             {{"name", s.name}, {"kind", s.kind}, {"detail", s.detail}, {"source", spanJson(s.source)}});

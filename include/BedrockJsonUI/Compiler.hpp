@@ -34,9 +34,11 @@ struct Artifact {
     SourceSpan source;
 };
 struct Result {
+    int languageVersion = 0; // Declared entry-module version; zero until a valid header is parsed.
     Json document = Json::object();
     Json layout = Json::object();
     std::vector<Diagnostic> diagnostics;
+    std::vector<Diagnostic> hints; // Non-blocking authoring advice, separate from compilation errors.
     std::vector<Symbol> symbols;
     std::vector<Reference> references;
     std::vector<SourceMapping> mappings;

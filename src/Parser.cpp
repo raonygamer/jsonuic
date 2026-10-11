@@ -1,6 +1,7 @@
 #include "Internal.hpp"
 #include "Expression.hpp"
 #include <algorithm>
+#include <cctype>
 #include <regex>
 #include <set>
 
@@ -35,6 +36,9 @@ private:
     std::map<std::string, std::vector<SourceSpan>> arrayDeclarations;
     std::vector<std::pair<std::string, SourceSpan>> arrayReferences;
     size_t indexDepth = 0;
+    void languageHeader();
+    void requireVersion(int minimum, const std::string& feature, const SourceSpan& source) const;
+    bool simpleInteger(size_t begin, size_t end) const;
     void controlTemplate();
     void discoverTemplates();
     std::string specializeKey(std::string key, const SourceSpan& source);
@@ -92,6 +96,79 @@ Module Context::load(const std::string& file, const std::string& text) {
 }
 Parser::Parser(Context& context, const std::string& file, const std::string& text)
     : c(context), tokens(lex(file, text)) {}
+void Parser::requireVersion(int minimum, const std::string& feature, const SourceSpan& source) const {
+    if (module.languageVersion < minimum)
+        throw Failure(feature + " requires !language " + std::to_string(minimum) +
+            "; or newer (this file declares !language " + std::to_string(module.languageVersion) + ";)", source);
+}
+bool Parser::simpleInteger(size_t begin, size_t end) const {
+    if (begin < end && tokens[begin].text == "-") ++begin;
+    if (end != begin + 1) return false;
+    const auto& text = tokens[begin].text;
+    return !text.empty() && (std::isdigit(static_cast<unsigned char>(text.front())) ||
+        std::isalpha(static_cast<unsigned char>(text.front())) || text.front() == '_');
+}
+void Parser::languageHeader() {
+    if (!accept("!language"))
+        fail("Missing language version: start this file with !language N; or !language latest; (supported versions: 1.." +
+            std::to_string(LanguageVersion) + ")");
+    const auto version = take();
+    // An explicit number or latest keeps the contract independent of declarations/imports.
+    int number = LanguageVersion;
+    if (version.text != "latest") {
+        if (version.text.empty() || version.text.find_first_not_of("0123456789") != std::string::npos)
+            throw Failure("!language requires an integer version literal in 1.." + std::to_string(LanguageVersion) + " or 'latest'", version.span);
+        number = 0;
+        for (char digit : version.text) {
+            number = number * 10 + digit - '0';
+            if (number > LanguageVersion) break;
+        }
+    }
+    if (number < 1 || number > LanguageVersion)
+        throw Failure("Unsupported language version '" + version.text + "'; supported versions: 1.." +
+            std::to_string(LanguageVersion), version.span);
+    expect(";");
+    module.languageVersion = number;
+    if (c.result.dependencies.size() == 1) c.result.languageVersion = number;
+
+    // Inspect authored tokens too: unused templates must not hide newer syntax,
+    // and each range hint appears once even when a template expands many times.
+    for (size_t i = position; i + 1 < tokens.size(); ++i) {
+        const auto& token = tokens[i];
+        if (token.text == "!language")
+            throw Failure("!language must appear exactly once, at the start of the file", token.span);
+        if (token.text == "!compiler" || token.text == "!alias") requireVersion(2, token.text, token.span);
+        if (token.text == "!expandrange" || token.text == "!compiledrange") {
+            requireVersion(3, "!expandrange", token.span);
+            const std::string migration = token.text == "!compiledrange" ? "Rename !compiledrange to !expandrange. " : "";
+            c.result.hints.push_back({migration + "Runtime selection expands into generated selector expressions and bindings for the declared records in the range. Large ranges increase output size and runtime binding work; prefer a compile-time index or keep the range small. Constant indices are folded.", token.span});
+        }
+        if ((token.text == "this" || token.text == "ancestor" || token.text == "sibling") &&
+            (tokens[i + 1].text == "." || tokens[i + 1].text == "("))
+            requireVersion(token.text == "this" ? 2 : 4, token.text + " references", token.span);
+        if (token.text == "!ref" && tokens[i + 1].text == "(" && i + 3 < tokens.size()) {
+            size_t next = i + 3;
+            if (tokens[next].text == "[") {
+                size_t end = next + 1;
+                int depth = 1;
+                for (; end < tokens.size(); ++end) {
+                    if (tokens[end].text == "[") ++depth;
+                    if (tokens[end].text == "]" && --depth == 0) break;
+                }
+                if (!simpleInteger(next + 1, end)) requireVersion(3, "Array index expressions", tokens[next].span);
+                next = end + 1;
+            } else if (tokens[next].text == "<") {
+                while (next < tokens.size() && tokens[next].text != ">") ++next;
+                ++next;
+            }
+            const auto& instance = tokens[i + 2].text;
+            if (instance != "this" && instance != "ancestor" && instance != "sibling" && next + 3 < tokens.size() &&
+                tokens[next].text == "." && tokens[next + 2].text == "." &&
+                !(tokens[next + 3].text == "present" && next + 4 < tokens.size() && tokens[next + 4].text == ")"))
+                requireVersion(5, "Nested field references", tokens[next + 3].span);
+        }
+    }
+}
 Token Parser::identifier() {
     static const std::regex pattern("[A-Za-z_][A-Za-z_0-9]*");
     if (!std::regex_match(peek().text, pattern))
@@ -187,10 +264,12 @@ void Parser::constant(bool exported) {
     auto name = identifier();
     expect("=");
     const auto source = peek().span;
+    const auto start = position;
     const bool wrapped = accept("!expr");
     if (wrapped) expect("(");
     auto pieces = expression();
     if (wrapped) expect(")");
+    if (!simpleInteger(start, position)) requireVersion(2, "Constant arithmetic", source);
     auto evaluated = IntegerExpression(pieces, source).lower(true, true);
     if (!evaluated.is_number_integer())
         throw Failure("Constant declarations require integer arithmetic using earlier constants", source);
@@ -284,6 +363,7 @@ void Parser::structure(bool exported) {
         if (!conditions.contains(f.condition))
             throw Failure("Unknown binding condition", f.source);
         if (module.structures.contains(f.kind)) {
+            requireVersion(5, "Nested structures", type.span);
             const auto& nested = module.structures.at(f.kind);
             c.result.references.push_back({type.span, nested.source});
             s.nestedTypes[f.name] = {f.kind, f.source};
@@ -340,11 +420,13 @@ void Parser::structure(bool exported) {
 }
 int64_t Parser::typeInteger() {
     const auto source = peek().span;
+    const auto start = position;
     const bool wrapped = accept("!expr");
     if (wrapped) expect("(");
     // '>' closes the type argument instead of becoming a comparison operator.
     auto parts = expression(wrapped ? 0 : 4);
     if (wrapped) expect(")");
+    if (!simpleInteger(start, position)) requireVersion(5, "Radix type-parameter expressions", source);
     const auto result = IntegerExpression(parts, source).lower(true, true);
     if (!result.is_number_integer())
         throw Failure("Type parameters require compile-time integer arithmetic using earlier constants", source);
@@ -644,7 +726,7 @@ Json Parser::reference() {
         arrayReferences.emplace_back(instance.text, instance.span);
         if (++indexDepth > 128) fail("Maximum reference index depth exceeded");
         const auto source = peek().span;
-        if (accept("!compiledrange")) {
+        if (accept("!expandrange") || accept("!compiledrange")) {
             expect("(");
             index = expression();
             expect(",");
@@ -653,10 +735,11 @@ Json Parser::reference() {
             const auto maximum = integer();
             expect(")");
             if (minimum < 0 || maximum < minimum || maximum > 1000000)
-                throw Failure("!compiledrange requires 0 <= minimum <= maximum <= 1000000 (maximum exclusive)", source);
+                throw Failure("!expandrange requires 0 <= minimum <= maximum <= 1000000 (maximum exclusive)", source);
             range = Json::array({minimum, maximum});
         } else index = expression();
         index = IntegerExpression(index, source).lower(true, true);
+        if (!index.is_number_integer()) requireVersion(3, "Runtime array selection", source);
         --indexDepth;
         expect("]");
         if (index.is_number_integer() && range.is_null()) {
@@ -670,6 +753,7 @@ Json Parser::reference() {
     while (accept(".")) {
         const auto segment = identifier();
         if (segment.text == "present" && peek().text == ")") { present = true; break; }
+        requireVersion(5, "Nested field references", segment.span);
         member.text += "." + segment.text;
         member.span.end = segment.span.end;
     }
@@ -964,6 +1048,7 @@ void Parser::emitLayout() {
     module.emissions.push_back(std::move(emission));
 }
 Module Parser::parse() {
+    languageHeader();
     while (peek().text.starts_with("!")) {
         if (peek().text == "!compiler")
             compilerOptions();
@@ -986,6 +1071,7 @@ Module Parser::parse() {
                     throw Failure("Imports require a host resolver", pathToken.span);
                 auto source = c.options.resolveImport(pathToken.span.file, path);
                 imported = c.load(source.id, source.text);
+                requireVersion(imported.languageVersion, "Importing '" + path + "'", pathToken.span);
             } catch (const Failure&) {
                 throw;
             } catch (const std::exception& e) {

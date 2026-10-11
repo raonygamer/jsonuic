@@ -12,9 +12,9 @@ with tempfile.TemporaryDirectory(prefix="bedrock-ui-compiler-cli-") as directory
     shared = root / "shared"
     shared.mkdir()
     definitions = shared / "types.jsonui"
-    definitions.write_text("!export structure Data { amount: radix<0,15>; click: ItemSlot; }")
+    definitions.write_text("!language 5; !export structure Data { amount: radix<0,15>; click: ItemSlot; }")
     source = root / "main.jsonui"
-    text = '''!import { Data } from "@shared/types.jsonui";
+    text = '''!language 5; !import { Data } from "@shared/types.jsonui";
     {"namespace":"test","main":{"controls":[!use Data as data at(15);]}}
     !emitlayout(data) to "@shared/instanceddata.json";
     '''
@@ -56,8 +56,8 @@ with tempfile.TemporaryDirectory(prefix="jsonui-packed-cli-") as temp:
     root = pathlib.Path(temp).resolve()
     archive_dir = root / "__brarchive"
     archive_dir.mkdir()
-    entries = [("main.jsonui", '!import { Data } from "types.jsonui"; {"namespace":"packed","main":{"controls":[!use Data as data;]}}'),
-               ("types.jsonui", "!export structure Data { value: radix<0, 10>; }")]
+    entries = [("main.jsonui", '!language 5; !import { Data } from "types.jsonui"; {"namespace":"packed","main":{"controls":[!use Data as data;]}}'),
+               ("types.jsonui", "!language 5; !export structure Data { value: radix<0, 10>; }")]
     table, payload = b"", b""
     for name, text in entries:
         name, data = name.encode(), text.encode()
@@ -77,14 +77,35 @@ with tempfile.TemporaryDirectory(prefix="jsonui-scoped-") as directory:
     (root / "forge/ui").mkdir(parents=True)
     (root / "jsonui.config.json").write_text(json.dumps({"imports": {"@ages/core": "core/ui"}}))
     core = root / "core/ui/liquids.jsonui"
-    core.write_text("!export const LAVA = 1; {}")
+    core.write_text("!language 5; !export const LAVA = 1; {}")
     source = root / "forge/ui/main.jsonui"
-    source.write_text('!import { LAVA } from "@ages/core/liquids.jsonui"; {"x":{"value":LAVA}}')
+    source.write_text('!language 5; !import { LAVA } from "@ages/core/liquids.jsonui"; {"x":{"value":LAVA}}')
     plan = subprocess.run([str(compiler), str(source), '--plan'], capture_output=True, text=True, check=True)
     result = json.loads(plan.stdout)
     assert json.loads(result["document"])["x"]["value"] == 1
     assert (root / "jsonui.config.json").resolve() in [pathlib.Path(value).resolve() for value in result["dependencies"]]
     for specifier in ["@ages/core/../../../outside.jsonui", "@unknown/liquids.jsonui"]:
-        source.write_text(f'!import {{ LAVA }} from "{specifier}"; {{}}')
+        source.write_text(f'!language 5; !import {{ LAVA }} from "{specifier}"; {{}}')
         failure = subprocess.run([str(compiler), str(source), '--plan'], capture_output=True, text=True)
         assert failure.returncode != 0
+
+# The CLI requires the header too, reports the selected version, and preserves
+# existing outputs when a source requires a newer language feature.
+with tempfile.TemporaryDirectory(prefix="jsonui-version-cli-") as directory:
+    root = pathlib.Path(directory)
+    source = root / "version.jsonui"
+    output = root / "out.json"
+    source.write_text('!language 1; {"namespace":"old","main":{"type":"panel"}}')
+    plan = subprocess.run([str(compiler), str(source), '--plan'], capture_output=True, text=True, check=True)
+    assert json.loads(plan.stdout)['language_version'] == 1
+    source.write_text('!language latest; {}')
+    latest = subprocess.run([str(compiler), str(source), '--plan'], capture_output=True, text=True, check=True)
+    assert json.loads(latest.stdout)['language_version'] == 5
+    output.write_text('keep existing output')
+    for text, error in [('{}', 'Missing language version'),
+                        ('!language 1; !const N = 1 + 2; {}', 'requires !language 2'),
+                        ('!language 99; {}', 'Unsupported language version')]:
+        source.write_text(text)
+        failed = subprocess.run([str(compiler), str(source), '-o', str(output)], capture_output=True, text=True)
+        assert failed.returncode == 1 and error in failed.stderr, failed.stderr
+        assert output.read_text() == 'keep existing output'

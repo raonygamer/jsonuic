@@ -9,6 +9,12 @@ type parameters, nested structures, imports, references, packing and emitted
 contracts. Hosts can use `BedrockJsonUI/LanguageDocumentation.hpp` for the same
 feature documentation supplied by the editor's hover and completion UI.
 
+Every `.jsonui` file and imported module must start with `!language N;`, where
+`N` is **1..5** or **`latest`** (the highest version supported by the compiler). Newer features produce a source-located error in older versions;
+imports cannot declare a newer version than their importer. See the
+[version feature table](docs/LanguageGuide.md#language-version-declaration).
+Code snippets below are fragments to place after that header unless shown otherwise.
+
 ## Build
 
 CI builds `main` and release tags with sccache for C/C++ and Rust. Main builds
@@ -38,6 +44,8 @@ editor's source pack to avoid loading both definitions.
 ## Syntax
 
 ```jsonui
+!language 5;
+
 !export structure ReservoirLiquid {
     type: radix<0, 15>;
     amount: radix<0, 6075>, scope(collection), condition(always);
@@ -449,7 +457,7 @@ Existing `!use`, `!for`, `${...}`, and quoted `!ref` syntax remain supported.
 ## Language version 2 (alpha.9)
 
 `--version` reports the compiler and language versions. Metadata and `--plan`
-include `language_version: 3`; transport/layout schema versions are unchanged.
+include the explicitly declared `language_version`; transport/layout schema versions are unchanged.
 
 Local references use `!ref(this.property.name)` for `#name` (a property bag or
 binding value) and `!ref(this.variable.name)` for `$name`. They use the current
@@ -563,12 +571,12 @@ Numeric array fields can be selected using a runtime index:
 "property_bag": {
     "#selected_liquid": !ref(header.reservoir_selected_liquid_index),
     "#liquid_type": !ref(liquids[
-        !compiledrange(this.property.selected_liquid - 1, 0, LAYER_COUNT)
+        !expandrange(this.property.selected_liquid - 1, 0, LAYER_COUNT)
     ].liquid_type)
 }
 ```
 
-`!compiledrange(value, minimum, maximum)` is valid inside a `!ref` array
+`!expandrange(value, minimum, maximum)` is valid inside a `!ref` array
 index. Bounds are compile-time integers, with an exclusive maximum. It emits
 numeric selection bindings only for declared records in that interval. A
 negative, fractional, missing or out-of-range runtime index returns `0`; it
@@ -620,3 +628,8 @@ The longest matching scope wins; directory traversal outside its root is rejecte
 `@shared` retains its existing addon-local contract. Configuration files are
 reported as dependencies for host reloads. Imports only bring exported declarations
 into the consumer; the imported UI controls remain in their owning pack.
+
+`!expandrange` is the current spelling of `!compiledrange`. The old spelling
+still compiles with a rename hint. Runtime selection expands into selector
+expressions and bindings, increasing output size and evaluation work as the
+interval grows. VS Code shows quiet Hint diagnostics; they do not fail builds.

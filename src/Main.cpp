@@ -81,6 +81,9 @@ int main(int argc, char** argv) {
         for (auto& d : result.diagnostics)
             std::cerr << d.source.file << ':' << d.source.begin << ':' << d.source.end << ": " << d.message
                       << '\n';
+        for (const auto& hint : result.hints)
+            std::cerr << hint.source.file << ':' << hint.source.begin << ':' << hint.source.end
+                      << ": hint: " << hint.message << '\n';
         if (!result.ok())
             return 1;
         // Build hosts own output placement. Preserve serialized JSON (including 1.0)
@@ -88,7 +91,7 @@ int main(int argc, char** argv) {
         if (plan) {
             if (!output.empty() || !layout.empty() || !metadata.empty())
                 throw std::runtime_error("--plan cannot be combined with output options");
-            Json bundle = {{"language_version", LanguageVersion}, {"compiler_version", CompilerVersion},
+            Json bundle = {{"language_version", result.languageVersion}, {"compiler_version", CompilerVersion},
                            {"document", result.document.dump(indent)},
                            {"dependencies", result.dependencies},
                            {"artifacts", Json::array()}};

@@ -109,7 +109,14 @@ async function run() {
         const defsPath = path.join(workspace, 'RP/ui/_ui_defs.json');
         let definitions;
         if (settings.register !== false && (registered.length || modules.size)) {
-            definitions = fs.existsSync(defsPath) ? JSON.parse(compile(defsPath).document) : { ui_defs: [] };
+            if (fs.existsSync(defsPath)) {
+                // _ui_defs.json is native JSONC, not an authored compiler module.
+                // Keep the compiler's comment/trailing-comma normalization while
+                // supplying a header only on this temporary host-created wrapper.
+                const defsSource = path.join(scratch, 'ui-definitions.jsonui');
+                fs.writeFileSync(defsSource, '!language 1;\n' + fs.readFileSync(defsPath, 'utf8'));
+                definitions = JSON.parse(compile(defsSource).document);
+            } else definitions = { ui_defs: [] };
             if (!Array.isArray(definitions.ui_defs) || !definitions.ui_defs.every(p => typeof p === 'string'))
                 throw new Error(`${defsPath}: ui_defs must be an array of paths`);
             definitions.ui_defs = [...new Set([

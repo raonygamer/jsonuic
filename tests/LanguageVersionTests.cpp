@@ -1,0 +1,134 @@
+#include "BedrockJsonUI/Compiler.hpp"
+#include <iostream>
+#include <stdexcept>
+using namespace bedrock::jsonui;
+namespace {
+void check(bool ok, const std::string& message) {
+    if (!ok) throw std::runtime_error(message);
+}
+std::string source(int version, const std::string& body) {
+    return "!language " + std::to_string(version) + ";\n" + body;
+}
+void error(const Result& result, const std::string& expected) {
+    check(!result.ok() && result.diagnostics.size() == 1, "Expected one error: " + expected);
+    check(result.diagnostics[0].message.find(expected) != std::string::npos, result.diagnostics[0].message);
+    check(result.artifacts.empty(), "Failed compilation must not expose artifacts");
+}
+}
+int main() {
+    try {
+        Compiler compiler;
+        const auto latest = compiler.compileText("latest", "!language latest; !structure I { n: radix<0,1>; } !structure O { i: I; } {}");
+        check(latest.ok() && latest.languageVersion == LanguageVersion && latest.metadata()["language_version"] == LanguageVersion,
+              "latest explicitly resolves to the compiler's maximum supported version");
+        for (int version = 1; version <= LanguageVersion; ++version) {
+            auto result = compiler.compileText("base", source(version, R"(
+!const COUNT = 2; !const HIGH = 15;
+!structure Data { value: radix<0,HIGH>; item: ItemSlot; }
+{"namespace":"base", !template<integer I> "label":{"text":!ref(records[I].value)},
+"main":{"controls":[!packgroup data [!use in range(COUNT) Data as records[]]; {"v@label<1>":{}}]}}
+)"));
+            check(result.ok(), "Base language works at version " + std::to_string(version));
+            check(result.languageVersion == version && result.metadata()["language_version"] == version,
+                  "Metadata reports the declaration, not the compiler maximum");
+            check(result.document.dump().find("!language") == std::string::npos, "Header removed from native output");
+        }
+        for (const auto& body : {"", "{}", "!structure Data { x: ItemSlot; }", "// comment\n{}"})
+            error(compiler.compileText("missing", body), "Missing language version");
+        for (const auto& header : {"!language 0;", "!language 6;", "!language 999999999999999999999999999999;"})
+            error(compiler.compileText("invalid", std::string(header) + "{}"), "Unsupported language version");
+        for (const auto& header : {"!language -1;", "!language 1.0;", "!language 1e0;", "!language VERSION;", "!language \"5\";", "!language \"latest\";", "!language Latest;"})
+            error(compiler.compileText("invalid", std::string(header) + "{}"), "integer version literal");
+        error(compiler.compileText("semicolon", "!language 5 {}"), "Expected ';'");
+        error(compiler.compileText("late", "!const N=1; !language 5; {}"), "Missing language version");
+        for (const auto& body : {"!language 5; {}", "{} !language 5;", "{\"x\":!language 5;}"})
+            error(compiler.compileText("duplicate", source(5, body)), "exactly once");
+        check(compiler.compileText("comments", "/* !language 99; */\n!language 1; {\"text\":\"!language 8; !expandrange(x,0,3)\"}").ok(),
+              "Comments and string contents do not count as syntax");
+
+        struct Feature { int minimum; const char* body; };
+        const Feature features[] = {
+            {2, "!const N = 2 * 3; {}"},
+            {2, "!const N = !expr(2); {}"},
+            {2, "!compiler optimize disable; {}"},
+            {2, R"({"root":{"property_bag":{"#x":1},"alpha":!ref(this.property.x)}})"},
+            {2, R"(!structure D { item: ItemSlot; } {"root":{"controls":[!use D as d !alias("stable")]}})"},
+            {3, R"(!structure D { n: radix<0,15>; } {"root":{"controls":[!use in range(3) D as d[]; {"v":{"text":!ref(d[1+1].n)}}]}})"},
+            {3, R"(!structure D { n: radix<0,15>; } {"root":{"controls":[!use in range(3) D as d[]; {"v":{"property_bag":{"#pick":1},"text":!ref(d[this.property.pick].n)}}]}})"},
+            {3, R"(!structure D { n: radix<0,15>; } {"root":{"controls":[!use in range(3) D as d[]; {"v":{"property_bag":{"#pick":1},"text":!ref(d[!expandrange(this.property.pick,0,3)].n)}}]}})"},
+            {4, R"({"root":{"property_bag":{"#x":1},"controls":[{"v":{"text":!ref(ancestor.property.x)}}]}})"},
+            {4, R"({"root":{"controls":[{"peer":{"property_bag":{"#x":1}}},{"v":{"text":!ref(sibling("peer").property.x)}}]}})"},
+            {5, "!structure Inner { n: radix<0,15>; } !structure Outer { inner: Inner; } {}"},
+            {5, "!const N = 8; !structure D { n: radix<0,N * 2 - 1>; } {}"},
+            {5, "!structure D { n: radix<0,(15)>; } {}"},
+            {5, "!structure D { n: radix<0,!expr(15)>; } {}"}
+        };
+        for (const auto& feature : features) {
+            for (int version = 1; version <= LanguageVersion; ++version) {
+                const auto result = compiler.compileText("feature", source(version, feature.body));
+                if (version < feature.minimum) {
+                    error(result, "requires !language");
+                    check(result.diagnostics[0].source.file == "feature" && result.diagnostics[0].source.begin > 12,
+                          "Feature error points at feature, not header");
+                } else check(result.ok(), result.diagnostics.empty() ? "Feature supported" : result.diagnostics[0].message);
+            }
+        }
+        // An unused generic body must still respect the authored language contract.
+        for (const auto& reference : {"!ref(this.property.x)", "!ref(d[1+1].n)", "!ref(ancestor.property.x)", "!ref(d.inner.n)", "!ref(d.inner.present.n)"})
+            error(compiler.compileText("unused", source(1, std::string("{!template<integer I> \"unused\":{\"text\":") + reference + "}}")), "requires !language");
+        check(compiler.compileText("presence", source(1, R"(
+!structure D { n: radix<0,15>; }
+{"root":{"controls":[!use D as d; {"v":{"visible":!ref(d.n.present)}}]}}
+)")).ok(), "Leaf .present is a version-1 feature, not a nested field reference");
+        error(compiler.compileText("empty-loop", source(1,
+            R"({"root":{"controls":[!for i in range(0) {"v":{"text":!ref(this.property.x)}}]}})")), "requires !language 2");
+
+        const auto rangedBody = std::string(features[7].body);
+        auto canonical = compiler.compileText("hint", source(3, rangedBody));
+        check(canonical.ok() && canonical.hints.size() == 1 && canonical.diagnostics.empty(), "Hints never fail compilation");
+        const auto hint = canonical.hints.front();
+        check(source(3, rangedBody).substr(hint.source.begin, hint.source.end - hint.source.begin) == "!expandrange",
+              "Hint spans just the directive");
+        auto legacyBody = rangedBody;
+        legacyBody.replace(legacyBody.find("!expandrange"), 12, "!compiledrange");
+        auto legacy = compiler.compileText("legacy", source(3, legacyBody));
+        check(legacy.ok() && legacy.document == canonical.document && legacy.hints.size() == 1 &&
+              legacy.hints[0].message.find("Rename !compiledrange to !expandrange") != std::string::npos,
+              "Legacy spelling compiles identically with a rename hint");
+        auto templates = compiler.compileText("hints", source(3, R"(
+!structure D { n: radix<0,15>; }
+{!template<integer I> "v":{"property_bag":{"#pick":I},"text":!ref(d[!expandrange(this.property.pick,0,3)].n)},
+"root":{"controls":[!packgroup data [!use in range(3) D as d[]]; !for i in range(3) {"v_<i>@v<i>":{}}]}}
+)"));
+        check(templates.ok() && templates.hints.size() == 1, "One hint per authored directive, not per expansion");
+
+        std::string importedText;
+        Options options;
+        options.resolveImport = [&](const std::string&, const std::string&) { return Source{"library", importedText}; };
+        Compiler imports(options);
+        importedText = "!language latest; !export const N = 1;";
+        check(imports.compileText("entry", "!language latest; !import { N } from \"library\"; {}").ok(), "latest works in imports");
+        error(imports.compileText("entry", source(LanguageVersion - 1, "!import { N } from \"library\"; {}")),
+              "requires !language " + std::to_string(LanguageVersion));
+        for (int caller = 1; caller <= LanguageVersion; ++caller) {
+            for (int dependency = 1; dependency <= LanguageVersion; ++dependency) {
+                importedText = source(dependency, "!export const N = 1;");
+                const auto result = imports.compileText("entry", source(caller, "!import { N } from \"library\"; {}"));
+                if (dependency > caller) {
+                    error(result, "Importing 'library' requires !language " + std::to_string(dependency));
+                    check(result.diagnostics[0].source.file == "entry", "Version mismatch located at import");
+                } else check(result.ok() && result.languageVersion == caller, "Imports validate their own versions");
+            }
+        }
+        importedText = "!export const N = 1;";
+        auto missing = imports.compileText("entry", source(5, "!import { N } from \"library\"; {}"));
+        error(missing, "Missing language version");
+        check(missing.diagnostics[0].source.file == "library", "Missing header points at dependency");
+        importedText = source(1, "!export const N = 1 + 2;");
+        error(imports.compileText("entry", source(5, "!import { N } from \"library\"; {}")), "requires !language 2");
+        std::cout << "Language version and range hint tests passed\n";
+    } catch (const std::exception& exception) {
+        std::cerr << exception.what() << '\n';
+        return 1;
+    }
+}

@@ -92,7 +92,7 @@ class FilterTests(unittest.TestCase):
         self.assertFalse(self.output.exists())
 
     def test_registration_comments_and_modules(self):
-        (self.work / 'RP/ui/types.jsonui').write_text('!export structure Empty { click: ItemSlot; }')
+        (self.work / 'RP/ui/types.jsonui').write_text('!language 5; !export structure Empty { click: ItemSlot; }')
         (self.work / 'RP/ui/_ui_defs.json').write_text('{// comment\n"ui_defs":["ui/reservoir.jsonui","ui/types.jsonui",]}')
         result = self.run_filter()
         self.assertEqual(result.returncode, 0, result.stderr)

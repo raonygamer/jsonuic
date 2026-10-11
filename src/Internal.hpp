@@ -46,6 +46,7 @@ struct Optimization {
     bool fold = true, constexprExpressions = true;
 };
 struct Module {
+    int languageVersion = 0;
     Optimization optimization;
     std::map<std::string, Constant> constants;
     std::map<std::string, Structure> structures;
