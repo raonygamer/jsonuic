@@ -11,6 +11,11 @@ feature documentation supplied by the editor's hover and completion UI.
 
 ## Build
 
+CI builds `main` and release tags with sccache for C/C++ and Rust. Main builds
+populate the GitHub Actions cache for later tags; caches scoped to different
+tags cannot be shared. Windows uses Ninja Multi-Config with MSVC. Cache statistics
+are reported in build logs; only tags publish prereleases. The first build is cold.
+
 Requires CMake 3.24+, C++20, Rust/Cargo (stable) for archive-enabled host builds, and nlohmann/json 3.10+ (CMake package, or an existing
 `nlohmann_json::nlohmann_json` target when embedded).
 
