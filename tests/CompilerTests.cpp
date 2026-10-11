@@ -501,7 +501,7 @@ int main() {
         require(local.document["root"]["bindings"].size() == 3, "Local expressions generate only their destination bindings");
         for (const auto& binding : local.document["root"]["bindings"])
             require(!binding.contains("source_control_name"), "Local properties stay on the consumer");
-        require(local.metadata()["language_version"] == 4, "Metadata advertises language version independently of layout schema");
+        require(local.metadata()["language_version"] == 5, "Metadata advertises language version independently of layout schema");
         const auto prefixed = compiler.compileText("quoted", R"jx({"root":{"text":!ref(this.variable."$caption"),
             "alpha":!ref(this.property."#amount")}})jx");
         require(prefixed.ok() && prefixed.document["root"]["text"] == "$caption", "Quoted matching prefixes are accepted");
@@ -612,6 +612,108 @@ int main() {
             R"jx({"root":{"controls":[{"a":{"property_bag":{"#x":1}}},{"b":{"property_bag":{"#x":2}}},
                 {"c":{"text":!ref(sibling.property.x)}}]}})jx"})
             require(!compiler.compileText("bad-scope", code).ok(), "Missing, ambiguous and construction-time scopes fail clearly");
+        auto bounds = compiler.compileText("type-constants", R"jx(
+            !const MIN = -3;
+            !const BASE = 16;
+            !structure Bounds { a: radix<MIN, BASE - 1>; b: radix<(MIN + 1), !expr(BASE * 2 - 1)>; }
+        )jx");
+        require(bounds.ok(), "Radix parameters accept earlier constants and complete integer arithmetic");
+        require(bounds.layout["structures"]["Bounds"]["fields"]["a"]["min"] == -3 &&
+            bounds.layout["structures"]["Bounds"]["fields"]["b"]["max"] == 31,
+            "Radix constant arithmetic retains signed inclusive bounds");
+        for (const auto* code : {
+            "!structure D { a: radix<LATER, 7>; } !const LATER = 0;",
+            "!structure D { a: radix<0, 1 / 0>; }",
+            "!structure D { a: radix<0, 1.5>; }",
+            "!structure D { a: radix<0, 9223372036854775807 + 1>; }",
+            "!structure D { a: radix<0, !ref(this.property.n)>; }",
+            "!structure D { a: radix<4, 3>; }"})
+            require(!compiler.compileText("bad-type-parameter", code).ok(), "Invalid type parameters fail without runtime lowering");
+        const std::string nestedSource = R"jx(
+            !structure Stats { health: radix<0,15>; click: ItemSlot; }
+            !structure Player { stats: Stats; status: radix<0,1>; }
+            !structure World { player: Player; age: radix<0,3>; } !collection("world_items");
+            {"namespace":"nested","root":{"controls":[
+                !use World as world at(2);
+                {"value":{"text":!ref(world.player.stats.health),
+                    "property_bag":{"#slot":!indexof(!ref(world.player.stats.click)),
+                        "#collection":!collectionof(!ref(world.player.stats.health))}}}
+            ]}}
+            !emitlayout(world) to "world.layout.json";
+        )jx";
+        auto nested = compiler.compileText("nested", nestedSource);
+        require(nested.ok(), "Structures compose through named nested fields at multiple depths");
+        const auto& nestedFields = nested.layout["structures"]["World"]["fields"];
+        require(nestedFields["player.stats.health"]["collection_name"] == "world_items" &&
+            nestedFields["player.stats.click"]["slot_offset"] == 1 &&
+            nestedFields["player.status"]["slot_offset"] == 2 && nestedFields["age"]["slot_offset"] == 2,
+            "Nested leaves participate in parent packing and inherit the owning default collection");
+        require(nested.layout["structures"]["World"]["nested_structures"]["player.stats"] == "Stats" &&
+            nested.layout["structures"]["World"]["slot_count"] == 3,
+            "Manifest retains nested type paths and the packed physical span");
+        const auto& nestedValue = nested.document["root"]["controls"][1]["value"];
+        require(nestedValue["property_bag"]["#slot"] == 3 &&
+            nestedValue["property_bag"]["#collection"] == "world_items",
+            "Nested ItemSlot and collection metadata fold to final physical addresses");
+        require(nestedValue["bindings"][0]["source_property_name"] == "#__jx_member_6_player_5_stats_6_health",
+            "Native properties encode nested paths without unsupported dotted access");
+        require(nested.artifacts.size() == 1 && nested.artifacts[0].content["structures"]["World"] ==
+            nested.layout["structures"]["World"], "Selected layout artifacts preserve nested field contracts");
+        auto nestedModes = compiler.compileText("nested-modes", R"jx(
+            !structure Inner { a: radix<0,3>; b: radix<0,3>, collection("explicit"); }
+            !structure Outer { first: Inner; second: Inner, collection("override"), condition(once); }
+            !collection("outer");
+        )jx");
+        require(nestedModes.ok() && nestedModes.layout["structures"]["Outer"]["fields"]["first.a"]["collection_name"] == "outer" &&
+            nestedModes.layout["structures"]["Outer"]["fields"]["first.b"]["collection_name"] == "explicit" &&
+            nestedModes.layout["structures"]["Outer"]["fields"]["second.b"]["collection_name"] == "override" &&
+            nestedModes.layout["structures"]["Outer"]["fields"]["second.a"]["condition"] == "once",
+            "Nested defaults, explicit child collections and parent modifiers have defined precedence");
+        auto nestedArray = compiler.compileText("nested-array", R"jx(
+            !structure Inner { amount: radix<0,15>; }
+            !structure Outer { inner: Inner; }
+            {"root":{"controls":[!use in range(2) Outer as data[];
+                {"value":{"text":!ref(data[!compiledrange(this.property.pick,0,2)].inner.amount)}}]}}
+        )jx");
+        require(nestedArray.ok(), "Runtime array selectors can target nested radix leaves");
+        auto nestedGroup = compiler.compileText("nested-group", R"jx(
+            !structure Inner { amount: radix<0,15>; }
+            !structure Outer { inner: Inner; }
+            {"root":{"controls":[!packgroup group [!use Outer as data;],
+                {"value":{"text":!ref(data.inner.amount)}}]}}
+        )jx");
+        require(nestedGroup.ok(), "Pack groups expose nested leaves through their existing owner relays");
+        auto nestedCarrier = compiler.compileText("nested-carrier", R"jx(
+            !const LIMIT = 1073741823;
+            !structure Wide { n: radix<0,LIMIT>; } !carrier(30bit);
+            !structure Parent { wide: Wide; }
+            {"root":{"controls":[!use Parent as data; {"v":{"text":!ref(data.wide.n)}}]}}
+        )jx");
+        require(nestedCarrier.ok() && nestedCarrier.layout["structures"]["Parent"]["carrier"] == "30bit" &&
+            nestedCarrier.layout["structures"]["Parent"]["fields"]["wide.n"]["channel"] == "color_count",
+            "Nested structures inherit the wider carrier and emit its channel contract");
+        for (const auto* code : {
+            "!structure Wide { n: radix<0,1073741823>; } !carrier(30bit); !structure P { w: Wide; } !carrier(24bit);",
+            "!structure Wide { n: radix<0,1073741823>; } !carrier(30bit); !structure P { w: Wide, scope(global); }",
+            "!structure I { n: radix<0,3>; } !structure P { i: I; __jx_member_1_i_1_n: radix<0,3>; }"})
+            require(!compiler.compileText("bad-nested-contract", code).ok(),
+                "Nested capacity overrides, incompatible scopes and generated-name collisions are rejected");
+        Options nestedImport;
+        nestedImport.resolveImport = [](const std::string&, const std::string&) {
+            return Source{"nested-library", "!export const LIMIT = 16; !structure Inner { n: radix<0,LIMIT - 1>; } !export structure Outer { inner: Inner; }"};
+        };
+        auto importedNested = Compiler(nestedImport).compileText("nested-import", R"jx(
+            !import { Outer, LIMIT } from "types.jsonui";
+            !structure Local { value: radix<0,LIMIT - 1>; imported: Outer; }
+            {"root":{"controls":[!use Local as local; {"v":{"text":!ref(local.imported.inner.n)}}]}}
+        )jx");
+        require(importedNested.ok(), "Imported constants and exported nested structures retain private child definitions");
+        for (const auto* code : {
+            "!structure Self { child: Self; }",
+            "!structure Parent { child: Later; } !structure Later { n: radix<0,3>; }",
+            "!structure Inner { n: radix<0,3>; } !structure Parent { child: Inner; child: ItemSlot; }",
+            "!structure I { n: radix<0,3>; } !structure P { i: I; } {\"root\":{\"controls\":[!use P as p; {\"v\":{\"text\":!ref(p.i.missing)}}]}}"})
+            require(!compiler.compileText("bad-nested", code).ok(), "Recursive, forward, duplicate and missing nested members fail clearly");
         std::cout << "Compiler tests passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

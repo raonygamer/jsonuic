@@ -17,12 +17,15 @@ struct Field {
     int64_t min = 0, max = 0;
     uint64_t radix = 1, multiplier = 1, slot = 0;
     SourceSpan source;
+    bool explicitCollection = false;
 };
 struct Structure {
     std::string name, collection = "container_items";
     std::vector<Field> fields;
     SourceSpan source;
     bool exported = false, aggressive = false, countCarrier = false;
+    bool explicitCollection = false;
+    std::map<std::string, std::pair<std::string, SourceSpan>> nestedTypes;
     uint64_t slots = 0;
 };
 struct LayoutSelection {
@@ -66,6 +69,7 @@ struct Context {
     Module load(const std::string& file, const std::string& text);
 };
 std::string pointerKey(std::string s);
+std::string nativeMember(const std::string& name);
 Json spanJson(const SourceSpan& span);
 SourceSpan getSpan(const Json& value);
 std::vector<Token> lex(const std::string& file, const std::string& text);

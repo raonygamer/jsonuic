@@ -9,7 +9,11 @@ uint64_t channelCapacity(const Field& field, uint64_t colorCapacity) {
 }
 void pack(Structure& s, uint64_t capacity) {
     if (s.countCarrier) capacity = 1u << 30;
+    std::set<std::string> nativeNames;
     for (auto& f : s.fields) {
+        if (!nativeNames.insert(nativeMember(f.name)).second)
+            throw Failure("Ambiguous generated member property", f.source);
+        if (f.collection.empty() && s.explicitCollection) f.explicitCollection = true;
         f.channel = s.countCarrier ? "color_count" : "color";
         if (s.countCarrier && f.kind == "radix" && f.scope != "collection")
             throw Failure("Color/count carriers require collection scope", f.source);

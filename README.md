@@ -4,6 +4,11 @@ C++20 library and command-line compiler for `.jsonui`: JSONUI with build-time
 structures, mixed-radix storage allocation, imports and live member references.
 Emits ordinary Bedrock JSON, a layout manifest, and editor metadata.
 
+See the [language guide](docs/LanguageGuide.md) for evaluation stages, integer
+type parameters, nested structures, imports, references, packing and emitted
+contracts. Hosts can use `BedrockJsonUI/LanguageDocumentation.hpp` for the same
+feature documentation supplied by the editor's hover and completion UI.
+
 ## Build
 
 Requires CMake 3.24+, C++20, Rust/Cargo (stable) for archive-enabled host builds, and nlohmann/json 3.10+ (CMake package, or an existing

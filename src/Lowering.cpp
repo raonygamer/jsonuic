@@ -105,7 +105,7 @@ public:
     }
 
     std::string exposed(const Instance& i, const Field& f, bool presence = false) const {
-        return "#__jx_" + std::to_string(i.group.size()) + "_" + i.group + "_" + std::to_string(i.name.size()) + "_" + i.name + "_" + f.name + (presence ? "_present" : "");
+        return "#__jx_" + std::to_string(i.group.size()) + "_" + i.group + "_" + std::to_string(i.name.size()) + "_" + i.name + "_" + nativeMember(f.name) + (presence ? "_present" : "");
     }
     void addAlias(const std::string& alias, const std::string& path, const SourceSpan& source) {
         auto& aliases = c.result.layout["aliases"];
@@ -201,7 +201,7 @@ public:
                     const bool item = f.kind == "ItemSlot";
                     if (item) continue;
                     const std::string property = exposed(i, f, item);
-                    view(generated, item ? "(not (#jx_item = -1))" : "#" + packedField.name, property, readerName(packed, packedField));
+                    view(generated, item ? "(not (#jx_item = -1))" : "#" + nativeMember(packedField.name), property, readerName(packed, packedField));
                     view(parent, property, property, name);
                     parent["property_bag"][property] = item ? Json(false) : Json(f.min);
                 }
@@ -358,7 +358,7 @@ public:
             std::string digit = f.multiplier == 1 ? payload : "(" + payload + " / " + std::to_string(f.multiplier) + ")";
             if (range < channelCapacity(f, c.options.payloadCapacity))
                 digit += " - (" + payload + " / " + std::to_string(range) + ") * " + std::to_string(f.radix);
-            view(reader, "(" + digit + " + " + std::to_string(f.min) + ")", "#" + f.name);
+            view(reader, "(" + digit + " + " + std::to_string(f.min) + ")", "#" + nativeMember(f.name));
             auto readerIndex = static_cast<size_t>(std::distance(readers.begin(), readers.find(f.slot)));
             for (auto binding = firstBinding; binding < reader["bindings"].size(); ++binding)
                 c.result.mappings.push_back({path + "/controls/" + std::to_string(readerIndex) + "/" +
@@ -626,7 +626,6 @@ public:
         const auto [instance, found] = resolveReference(r);
         const auto& i = *instance;
         const auto span = getSpan(r["source"]);
-        const std::string member = r["member"];
         if (!i.group.empty()) {
             const bool presence = r.value("present", false);
             if (found->kind == "ItemSlot" && !presence) return std::to_string(i.start + found->slot);
@@ -645,7 +644,7 @@ public:
             return target;
         }
         auto target = requestedTarget.empty() ? "#jx_ref_" + std::to_string(bindingId++) : requestedTarget;
-        view(consumer, "#" + member, target, readerName(i, *found));
+        view(consumer, "#" + nativeMember(found->name), target, readerName(i, *found));
         return target;
     }
     void lowerValue(Json& v, Json& added, const std::string& path, const std::string& property = {}, bool staticLayout = false) {
@@ -817,6 +816,11 @@ public:
             c.result.layout["structures"][name] = {{"slot_count", s.slots},
                                                    {"packing", s.aggressive ? "aggressive" : "sequential"},
                                                    {"fields", fields}};
+            if (!s.nestedTypes.empty()) {
+                auto& nested = c.result.layout["structures"][name]["nested_structures"];
+                nested = Json::object();
+                for (const auto& [path, info] : s.nestedTypes) nested[path] = info.first;
+            }
             if (s.countCarrier) c.result.layout["structures"][name]["carrier"] = "30bit";
         }
         // Groups have document-wide logical names so consumers in reusable

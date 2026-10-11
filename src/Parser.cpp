@@ -63,6 +63,7 @@ private:
     Token instanceName(bool indexed = false);
     std::string string();
     int64_t integer();
+    int64_t typeInteger();
     bool carrier();
     void structure(bool exported);
     void constant(bool exported);
@@ -235,24 +236,28 @@ void Parser::structure(bool exported) {
     s.source = name.span;
     s.exported = exported;
     expect("{");
+    std::set<std::string> memberNames;
     while (!accept("}")) {
         auto member = identifier();
+        if (!memberNames.insert(member.text).second)
+            throw Failure("Duplicate member '" + member.text + "'", member.span);
         Field f;
         f.name = member.text;
         f.source = member.span;
         expect(":");
-        f.kind = identifier().text;
+        const auto type = identifier();
+        f.kind = type.text;
         if (f.kind == "radix") {
             expect("<");
-            f.min = integer();
+            f.min = typeInteger();
             expect(",");
-            f.max = integer();
+            f.max = typeInteger();
             expect(">");
             if (f.min < -1073741824 || f.max > 1073741823 || f.min > f.max)
                 throw Failure("Radix bounds must be ordered and fit signed 30-bit field bounds", f.source);
             f.radix = static_cast<uint64_t>(f.max - f.min) + 1;
             if (f.radix > (1u << 30)) throw Failure("Field exceeds the largest transport channel", f.source);
-        } else if (f.kind != "ItemSlot")
+        } else if (f.kind != "ItemSlot" && !module.structures.contains(f.kind))
             throw Failure("Unknown field type '" + f.kind + "'", f.source);
         std::set<std::string> modifiers;
         while (accept(",")) {
@@ -260,9 +265,10 @@ void Parser::structure(bool exported) {
             if (!modifiers.insert(modifier.text).second)
                 throw Failure("Duplicate modifier", modifier.span);
             expect("(");
-            if (modifier.text == "collection")
+            if (modifier.text == "collection") {
                 f.collection = string();
-            else if (modifier.text == "scope")
+                f.explicitCollection = true;
+            } else if (modifier.text == "scope")
                 f.scope = identifier().text;
             else if (modifier.text == "condition")
                 f.condition = identifier().text;
@@ -277,9 +283,28 @@ void Parser::structure(bool exported) {
             "always", "once", "visible", "always_when_visible", "visibility_changed", "none"};
         if (!conditions.contains(f.condition))
             throw Failure("Unknown binding condition", f.source);
-        if (std::any_of(s.fields.begin(), s.fields.end(), [&](auto& a) { return a.name == f.name; }))
-            throw Failure("Duplicate member '" + f.name + "'", f.source);
-        s.fields.push_back(f);
+        if (module.structures.contains(f.kind)) {
+            const auto& nested = module.structures.at(f.kind);
+            c.result.references.push_back({type.span, nested.source});
+            s.nestedTypes[f.name] = {f.kind, f.source};
+            s.countCarrier |= nested.countCarrier;
+            for (const auto& [path, info] : nested.nestedTypes)
+                s.nestedTypes[f.name + "." + path] = info;
+            for (auto leaf : nested.fields) {
+                leaf.name = f.name + "." + leaf.name;
+                if (std::count(leaf.name.begin(), leaf.name.end(), '.') > 128)
+                    throw Failure("Maximum nested structure depth exceeded", f.source);
+                if (modifiers.contains("collection")) {
+                    leaf.collection = f.collection;
+                    leaf.explicitCollection = true;
+                } else if (!leaf.explicitCollection) leaf.collection.clear();
+                if (modifiers.contains("scope")) leaf.scope = f.scope;
+                if (modifiers.contains("condition")) leaf.condition = f.condition;
+                s.fields.push_back(std::move(leaf));
+                if (s.fields.size() > 100000)
+                    throw Failure("Structure expansion exceeds 100000 fields", f.source);
+            }
+        } else s.fields.push_back(f);
     }
     bool hasCarrier = false;
     while (peek().text == "!collection" || peek().text == "!pack_aggressive" || peek().text == "!aggressive" ||
@@ -288,6 +313,7 @@ void Parser::structure(bool exported) {
         if (modifier.text == "!collection") {
             expect("(");
             s.collection = string();
+            s.explicitCollection = true;
             expect(")");
         } else if (modifier.text == "!carrier") {
             if (hasCarrier) throw Failure("Duplicate carrier modifier", modifier.span);
@@ -301,12 +327,28 @@ void Parser::structure(bool exported) {
     if (module.structures.contains(s.name) || constants.contains(s.name))
         throw Failure("Duplicate structure '" + s.name + "'", s.source);
     c.result.symbols.push_back({s.name, "structure", std::to_string(s.slots) + " slots", s.source});
+    for (const auto& [path, info] : s.nestedTypes)
+        c.result.symbols.push_back({s.name + "." + path, "field", info.first + "; embedded structure", info.second});
     for (auto& f : s.fields)
         c.result.symbols.push_back({s.name + "." + f.name, "field",
-                                    f.kind + "; slot offset " + std::to_string(f.slot) + "; multiplier " +
-                                        std::to_string(f.multiplier),
+                                    f.kind + (f.kind == "radix" ? "<" + std::to_string(f.min) + ", " +
+                                        std::to_string(f.max) + ">; inclusive bounds; base " + std::to_string(f.radix) : "") +
+                                    "; collection " + f.collection + "; scope " + f.scope + "; condition " + f.condition +
+                                    "; slot offset " + std::to_string(f.slot) + "; multiplier " + std::to_string(f.multiplier),
                                     f.source});
     module.structures[s.name] = std::move(s);
+}
+int64_t Parser::typeInteger() {
+    const auto source = peek().span;
+    const bool wrapped = accept("!expr");
+    if (wrapped) expect("(");
+    // '>' closes the type argument instead of becoming a comparison operator.
+    auto parts = expression(wrapped ? 0 : 4);
+    if (wrapped) expect(")");
+    const auto result = IntegerExpression(parts, source).lower(true, true);
+    if (!result.is_number_integer())
+        throw Failure("Type parameters require compile-time integer arithmetic using earlier constants", source);
+    return result.get<int64_t>();
 }
 void Parser::controlTemplate() {
     const auto start = position;
@@ -625,7 +667,12 @@ Json Parser::reference() {
     expect(".");
     auto member = identifier();
     bool present = false;
-    if (accept(".")) { expect("present"); present = true; }
+    while (accept(".")) {
+        const auto segment = identifier();
+        if (segment.text == "present" && peek().text == ")") { present = true; break; }
+        member.text += "." + segment.text;
+        member.span.end = segment.span.end;
+    }
     auto end = expect(")");
     begin.span.end = end.span.end;
     Json result = {{"__jx", "ref"},

@@ -1,5 +1,18 @@
 #include "Internal.hpp"
 namespace bedrock::jsonui::detail {
+std::string nativeMember(const std::string& name) {
+    if (name.find('.') == std::string::npos) return name;
+    std::string result = "__jx_member";
+    size_t begin = 0;
+    while (begin < name.size()) {
+        auto end = name.find('.', begin);
+        if (end == std::string::npos) end = name.size();
+        const auto part = name.substr(begin, end - begin);
+        result += "_" + std::to_string(part.size()) + "_" + part;
+        begin = end + 1;
+    }
+    return result;
+}
 std::string pointerKey(std::string s) {
     std::string result;
     for (char c : s)
