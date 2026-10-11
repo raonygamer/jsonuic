@@ -138,10 +138,9 @@ void Parser::languageHeader() {
         if (token.text == "!language")
             throw Failure("!language must appear exactly once, at the start of the file", token.span);
         if (token.text == "!compiler" || token.text == "!alias") requireVersion(2, token.text, token.span);
-        if (token.text == "!expandrange" || token.text == "!compiledrange") {
+        if (token.text == "!expandrange") {
             requireVersion(3, "!expandrange", token.span);
-            const std::string migration = token.text == "!compiledrange" ? "Rename !compiledrange to !expandrange. " : "";
-            c.result.hints.push_back({migration + "Runtime selection expands into generated selector expressions and bindings for the declared records in the range. Large ranges increase output size and runtime binding work; prefer a compile-time index or keep the range small. Constant indices are folded.", token.span});
+            c.result.hints.push_back({"Runtime selection expands into generated selector expressions and bindings for the declared records in the range. Large ranges increase output size and runtime binding work; prefer a compile-time index or keep the range small. Constant indices are folded.", token.span});
         }
         if ((token.text == "this" || token.text == "ancestor" || token.text == "sibling") &&
             (tokens[i + 1].text == "." || tokens[i + 1].text == "("))
@@ -726,7 +725,7 @@ Json Parser::reference() {
         arrayReferences.emplace_back(instance.text, instance.span);
         if (++indexDepth > 128) fail("Maximum reference index depth exceeded");
         const auto source = peek().span;
-        if (accept("!expandrange") || accept("!compiledrange")) {
+        if (accept("!expandrange")) {
             expect("(");
             index = expression();
             expect(",");

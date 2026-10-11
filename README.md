@@ -369,7 +369,7 @@ decoding (for example a property-bag `#one: 1.0` for clip ratios).
 
 ### Released rgl filter
 
-Install with `rgl add github.com/raonygamer/BedrockUICompiler/bedrock_ui@v0.1.0-alpha.17`.
+Install with `rgl add github.com/raonygamer/BedrockUICompiler/bedrock_ui@v0.1.0-alpha.18`.
 Run this filter before script bundling. Node.js 18+ and an authenticated GitHub CLI (`gh auth login`) are required.
 The private repository must be accessible to that account. On Windows/Linux
 x64 the filter downloads the compiler from its pinned GitHub prerelease, verifies
@@ -629,7 +629,6 @@ The longest matching scope wins; directory traversal outside its root is rejecte
 reported as dependencies for host reloads. Imports only bring exported declarations
 into the consumer; the imported UI controls remain in their owning pack.
 
-`!expandrange` is the current spelling of `!compiledrange`. The old spelling
-still compiles with a rename hint. Runtime selection expands into selector
+`!expandrange` performs bounded runtime array selection. It expands into selector
 expressions and bindings, increasing output size and evaluation work as the
 interval grows. VS Code shows quiet Hint diagnostics; they do not fail builds.

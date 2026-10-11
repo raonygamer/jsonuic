@@ -1,4 +1,5 @@
 #include "BedrockJsonUI/Compiler.hpp"
+#include "BedrockJsonUI/LanguageDocumentation.hpp"
 #include <iostream>
 #include <stdexcept>
 using namespace bedrock::jsonui;
@@ -92,9 +93,13 @@ int main() {
         auto legacyBody = rangedBody;
         legacyBody.replace(legacyBody.find("!expandrange"), 12, "!compiledrange");
         auto legacy = compiler.compileText("legacy", source(3, legacyBody));
-        check(legacy.ok() && legacy.document == canonical.document && legacy.hints.size() == 1 &&
-              legacy.hints[0].message.find("Rename !compiledrange to !expandrange") != std::string::npos,
-              "Legacy spelling compiles identically with a rename hint");
+        error(legacy, "Expected literal, !ref or parenthesized expression");
+        check(legacy.hints.empty(), "Removed directive must not produce expansion or rename hints");
+        check(source(3, legacyBody).substr(legacy.diagnostics[0].source.begin,
+              legacy.diagnostics[0].source.end - legacy.diagnostics[0].source.begin) == "!compiledrange",
+              "Removed directive error points at the unsupported token");
+        check(!languageDocumentation().contains("!compiledrange") && languageDocumentation().contains("!expandrange"),
+              "Only the renamed directive has language documentation");
         auto templates = compiler.compileText("hints", source(3, R"(
 !structure D { n: radix<0,15>; }
 {!template<integer I> "v":{"property_bag":{"#pick":I},"text":!ref(d[!expandrange(this.property.pick,0,3)].n)},

@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **5**, compiler **0.1.0-alpha.17**. The compiler produces ordinary
+Language version **5**, compiler **0.1.0-alpha.18**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -259,8 +259,7 @@ control exists at runtime. There is no `this.binding` namespace.
 `!expandrange` limits generated runtime selector branches. Use it sparingly: each
 selected declared record can add selector expressions and bindings, increasing
 output size and runtime binding work. Prefer a compile-time index or a small
-interval. VS Code reports this as a non-blocking Hint (normally gray). The old
-`!compiledrange` spelling remains an alias with a rename hint.
+interval. VS Code reports this as a non-blocking Hint (normally gray).
 
 `!expandrange` requires language 3 or newer. Its maximum is **exclusive**; bounds must satisfy `0 <= min <= max <= 1000000`. Negative,
 fractional, missing and out-of-range selections return zero. It supports nested
