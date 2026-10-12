@@ -129,6 +129,7 @@ class Unifier {
 public:
     std::string prefix;
     std::vector<Json> overrides;
+    Json defaults = Json::object();
     std::vector<std::map<std::string, Location>> locations;
     std::map<std::string, std::string> parameters;
     const std::set<std::string>& reserved;
@@ -148,7 +149,6 @@ public:
                 return first; // Keep aliases in their original construction scope.
             }
         const auto signature = Json(values).dump();
-        const bool deferred = first.is_string() && first.get_ref<const std::string&>().starts_with('(');
         std::string name;
         if (parameters.contains(signature))
             name = parameters.at(signature);
@@ -157,15 +157,12 @@ public:
                 name = prefix + "_p" + std::to_string(next++);
             } while (reserved.contains(name));
             parameters[signature] = name;
-            for (size_t i = 0; i < values.size(); ++i) {
-                if (deferred)
-                    overrides[i]["variables"][name] = values[i];
-                else
-                    overrides[i][name] = values[i];
-            }
+            defaults[name + "|default"] = first;
+            for (size_t i = 0; i < values.size(); ++i)
+                overrides[i][name] = values[i];
         }
         for (size_t i = 0; i < paths.size(); ++i)
-            locations[i][paths[i]] = {(deferred ? "/variables/" : "/") + pointerKey(name), true};
+            locations[i][paths[i]] = {"/" + pointerKey(name), true};
         return name;
     }
     Json build(const std::vector<Json>& values, const std::vector<std::string>& paths,
@@ -211,6 +208,8 @@ public:
                                  [&](const auto& value) { return value == children.front(); })) {
                     // Existing top-level variables are already parameters. Preserve
                     // their exact names, alias scope and native initialization order.
+                    defaults[it.key().ends_with("|default") ? it.key() : it.key() + "|default"] =
+                        children.front();
                     for (size_t i = 0; i < values.size(); ++i) {
                         overrides[i][it.key()] = children[i];
                         locations[i][childPaths[i]] = {"/" + pointerKey(it.key()), true};
@@ -287,9 +286,10 @@ class Optimizer {
         std::vector<std::string> paths(candidates.size());
         for (const auto& candidate : candidates)
             values.push_back(candidate.body);
-        const auto common = unifier.build(values, paths);
+        auto common = unifier.build(values, paths);
         if (!unifier.valid)
             return;
+        common.update(unifier.defaults);
         const auto inherited = inheritance(candidates.front().key);
         const auto baseKey = name + (inherited.empty() ? "" : "@" + inherited);
         size_t oldBytes = 0, newBytes = baseKey.size() + common.dump().size();

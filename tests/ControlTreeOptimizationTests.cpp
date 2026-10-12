@@ -70,9 +70,15 @@ int main() {
             const auto& entry = optimized.document["root"]["controls"][i];
             require(entry.begin().key() == "cell_" + std::to_string(i) + "@test.__jx_tree_0",
                     "Bare instance names and order remain stable");
-            require(entry.begin().value().contains("variables"), "Whole expressions are deferred parameters");
-            require(entry.begin().value()["variables"].size() == 6,
-                    "Each authored expression remains one source property parameter");
+            require(!entry.begin().value().contains("variables"),
+                    "Instance parameters use ordinary native variables, not conditional assignment blocks");
+            size_t expressions = 0;
+            for (const auto& [name, value] : entry.begin().value().items()) {
+                require(shared.contains(name + "|default"),
+                        "Every generated parameter is declared in the shared base");
+                expressions += value.is_string() && value.get_ref<const std::string&>().starts_with('(');
+            }
+            require(expressions == 6, "Each authored expression remains one source property parameter");
         }
         require(optimized.statistics()["bindings"] == 6 && baseline.statistics()["bindings"] == 72,
                 "Statistics count declarations, without counting inherited runtime copies");
@@ -133,7 +139,7 @@ int main() {
                                                    "Optimize control trees: anti-unification",
                                                    "Emit layouts"},
                 "Host progress reports real passes in order");
-        std::cout << "Tree anti-unification, deferred parameters, statistics and stable layout passed\n";
+        std::cout << "Tree anti-unification, declared parameters, statistics and stable layout passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

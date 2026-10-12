@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **7**, compiler **0.1.0-alpha.25**. The compiler produces ordinary
+Language version **7**, compiler **0.1.0-alpha.26**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -472,6 +472,8 @@ become thin inherited controls:
     "namespace": "example",
     "shared_cell": {
         "type": "label",
+        "$index|default": 0,
+        "$expression|default": "(#value * 2)",
         "collection_index": "$index",
         "text": "#text",
         "bindings": [
@@ -485,16 +487,18 @@ become thin inherited controls:
     },
     "cell_0@example.shared_cell": {
         "$index": 0,
-        "variables": {
-            "$expression": "(#value * 2)"
-        }
+        "$expression": "(#value * 2)"
     }
 }
 ```
 
-The `variables` block keeps parenthesized expressions deferred until the view
-binding reads them. It does not introduce another expression binding or control.
-Plain parameters preserve their JSON scalar type, including explicit floats.
+Each parameter is declared as `$name|default` in the shared base and assigned
+as `$name` directly in each derived instance. A source expression remains one
+expression-valued parameter read by the native binding getter. Conditional
+`variables` blocks are not parameter declarations; blocks without a satisfied
+`requires` condition cannot supply these values in the game. No additional
+expression binding or control is introduced. Plain parameters preserve their
+JSON scalar type, including explicit floats.
 Compiler-owned temporary names are normalized locally; authored names and
 quoted literal contents remain untouched. Source mappings follow the shared
 body or the corresponding instance parameter.
@@ -507,7 +511,7 @@ and compatibility hashes remain unchanged.
 
 For the Forge fixture, four shared bodies replace 72 repeated trees (54 item
 cells, 16 liquid specializations and two fuel controls). Compact output falls
-from 396,308 to 245,108 bytes, and declared bindings from 1,252 to 612. Inherited
+from 396,308 to 246,201 bytes, and declared bindings from 1,252 to 612. Inherited
 instances still create their own runtime bindings. These numbers measure output
 size and declarations; they do not establish native parsing time or FPS.
 
