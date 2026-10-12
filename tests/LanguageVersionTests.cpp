@@ -19,14 +19,14 @@ void error(const Result& result, const std::string& expected) {
 int main() {
     try {
         Compiler compiler;
-        const auto latest = compiler.compileText("latest", "!language latest; !structure I { n: radix<0,1>; } !structure O { i: I; } {}");
+        const auto latest = compiler.compileText("latest", "!language latest; !structure I { n: Radix<2>; } !structure O { i: I; } {}");
         check(latest.ok() && latest.languageVersion == LanguageVersion && latest.metadata()["language_version"] == LanguageVersion,
               "latest explicitly resolves to the compiler's maximum supported version");
         for (int version = 1; version <= LanguageVersion; ++version) {
             auto result = compiler.compileText("base", source(version, R"(
-!const COUNT = 2; !const HIGH = 15;
-!structure Data { value: radix<0,HIGH>; item: ItemSlot; }
-{"namespace":"base", !template<integer I> "label":{"text":!ref(records[I].value)},
+!const COUNT = 2; !const HIGH = 16;
+!structure Data { value: Radix<HIGH>; item: ItemSlot; }
+{"namespace":"base", !template<Integer I> "label":{"text":!ref(records[I].value)},
 "main":{"controls":[!packgroup data [!use in range(COUNT) Data as records[]]; {"v@label<1>":{}}]}}
 )"));
             check(result.ok(), "Base language works at version " + std::to_string(version));
@@ -36,7 +36,7 @@ int main() {
         }
         for (const auto& body : {"", "{}", "!structure Data { x: ItemSlot; }", "// comment\n{}"})
             error(compiler.compileText("missing", body), "Missing language version");
-        for (const auto& header : {"!language 0;", "!language 6;", "!language 999999999999999999999999999999;"})
+        for (const auto& header : {"!language 0;", "!language 7;", "!language 999999999999999999999999999999;"})
             error(compiler.compileText("invalid", std::string(header) + "{}"), "Unsupported language version");
         for (const auto& header : {"!language -1;", "!language 1.0;", "!language 1e0;", "!language VERSION;", "!language \"5\";", "!language \"latest\";", "!language Latest;"})
             error(compiler.compileText("invalid", std::string(header) + "{}"), "integer version literal");
@@ -54,15 +54,16 @@ int main() {
             {2, "!compiler optimize disable; {}"},
             {2, R"({"root":{"property_bag":{"#x":1},"alpha":!ref(this.property.x)}})"},
             {2, R"(!structure D { item: ItemSlot; } {"root":{"controls":[!use D as d !alias("stable")]}})"},
-            {3, R"(!structure D { n: radix<0,15>; } {"root":{"controls":[!use in range(3) D as d[]; {"v":{"text":!ref(d[1+1].n)}}]}})"},
-            {3, R"(!structure D { n: radix<0,15>; } {"root":{"controls":[!use in range(3) D as d[]; {"v":{"property_bag":{"#pick":1},"text":!ref(d[this.property.pick].n)}}]}})"},
-            {3, R"(!structure D { n: radix<0,15>; } {"root":{"controls":[!use in range(3) D as d[]; {"v":{"property_bag":{"#pick":1},"text":!ref(d[!expandrange(this.property.pick,0,3)].n)}}]}})"},
+            {3, R"(!structure D { n: Radix<16>; } {"root":{"controls":[!use in range(3) D as d[]; {"v":{"text":!ref(d[1+1].n)}}]}})"},
+            {3, R"(!structure D { n: Radix<16>; } {"root":{"controls":[!use in range(3) D as d[]; {"v":{"property_bag":{"#pick":1},"text":!ref(d[this.property.pick].n)}}]}})"},
+            {3, R"(!structure D { n: Radix<16>; } {"root":{"controls":[!use in range(3) D as d[]; {"v":{"property_bag":{"#pick":1},"text":!ref(d[!expandrange(this.property.pick,0,3)].n)}}]}})"},
             {4, R"({"root":{"property_bag":{"#x":1},"controls":[{"v":{"text":!ref(ancestor.property.x)}}]}})"},
             {4, R"({"root":{"controls":[{"peer":{"property_bag":{"#x":1}}},{"v":{"text":!ref(sibling("peer").property.x)}}]}})"},
-            {5, "!structure Inner { n: radix<0,15>; } !structure Outer { inner: Inner; } {}"},
-            {5, "!const N = 8; !structure D { n: radix<0,N * 2 - 1>; } {}"},
-            {5, "!structure D { n: radix<0,(15)>; } {}"},
-            {5, "!structure D { n: radix<0,!expr(15)>; } {}"}
+            {5, "!structure Inner { n: Radix<16>; } !structure Outer { inner: Inner; } {}"},
+            {5, "!const N = 8; !structure D { n: Radix<(N * 2 - 1) + 1>; } {}"},
+            {5, "!structure D { n: Radix<((15)) + 1>; } {}"},
+            {5, "!structure D { n: Radix<!expr(16)>; } {}"},
+            {6, "!enum State : Radix<3> { Idle; Running; Done; } !structure D { state: State; } {}"}
         };
         for (const auto& feature : features) {
             for (int version = 1; version <= LanguageVersion; ++version) {
@@ -76,9 +77,9 @@ int main() {
         }
         // An unused generic body must still respect the authored language contract.
         for (const auto& reference : {"!ref(this.property.x)", "!ref(d[1+1].n)", "!ref(ancestor.property.x)", "!ref(d.inner.n)", "!ref(d.inner.present.n)"})
-            error(compiler.compileText("unused", source(1, std::string("{!template<integer I> \"unused\":{\"text\":") + reference + "}}")), "requires !language");
+            error(compiler.compileText("unused", source(1, std::string("{!template<Integer I> \"unused\":{\"text\":") + reference + "}}")), "requires !language");
         check(compiler.compileText("presence", source(1, R"(
-!structure D { n: radix<0,15>; }
+!structure D { n: Radix<16>; }
 {"root":{"controls":[!use D as d; {"v":{"visible":!ref(d.n.present)}}]}}
 )")).ok(), "Leaf .present is a version-1 feature, not a nested field reference");
         error(compiler.compileText("empty-loop", source(1,
@@ -101,8 +102,8 @@ int main() {
         check(!languageDocumentation().contains("!compiledrange") && languageDocumentation().contains("!expandrange"),
               "Only the renamed directive has language documentation");
         auto templates = compiler.compileText("hints", source(3, R"(
-!structure D { n: radix<0,15>; }
-{!template<integer I> "v":{"property_bag":{"#pick":I},"text":!ref(d[!expandrange(this.property.pick,0,3)].n)},
+!structure D { n: Radix<16>; }
+{!template<Integer I> "v":{"property_bag":{"#pick":I},"text":!ref(d[!expandrange(this.property.pick,0,3)].n)},
 "root":{"controls":[!packgroup data [!use in range(3) D as d[]]; !for i in range(3) {"v_<i>@v<i>":{}}]}}
 )"));
         check(templates.ok() && templates.hints.size() == 1, "One hint per authored directive, not per expansion");

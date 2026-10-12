@@ -16,7 +16,7 @@ int main() {
         require(plain.ok() && plain.document["x"]["value"].is_number_float(),
                 "Plain JSON preserves float types");
         auto source =
-            R"(!language 5; !structure Liquid { type: radix<0,15>; amount: radix<0,6075>; offset: radix<0,64>; click: ItemSlot; }
+            R"(!language 5; !structure Liquid { type: Radix<16>; amount: Radix<6076>; offset: Radix<65>; click: ItemSlot; }
         {"namespace":"test", "main":{"type":"panel", "controls":[ !use Liquid as liquid at(15); {"fill":{"type":"image","clip_ratio":!expr(1.0 - (!ref(liquid.amount) / 6075))}} ]}})";
         auto result = compiler.compileText("test", source);
         if (!result.ok())
@@ -74,7 +74,7 @@ int main() {
                    "Reject duplicate, empty, malformed and incorrectly ranged aliases");
 
         auto metadata = compiler.compileText("slot-metadata", R"jx(!language 5;
-            !structure Data { value: radix<0,15>; item: ItemSlot, collection("other_items"); }
+            !structure Data { value: Radix<16>; item: ItemSlot, collection("other_items"); }
             {"namespace":"slots","main":{"controls":[!use Data as data at(15),
                 {"button":{"type":"button","collection_index":!indexof(!ref(data.item)),
                     "collection_name":!collectionof(!ref(data.item)),
@@ -90,8 +90,8 @@ int main() {
                 !metadataButton.contains("bindings"), "Index metadata folds without runtime bindings, including radix fields");
         require(metadata.references.size() == 4, "Metadata references retain field navigation");
         auto groupedMetadata = compiler.compileText("group-metadata", R"jx(!language 5;
-            !structure Data { value: radix<0,15>; item: ItemSlot; }
-            {"namespace":"slots", !template<integer I> "button": {
+            !structure Data { value: Radix<16>; item: ItemSlot; }
+            {"namespace":"slots", !template<Integer I> "button": {
                 "type":"button", "collection_index":!indexof(!ref(records[I].item)),
                 "collection_name":!collectionof(!ref(records[I].value))
             },"main":{"controls":[!packgroup data at(10) !aggressive [!use in range(3) Data as records[]],
@@ -114,7 +114,7 @@ int main() {
         }
 
         auto bus = compiler.compileText("bus", R"jx(!language 5;
-            !structure Data { color: radix<0,16777215>; count: radix<0,63>; damage: radix<0,3>; item: ItemSlot; }
+            !structure Data { color: Radix<16777216>; count: Radix<64>; damage: Radix<4>; item: ItemSlot; }
             {"namespace":"bus","main":{"controls":[!use Data as data]}}
             !emitlayout(main/data) to "layout.json";
         )jx");
@@ -137,20 +137,20 @@ int main() {
             if (binding.value("target_property_name", "") == "#jx_payload") ++payloadBindings;
         require(payloadBindings == 1 && bus.document.dump().find("item_durability") != std::string::npos,
                 "One payload expression reads color, count and durability");
-        require(compiler.compileText("wide", "!language 5; !structure D { n: radix<-2147483648,2147483647>; }").ok(),
-                "A full signed int32 field uses the entire slot");
-        require(!compiler.compileText("overflow", "!language 5; !structure D { n: radix<0,2147483648>; }").ok(),
+        require(compiler.compileText("wide", "!language 5; !structure D { n: Radix<2147483648>; flag: Radix<2>; }").ok(),
+                "Two fields can use the entire 32-bit slot");
+        require(!compiler.compileText("overflow", "!language 5; !structure D { n: Radix<2147483649>; }").ok(),
                 "Field values must fit signed int32");
         for (const auto* modifier : {"!carrier(24bit)", "!carrier(30bit)", "!carrier(32bit)"}) {
-            require(!compiler.compileText("removed-carrier", std::string("!language 5; !structure D { n: radix<0,1>; } ") + modifier + ";").ok(),
+            require(!compiler.compileText("removed-carrier", std::string("!language 5; !structure D { n: Radix<2>; } ") + modifier + ";").ok(),
                     "Carrier modifiers are hard removed from structures");
-            require(!compiler.compileText("removed-group-carrier", std::string("!language 5; !structure D { n: radix<0,1>; } {\"root\":{\"controls\":[!packgroup data ") + modifier + " [!use D as data]]}}").ok(),
+            require(!compiler.compileText("removed-group-carrier", std::string("!language 5; !structure D { n: Radix<2>; } {\"root\":{\"controls\":[!packgroup data ") + modifier + " [!use D as data]]}}").ok(),
                     "Carrier modifiers are hard removed from groups");
         }
-        require(!compiler.compileText("global-bus", "!language 5; !structure D { n: radix<0,1>, scope(global); }").ok(),
+        require(!compiler.compileText("global-bus", "!language 5; !structure D { n: Radix<2>, scope(global); }").ok(),
                 "The slot bus requires collection providers");
         auto busGroup = compiler.compileText("bus-group", R"jx(!language 5;
-            !structure D { n: radix<0,1023>; }
+            !structure D { n: Radix<1024>; }
             {"namespace":"g","main":{"controls":[!packgroup data !aggressive [!use in range(3) D as records[]]]}}
         )jx");
         require(busGroup.ok() && busGroup.layout["pack_groups"]["main/data"]["data_slot_count"] == 1,
@@ -158,8 +158,8 @@ int main() {
         require(!busGroup.layout["pack_groups"]["main/data"].contains("carrier"), "No group transport metadata");
         const std::string packingFixture = R"jx(!language 5;
             !structure D {
-                a: radix<0,4095>; b: radix<0,4095>; item: ItemSlot;
-                c: radix<0,262143>; d: radix<0,262143>;
+                a: Radix<4096>; b: Radix<4096>; item: ItemSlot;
+                c: Radix<262144>; d: Radix<262144>;
             }
             {"namespace":"packing","main":{"controls":[!packgroup data )jx";
         const auto opportunistic = compiler.compileText("packing", packingFixture + "[!use D as record]]}}");
@@ -182,12 +182,12 @@ int main() {
                 "Combining aliases is a duplicate modifier");
 
         const auto templateSource = R"jx(!language 5;
-        !structure Liquid { type: radix<0,15>; }
+        !structure Liquid { type: Radix<16>; }
         {"namespace":"templated",
-          !template<integer GeneratorIndex>
+          !template<Integer GeneratorIndex>
           "base":{"type":"image","$index":GeneratorIndex,
                   "visible":!ref(liquids[GeneratorIndex].type)},
-          !template<integer Index>
+          !template<Integer Index>
           "derived@base<Index>":{"alpha":0.5},
           !template<>
           "empty":{"type":"panel"},
@@ -221,30 +221,30 @@ int main() {
         require(bases == 2, "Each distinct argument produces one specialized base");
         auto forwardTemplate = compiler.compileText("forward-template", R"jx(!language 5; {"namespace":"t",
             "main":{"controls":[{"control@base<3>":{}}]},
-            !template<integer Index> "base":{"type":"panel","$index":Index}})jx");
+            !template<Integer Index> "base":{"type":"panel","$index":Index}})jx");
         require(forwardTemplate.ok(), "Template declarations support forward references");
         require(!compiler.compileText("arity", R"jx(!language 5; {"namespace":"t",
-            !template<integer I> "base":{},"main":{"controls":[{"c@base<>":{}}]}})jx").ok(),
+            !template<Integer I> "base":{},"main":{"controls":[{"c@base<>":{}}]}})jx").ok(),
                 "Template arity mismatches are rejected");
         require(!compiler.compileText("typed", R"jx(!language 5; {"namespace":"t",
-            !template<integer I> "base":{},"main":{"controls":[{"c@base<1.5>":{}}]}})jx").ok(),
+            !template<Integer I> "base":{},"main":{"controls":[{"c@base<1.5>":{}}]}})jx").ok(),
                 "Integer template parameters reject fractional arguments");
         require(!compiler.compileText("recursive", R"jx(!language 5; {"namespace":"t",
-            !template<integer I> "base":{"controls":[{"c@base<I>":{}}]},
+            !template<Integer I> "base":{"controls":[{"c@base<I>":{}}]},
             "main":{"controls":[{"c@base<0>":{}}]}})jx").ok(), "Recursive specialization is bounded");
-        auto ranged = compiler.compileText("ranged-use", R"jx(!language 5; !structure S { value: radix<0,3>; }
+        auto ranged = compiler.compileText("ranged-use", R"jx(!language 5; !structure S { value: Radix<4>; }
             {"namespace":"t","main":{"controls":[!use in range(2,6,2) S as slots[] at(10);
                 {"read":{"alpha":!ref(slots[4].value)}},
                 !use in range(0) S as empty[]]}})jx");
         require(ranged.ok() && ranged.layout["instances"]["main/slots_2"]["start_index"] == 10 &&
                 ranged.layout["instances"]["main/slots_4"]["start_index"] == 11,
                 "Ranged use supports stepped indices, explicit allocation and empty ranges");
-        require(!compiler.compileText("duplicate-array", R"jx(!language 5; !structure S { value: radix<0,3>; }
+        require(!compiler.compileText("duplicate-array", R"jx(!language 5; !structure S { value: Radix<4>; }
             {"namespace":"t","main":{"controls":[!use in range(1) S as slots[]; !use S as slots_0]}})jx").ok(),
                 "Indexed arrays cannot silently collide with existing logical instance names");
         for (const auto* options : {"max", "disable"}) {
             const auto dynamic = compiler.compileText("dynamic", std::string("!language 5; !compiler optimize ") + options + R"jx(
-                !structure S { value: radix<0,100>; item: ItemSlot; }
+                !structure S { value: Radix<101>; item: ItemSlot; }
                 !const LIMIT = 6;
                 {"namespace":"dynamic","main":{"type":"panel","controls":[
                     !packgroup data [!use in range(2,6,2) S as records[]],
@@ -263,7 +263,7 @@ int main() {
                     "Runtime selectors lower entirely to native bindings");
             require(dynamic.layout["instances"].size() == 2, "Runtime references never allocate new slots");
         }
-        const std::string indexedFixture = R"jx(!language 5; !structure S { value: radix<0,100>; item: ItemSlot; }
+        const std::string indexedFixture = R"jx(!language 5; !structure S { value: Radix<101>; item: ItemSlot; }
             {"main":{"controls":[!use in range(4) S as records[],
             {"consumer":{"property_bag":{"#selected":2},"alpha":)jx";
         const auto bounded = compiler.compileText("bounded", indexedFixture +
@@ -279,7 +279,7 @@ int main() {
             "!ref(records[!expandrange(0, 1, 3)].value)}}]}}");
         require(missingIndex.ok() && missingIndex.document["main"]["controls"][4]["consumer"]["property_bag"]["#alpha"] == 0,
                 "Compile-time indices outside an explicit range return zero");
-        const auto empty = compiler.compileText("empty-selector", R"jx(!language 5; !structure S { value: radix<0,100>; }
+        const auto empty = compiler.compileText("empty-selector", R"jx(!language 5; !structure S { value: Radix<101>; }
             {"main":{"controls":[!use in range(0) S as records[],
             {"consumer":{"alpha":!ref(records[this.property.selected].value)}}]}})jx");
         require(empty.ok() && empty.document["main"]["controls"][0]["consumer"]["property_bag"]["#alpha"] == 0,
@@ -306,29 +306,29 @@ int main() {
         };
         checkGroups(result.document);
         auto aggressive = compiler.compileText(
-            "a", "!language 5; !structure A { a: radix<0,15>; item: ItemSlot; b: radix<0,63>; } !pack_aggressive;");
+            "a", "!language 5; !structure A { a: Radix<16>; item: ItemSlot; b: Radix<64>; } !pack_aggressive;");
         require(aggressive.ok() && aggressive.layout["structures"]["A"]["slot_count"] == 2,
                 "Aggressive packing");
         const auto shortAggressive = compiler.compileText(
-            "a", "!language 5; !structure A { a: radix<0,15>; item: ItemSlot; b: radix<0,63>; } !aggressive;");
+            "a", "!language 5; !structure A { a: Radix<16>; item: ItemSlot; b: Radix<64>; } !aggressive;");
         require(shortAggressive.ok() && shortAggressive.layout == aggressive.layout,
                 "Aggressive alias also preserves standalone structure semantics");
         auto sequential =
-            compiler.compileText("a", "!language 5; !structure A { a: radix<0,15>; item: ItemSlot; b: radix<0,63>; }");
+            compiler.compileText("a", "!language 5; !structure A { a: Radix<16>; item: ItemSlot; b: Radix<64>; }");
         require(sequential.ok() && sequential.layout["structures"]["A"]["slot_count"] == 3,
                 "Item breaks sequential packing");
-        auto bad = compiler.compileText("bad", "!language 5; \n!structure A { a: radix<5,2>; }");
+        auto bad = compiler.compileText("bad", "!language 5; \n!structure A { a: Radix<-2>; }");
         require(!bad.ok() && bad.diagnostics[0].source.begin > 1, "Located diagnostic");
         Options options;
         options.resolveImport = [](const std::string&, const std::string& specifier) {
-            return Source{specifier, "!language 5; !export structure Shared { n: radix<0,3>; }"};
+            return Source{specifier, "!language 5; !export structure Shared { n: Radix<4>; }"};
         };
         auto imported = Compiler(options).compileText(
             "entry", "!language 5; !import { Shared } from \"@shared/data.jsonui\"; "
                      "{\"namespace\":\"x\",\"main\":{\"controls\":[!use Shared as data;]}}");
         require(imported.ok() && imported.dependencies.size() == 2, "Host-resolved imports");
         auto offsets = compiler.compileText("offsets", R"jx(!language 5;
-            !structure A { value: radix<0,15>; item: ItemSlot; }
+            !structure A { value: Radix<16>; item: ItemSlot; }
             {"namespace":"x","main":{"controls":[
                 !use A as first at(15);
                 !use A as second at(!offsetof<first> + !sizeof<A> * 2);
@@ -337,7 +337,7 @@ int main() {
         require(offsets.ok() && offsets.layout["instances"]["main/second"]["start_index"] == 19,
                 "sizeof/offsetof allocation arithmetic");
         auto loops = compiler.compileText("loops", R"jx(!language 5;
-            !structure A { value: radix<0,15>; item: ItemSlot; }
+            !structure A { value: Radix<16>; item: ItemSlot; }
             {"namespace":"x","main":{"controls":[
                 !for i in range(3) !use A as "item_${i}" at(10 + i * !sizeof<A>);
             ]}}
@@ -356,11 +356,11 @@ int main() {
                     vector.document["main"]["size"][0].get<std::string>().starts_with('('),
                 "Constant vector expressions evaluate in the native definition, without size bindings");
         auto incompatible = compiler.compileText(
-            "conditions", "!language 5; !structure A { a: radix<0,15>, condition(once); b: radix<0,15>; }");
+            "conditions", "!language 5; !structure A { a: Radix<16>, condition(once); b: Radix<16>; }");
         require(incompatible.ok() && incompatible.layout["structures"]["A"]["slot_count"] == 2,
                 "Incompatible sources do not share slots");
         auto overflow =
-            compiler.compileText("capacity", "!language 5; !structure A { a: radix<-2147483648,2147483647>; b: radix<0,1>; }");
+            compiler.compileText("capacity", "!language 5; !structure A { a: Radix<2147483648>; b: Radix<4>; }");
         require(overflow.ok() && overflow.layout["structures"]["A"]["slot_count"] == 2,
                 "Payload capacity starts another slot");
         auto overlap = compiler.compileText(
@@ -380,7 +380,7 @@ int main() {
         require(compiler.compileText("test", source).layout == result.layout,
                 "Deterministic layout fingerprint");
         auto emitted = compiler.compileText("emitted", R"jx(!language 5;
-            !structure Data { count: radix<0,15>; click: ItemSlot; }
+            !structure Data { count: Radix<16>; click: ItemSlot; }
             {"namespace":"test","main":{"controls":[
                 !use Data as first at(15);
                 {"container":{"type":"panel","controls":[!use Data as nested;]}}
@@ -402,14 +402,14 @@ int main() {
         require(!missing.ok() && missing.artifacts.empty() && missing.diagnostics[0].source.begin > 0,
                 "Unknown emitted selector is diagnosed at its source");
         auto ambiguous = compiler.compileText("ambiguous", R"jx(!language 5;
-            !structure Data { n: radix<0,1>; }
+            !structure Data { n: Radix<2>; }
             {"a":{"controls":[!use Data as data;]},"b":{"controls":[!use Data as data;]}}
             !emitlayout(data) to "data.json";
         )jx");
         require(!ambiguous.ok() && ambiguous.diagnostics[0].message.find("Ambiguous") != std::string::npos,
                 "Ambiguous selector requires full path");
         auto selected = compiler.compileText("selected", R"jx(!language 5;
-            !structure Data { n: radix<0,1>; }
+            !structure Data { n: Radix<2>; }
             {"a":{"controls":[!use Data as data;]},"b":{"controls":[!use Data as data;]}}
             !emitlayout(a/data) to "data.json";
         )jx");
@@ -417,7 +417,7 @@ int main() {
                 "Emit only selected instances");
         Options constOptions;
         constOptions.resolveImport = [](const std::string&, const std::string&) {
-            return Source{"shared", "!language 5; !export const COUNT = 3; !export structure Cell { item: ItemSlot; progress: radix<0,31>; state: radix<0,1>; }"};
+            return Source{"shared", "!language 5; !export const COUNT = 3; !export structure Cell { item: ItemSlot; progress: Radix<32>; state: Radix<2>; }"};
         };
         auto cells = Compiler(constOptions).compileText("cells", R"jx(!language 5;
             !import { COUNT, Cell } from "@shared/protocol.jsonui";
@@ -449,7 +449,7 @@ int main() {
         require(!badArithmetic.ok(), "Static divide-by-zero is a compile diagnostic");
 
         const std::string groupedSource = R"jx(!language 5;
-            !structure Cell { progress: radix<0,16>; state: radix<0,1>; item: ItemSlot; }
+            !structure Cell { progress: Radix<17>; state: Radix<2>; item: ItemSlot; }
             {"namespace":"test", "consumer":{"type":"panel","alpha":!ref(cell_0.progress)},
              "root":{"type":"panel","controls":[
                 !packgroup shared at(10) !pack_aggressive [
@@ -467,11 +467,11 @@ int main() {
         require(group["data_slot_count"] == 2 && group["slot_count"] == 10, "Eight cells pack into two payloads plus eight items");
         require(grouped.document["consumer"]["bindings"][0]["resolve_ancestor_scope"] == true, "Reusable consumer reads owning ancestor");
         require(grouped.document["consumer"]["bindings"][0]["source_control_name"] == "root", "Stable owner name in view binding");
-        require(!compiler.compileText("bad", R"jx(!language 5; !structure C { n: radix<0,1>; }
+        require(!compiler.compileText("bad", R"jx(!language 5; !structure C { n: Radix<2>; }
             {"root":{"controls":[!packgroup data !pack_aggressive [!use C as a at(0)]]}})jx").ok(), "Reject member offsets owned by group");
-        require(!compiler.compileText("bad", R"jx(!language 5; !structure C { n: radix<0,1>; }
+        require(!compiler.compileText("bad", R"jx(!language 5; !structure C { n: Radix<2>; }
             {"root":{"controls":[!packgroup data !pack_aggressive [!use C as a, !use C as a]]}})jx").ok(), "Reject duplicate logical instance names");
-        require(!compiler.compileText("bad", R"jx(!language 5; !structure C { n: radix<0,1>; }
+        require(!compiler.compileText("bad", R"jx(!language 5; !structure C { n: Radix<2>; }
             {"root":{"controls":[!packgroup data !pack_aggressive [!use C as a], !use C as b at(0)]}})jx").ok(), "Reject standalone overlap with group");
         const auto local = compiler.compileText("local", R"jx(!language 5;
             !compiler optimize max
@@ -498,7 +498,7 @@ int main() {
             R"jx(!language 5; {"root":{"alpha":!ref(this.binding.amount)}})jx",
             R"jx(!language 5; {"root":{"alpha":!ref(this.property."$amount")}})jx",
             R"jx(!language 5; {"root":{"collection_index":!indexof(!ref(this.property.amount))}})jx",
-            R"jx(!language 5; !structure C { n: radix<0,1>; } {"root":{"controls":[!use C as this]}})jx",
+            R"jx(!language 5; !structure C { n: Radix<2>; } {"root":{"controls":[!use C as this]}})jx",
             R"jx(!language 5; !const X = !expr(!ref(this.property.amount)); {})jx",
             R"jx(!language 5; !const X = !expr(1.0 + 2); {})jx",
             R"jx(!language 5; !const X = Y + 1; !const Y = 2; {})jx",
@@ -604,24 +604,24 @@ int main() {
         auto bounds = compiler.compileText("type-constants", R"jx(!language 5;
             !const MIN = -3;
             !const BASE = 16;
-            !structure Bounds { a: radix<MIN, BASE - 1>; b: radix<(MIN + 1), !expr(BASE * 2 - 1)>; }
+            !structure Bounds { a: Radix<BASE>; b: Radix<!expr(BASE * 2)>; }
         )jx");
         require(bounds.ok(), "Radix parameters accept earlier constants and complete integer arithmetic");
-        require(bounds.layout["structures"]["Bounds"]["fields"]["a"]["min"] == -3 &&
+        require(bounds.layout["structures"]["Bounds"]["fields"]["a"]["min"] == 0 &&
             bounds.layout["structures"]["Bounds"]["fields"]["b"]["max"] == 31,
-            "Radix constant arithmetic retains signed inclusive bounds");
+            "Radix base arithmetic starts at zero");
         for (const auto* code : {
-            "!language 5; !structure D { a: radix<LATER, 7>; } !const LATER = 0;",
-            "!language 5; !structure D { a: radix<0, 1 / 0>; }",
-            "!language 5; !structure D { a: radix<0, 1.5>; }",
-            "!language 5; !structure D { a: radix<0, 9223372036854775807 + 1>; }",
-            "!language 5; !structure D { a: radix<0, !ref(this.property.n)>; }",
-            "!language 5; !structure D { a: radix<4, 3>; }"})
+            "!language 5; !structure D { a: Radix<(7) - (LATER) + 1>; } !const LATER = 0;",
+            "!language 5; !structure D { a: Radix<(1 / 0) + 1>; }",
+            "!language 5; !structure D { a: Radix<(1.5) + 1>; }",
+            "!language 5; !structure D { a: Radix<(9223372036854775807 + 1) + 1>; }",
+            "!language 5; !structure D { a: Radix<(!ref(this.property.n)) + 1>; }",
+            "!language 5; !structure D { a: Radix<0>; }"})
             require(!compiler.compileText("bad-type-parameter", code).ok(), "Invalid type parameters fail without runtime lowering");
         const std::string nestedSource = R"jx(!language 5;
-            !structure Stats { health: radix<0,15>; click: ItemSlot; }
-            !structure Player { stats: Stats; status: radix<0,1>; }
-            !structure World { player: Player; age: radix<0,3>; } !collection("world_items");
+            !structure Stats { health: Radix<16>; click: ItemSlot; }
+            !structure Player { stats: Stats; status: Radix<2>; }
+            !structure World { player: Player; age: Radix<4>; } !collection("world_items");
             {"namespace":"nested","root":{"controls":[
                 !use World as world at(2);
                 {"value":{"text":!ref(world.player.stats.health),
@@ -649,7 +649,7 @@ int main() {
         require(nested.artifacts.size() == 1 && nested.artifacts[0].content["structures"]["World"] ==
             nested.layout["structures"]["World"], "Selected layout artifacts preserve nested field contracts");
         auto nestedModes = compiler.compileText("nested-modes", R"jx(!language 5;
-            !structure Inner { a: radix<0,3>; b: radix<0,3>, collection("explicit"); }
+            !structure Inner { a: Radix<4>; b: Radix<4>, collection("explicit"); }
             !structure Outer { first: Inner; second: Inner, collection("override"), condition(once); }
             !collection("outer");
         )jx");
@@ -659,14 +659,14 @@ int main() {
             nestedModes.layout["structures"]["Outer"]["fields"]["second.a"]["condition"] == "once",
             "Nested defaults, explicit child collections and parent modifiers have defined precedence");
         auto nestedArray = compiler.compileText("nested-array", R"jx(!language 5;
-            !structure Inner { amount: radix<0,15>; }
+            !structure Inner { amount: Radix<16>; }
             !structure Outer { inner: Inner; }
             {"root":{"controls":[!use in range(2) Outer as data[];
                 {"value":{"text":!ref(data[!expandrange(this.property.pick,0,2)].inner.amount)}}]}}
         )jx");
         require(nestedArray.ok(), "Runtime array selectors can target nested radix leaves");
         auto nestedGroup = compiler.compileText("nested-group", R"jx(!language 5;
-            !structure Inner { amount: radix<0,15>; }
+            !structure Inner { amount: Radix<16>; }
             !structure Outer { inner: Inner; }
             {"root":{"controls":[!packgroup group [!use Outer as data;],
                 {"value":{"text":!ref(data.inner.amount)}}]}}
@@ -674,32 +674,32 @@ int main() {
         require(nestedGroup.ok(), "Pack groups expose nested leaves through their existing owner relays");
         auto nestedBus = compiler.compileText("nested-bus", R"jx(!language 5;
             !const LIMIT = 2147483647;
-            !structure Wide { n: radix<0,LIMIT>; }
-            !structure Parent { wide: Wide; flag: radix<0,1>; }
+            !structure Wide { n: Radix<LIMIT + 1>; }
+            !structure Parent { wide: Wide; flag: Radix<2>; }
             {"root":{"controls":[!use Parent as data; {"v":{"text":!ref(data.wide.n)}}]}}
         )jx");
         require(nestedBus.ok() && nestedBus.layout["structures"]["Parent"]["slot_count"] == 1,
                 "Nested leaves use the standard 32-bit bus");
         for (const auto* code : {
-            "!language 5; !structure Wide { n: radix<0,1073741823>; } !structure P { w: Wide, scope(global); }",
-            "!language 5; !structure I { n: radix<0,3>; } !structure P { i: I; __jx_member_1_i_1_n: radix<0,3>; }"})
+            "!language 5; !structure Wide { n: Radix<1073741824>; } !structure P { w: Wide, scope(global); }",
+            "!language 5; !structure I { n: Radix<4>; } !structure P { i: I; __jx_member_1_i_1_n: Radix<4>; }"})
             require(!compiler.compileText("bad-nested-contract", code).ok(),
                 "Incompatible nested scopes and generated-name collisions are rejected");
         Options nestedImport;
         nestedImport.resolveImport = [](const std::string&, const std::string&) {
-            return Source{"nested-library", "!language 5; !export const LIMIT = 16; !structure Inner { n: radix<0,LIMIT - 1>; } !export structure Outer { inner: Inner; }"};
+            return Source{"nested-library", "!language 5; !export const LIMIT = 16; !structure Inner { n: Radix<(LIMIT - 1) + 1>; } !export structure Outer { inner: Inner; }"};
         };
         auto importedNested = Compiler(nestedImport).compileText("nested-import", R"jx(!language 5;
             !import { Outer, LIMIT } from "types.jsonui";
-            !structure Local { value: radix<0,LIMIT - 1>; imported: Outer; }
+            !structure Local { value: Radix<(LIMIT - 1) + 1>; imported: Outer; }
             {"root":{"controls":[!use Local as local; {"v":{"text":!ref(local.imported.inner.n)}}]}}
         )jx");
         require(importedNested.ok(), "Imported constants and exported nested structures retain private child definitions");
         for (const auto* code : {
             "!language 5; !structure Self { child: Self; }",
-            "!language 5; !structure Parent { child: Later; } !structure Later { n: radix<0,3>; }",
-            "!language 5; !structure Inner { n: radix<0,3>; } !structure Parent { child: Inner; child: ItemSlot; }",
-            "!language 5; !structure I { n: radix<0,3>; } !structure P { i: I; } {\"root\":{\"controls\":[!use P as p; {\"v\":{\"text\":!ref(p.i.missing)}}]}}"})
+            "!language 5; !structure Parent { child: Later; } !structure Later { n: Radix<4>; }",
+            "!language 5; !structure Inner { n: Radix<4>; } !structure Parent { child: Inner; child: ItemSlot; }",
+            "!language 5; !structure I { n: Radix<4>; } !structure P { i: I; } {\"root\":{\"controls\":[!use P as p; {\"v\":{\"text\":!ref(p.i.missing)}}]}}"})
             require(!compiler.compileText("bad-nested", code).ok(), "Recursive, forward, duplicate and missing nested members fail clearly");
         std::cout << "Compiler tests passed\n";
     } catch (const std::exception& e) {

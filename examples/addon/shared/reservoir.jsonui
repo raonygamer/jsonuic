@@ -1,8 +1,8 @@
 !language 5;
 
 !export structure ReservoirLiquid {
-    type: radix<0, 15>;
-    amount: radix<0, 6075>;
-    offset: radix<0, 64>;
+    type: Radix<16>;
+    amount: Radix<6076>;
+    offset: Radix<65>;
     click: ItemSlot;
 } !collection("container_items");

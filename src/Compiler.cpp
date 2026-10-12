@@ -1,14 +1,19 @@
 #include "Internal.hpp"
 namespace bedrock::jsonui::detail {
 std::string nativeMember(const std::string& name) {
-    if (name.find('.') == std::string::npos) return name;
+    if (name.find_first_of(".[") == std::string::npos)
+        return name;
     std::string result = "__jx_member";
     size_t begin = 0;
     while (begin < name.size()) {
         auto end = name.find('.', begin);
-        if (end == std::string::npos) end = name.size();
+        if (end == std::string::npos)
+            end = name.size();
         const auto part = name.substr(begin, end - begin);
-        result += "_" + std::to_string(part.size()) + "_" + part;
+        std::string safe;
+        for (char ch : part)
+            safe += ch == '[' ? "_open_" : ch == ']' ? "_close_" : std::string(1, ch);
+        result += "_" + std::to_string(part.size()) + "_" + safe;
         begin = end + 1;
     }
     return result;
@@ -46,9 +51,15 @@ Result Compiler::compileText(const std::string& file, const std::string& text) c
     return context.result;
 }
 Json Result::metadata() const {
-    Json output = {{"schema_version", 1}, {"language_version", languageVersion}, {"compiler_version", CompilerVersion},       {"dependencies", dependencies},
-                   {"symbols", Json::array()},  {"references", Json::array()},
-                   {"mappings", Json::array()}, {"artifacts", Json::array()}, {"hints", Json::array()}};
+    Json output = {{"schema_version", 1},
+                   {"language_version", languageVersion},
+                   {"compiler_version", CompilerVersion},
+                   {"dependencies", dependencies},
+                   {"symbols", Json::array()},
+                   {"references", Json::array()},
+                   {"mappings", Json::array()},
+                   {"artifacts", Json::array()},
+                   {"hints", Json::array()}};
     for (const auto& hint : hints)
         output["hints"].push_back({{"message", hint.message}, {"source", spanJson(hint.source)}});
     for (auto& s : symbols)

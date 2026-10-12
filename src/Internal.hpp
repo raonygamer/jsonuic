@@ -13,12 +13,25 @@ struct Token {
     std::string text;
     SourceSpan span;
 };
+struct EnumMember {
+    int64_t value;
+    SourceSpan source;
+};
+struct Enumeration {
+    std::string name;
+    int64_t min = 0, max = 0;
+    SourceSpan source;
+    bool exported = false;
+    std::map<std::string, EnumMember> members;
+};
 struct Field {
     std::string name, kind, collection, scope = "collection", condition = "always";
     int64_t min = 0, max = 0;
     uint64_t radix = 1, multiplier = 1, slot = 0;
     SourceSpan source;
     bool explicitCollection = false;
+    Json enumInfo;
+    Json transform;
 };
 struct Structure {
     std::string name, collection = "container_items";
@@ -27,6 +40,7 @@ struct Structure {
     bool exported = false, aggressive = false;
     bool explicitCollection = false;
     std::map<std::string, std::pair<std::string, SourceSpan>> nestedTypes;
+    std::map<std::string, int64_t> arrays;
     uint64_t slots = 0;
 };
 struct LayoutSelection {
@@ -46,11 +60,18 @@ struct Constant {
 struct Optimization {
     bool fold = true, constexprExpressions = true;
 };
+struct BuiltinAlias {
+    std::string target;
+    SourceSpan source;
+    bool exported = false;
+};
 struct Module {
     int languageVersion = 0;
     Optimization optimization;
     std::map<std::string, Constant> constants;
     std::map<std::string, Structure> structures;
+    std::map<std::string, Enumeration> enumerations;
+    std::map<std::string, BuiltinAlias> builtinAliases;
     struct InstanceArray {
         std::string type;
         SourceSpan source;

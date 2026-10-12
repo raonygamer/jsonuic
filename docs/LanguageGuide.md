@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **5**, compiler **0.1.0-alpha.18**. The compiler produces ordinary
+Language version **6**, compiler **0.1.0-alpha.20**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -8,9 +8,9 @@ generated output outside source packs loaded by the editor.
 ## Language version declaration
 
 Every source file, including imported declaration-only modules, must begin with
-`!language N;`. Comments and whitespace may precede it. `N` can be a literal integer from **1 through 5**, or **`latest`**;
+`!language N;`. Comments and whitespace may precede it. `N` can be a literal integer from **1 through 6**, or **`latest`**;
 the semicolon is required. `!language latest;` selects the compiler's highest
-supported version (currently 5), including future versions after upgrades. Numeric
+supported version (currently 6), including future versions after upgrades. Numeric
 declarations stay pinned. Metadata records the resolved numeric version. There is
 no implicit latest version. Missing, repeated, misplaced and unsupported versions are errors.
 Ordinary native `.json` files loaded directly by the editor do not use this header.
@@ -30,10 +30,13 @@ Each feature requires its introduction version or newer:
 | 2 | Arithmetic constant declarations, `this` references, `!compiler` options and `!alias` |
 | 3 | Array index expressions, runtime selection and `!expandrange` |
 | 4 | `ancestor` and `sibling` references |
-| 5 | Nested structures/field paths and arithmetic, parentheses or `!expr` in radix type parameters |
+| 5 | Nested structures/field paths and arithmetic, parentheses or `!expr` in type parameters |
+| 6 | Enums, Boolean, fixed structure arrays, inline transforms, token macros and aliases |
 
-Simple earlier constants in `radix<MIN, MAX>` were already accepted before v5;
-v5 adds full expressions such as `radix<0, COUNT * 16 - 1>`.
+Builtin types use PascalCase: `Radix`, `Boolean`, `Array`, `ItemSlot` and `Integer`.
+`Radix<B>` has a zero origin and B possible values. The old lowercase/two-bound
+syntax is removed; pinning an older language version does not restore it.
+Arithmetic type parameters require v5; a literal or single constant works at v1.
 A version-2 file using `!expandrange` gets a source-located error stating that it
 requires `!language 3;` or newer. Unused templates also respect feature versions.
 Every import validates its own header and features; its declared version must
@@ -62,12 +65,11 @@ state or a substitute for the corresponding native screen controller.
 ## Constants and type parameters
 
 ```jsonui
-!const MIN = -4;
 !const INGOT = 16 * 9;
 !export const CAPACITY = INGOT * 9;
 !structure Liquid {
-    amount: radix<MIN, CAPACITY - 1>;
-    temperature: radix<(MIN + 1), !expr(INGOT * 2)>;
+    amount: Radix<CAPACITY + 1>;
+    temperature: Radix<!expr(INGOT * 2)>;
 }
 ```
 
@@ -79,26 +81,99 @@ build time, even with optional optimizations disabled. Imported constants obey
 the same rules. Reference metadata permits navigation from a bound to its
 constant declaration.
 
-`radix<A,B>` has **inclusive** bounds and base `B - A + 1`. Bounds must be ordered
-and within `[-2147483648,2147483647]`; the base must fit the fixed 32-bit slot bus.
+`Radix<B>` stores **0 through B - 1**, with base B. B must be in
+`1..2147483648`, so every decoded field value fits signed int32.
 Adjacent fields can share storage only when their base product fits and their
 collection, scope and condition match. Slot offsets and multipliers in the
 layout are authoritative; do not derive physical indices from field ordinals.
+
+## Enums, arrays, aliases and transforms (language 6)
+
+```jsonui
+!language latest;
+
+#definition BYTE Radix<256>
+!const CHANNELS = 3;
+!enum Mode : Radix<4> {
+    Off;
+    Warm = 2;
+    Hot;
+}
+!using Status = Mode;
+!using R = Radix;
+!structure Channel {
+    mode: Status;
+    enabled: Boolean;
+    brightness: BYTE !transform(V -> !expr(V / 255.0));
+    shifted: R<16> !transform(+2);
+}
+!structure Header {
+    channels: Array<Channel, CHANNELS>;
+    matrix: Array<Array<Boolean, 2>, 2>;
+    items: Array<ItemSlot, 2>;
+}
+{"namespace": "types", "root": {"controls": [
+    !use Header as header;
+    {"label": {"text": !ref(header.channels[CHANNELS - 1].brightness)}}
+]}}
+```
+
+Enum member values default to zero followed by previous value plus one. Explicit
+values accept constants and earlier members, including qualified `Mode.Warm`.
+Values must fit the underlying Radix, but unnamed values, numeric aliases and
+empty enum bodies are allowed. Enum fields pack exactly like their underlying
+Radix; emitted leaf metadata retains the enum name and member values. Export
+an enum using `!export enum`, or export a parent structure that uses a private
+enum. Qualified members are compile-time constants, not native object accesses.
+
+`Array<T, N>` has N elements indexed `0..N-1`. Its size is a compile-time integer
+expression in `1..10000`; expansion is limited to 100000 leaves. T may be any
+storage type or another array. Arrays flatten into paths such as
+`channels[2].brightness` and repack with the enclosing structure. Indices in
+structure field references must be compile-time integers, including template
+parameters. An invalid static index is an error. This is distinct from ranged
+`!use` arrays, whose records can have runtime selectors. Emitted structures keep
+an `arrays` map with each array's element count.
+
+`Boolean` is the numeric alias for `Radix<2>` and stores zero or one. It does
+not add a native boolean transport channel. All builtin type names are PascalCase.
+
+A numeric field's `!transform` changes its **read value**, while scripting still
+writes the untransformed stored number. Use the lambda form shown above or the
+short forms `!transform(+N)`, `(-N)`, `(*N)` and `(/N)`. Operands may contain
+constant arithmetic. The transformation is inserted directly into the consumer
+binding's `source_property_name`, with no helper controls/bindings. Floating
+literals are hoisted to the same consumer's property bag. A transform cannot
+reference other fields/controls or apply to an entire structure, array or ItemSlot.
+Nested fields preserve their transformations. Slot metadata and `.present`
+continue to describe storage rather than transformed values.
+
+`#definition NAME tokens` defines a line-based token macro after `!language`.
+Uses expand after the definition and only as whole tokens; strings and comments
+remain untouched. Replacements can use earlier or later macros defined before
+the use site. Recursive expansion, duplicate definitions and expansion beyond
+100000 tokens are errors. Macros remain local to their module.
+
+`!using Name = OtherName;` aliases an earlier structure, enum, integer constant
+or builtin type. Generic builtin aliases keep their parameters (`R<16>`).
+Aliases can be exported with `!export using`. The right-hand side is a name,
+not a specialized type expression. Unknown/forward targets and reserved names
+are errors. For fixed specialized values, declare a structure or use a token macro.
 
 ## Structures and nested structures
 
 ```jsonui
 !structure Stats {
-    health: radix<0, 15>;
+    health: Radix<16>;
     click: ItemSlot;
 }
 !structure Player {
     stats: Stats;
-    state: radix<0, 3>;
+    state: Radix<4>;
 }
 !structure World {
     player: Player;
-    age: radix<0, 7>;
+    age: Radix<8>;
 } !collection("container_items");
 {
     "namespace": "example",
@@ -179,7 +254,7 @@ compile-time array index and no `.present` suffix.
 
 ```jsonui
 !export const COUNT = 4;
-!structure PrivateStats { amount: radix<0, 15>; }
+!structure PrivateStats { amount: Radix<16>; }
 !export structure Record { stats: PrivateStats; }
 ```
 
@@ -199,7 +274,7 @@ unsaved buffers and its dependency list lets the host invalidate cached output.
 
 ## Templates and repetition
 
-`!template<integer N>` declares a root-level reusable **control** definition.
+`!template<Integer N>` declares a root-level reusable **control** definition.
 An `@base<N>` reference specializes only its base, not the instance name.
 Template arguments are compile-time integers; identical specializations are
 reused. Empty parameter/argument lists are supported. Arity mismatches, unknown
@@ -208,7 +283,7 @@ storage types and do not acquire template parameters from this syntax.
 
 ```jsonui
 !const COUNT = 3;
-!structure Record { amount: radix<0, 15>; }
+!structure Record { amount: Radix<16>; }
 {
     "main": {"controls": [
         !use in range(COUNT) Record as records[];

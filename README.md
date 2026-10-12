@@ -47,14 +47,14 @@ editor's source pack to avoid loading both definitions.
 !language 5;
 
 !export structure ReservoirLiquid {
-    type: radix<0, 15>;
-    amount: radix<0, 6075>, scope(collection), condition(always);
-    offset: radix<0, 64>;
+    type: Radix<16>;
+    amount: Radix<6076>, scope(collection), condition(always);
+    offset: Radix<65>;
     click: ItemSlot;
 } !collection("container_items");
 ```
 
-Bounds are inclusive. The fields above use bases 16, 6076, 65 and fit in one
+Radix takes a base and stores values from zero through base minus one. The fields above use bases 16, 6076, 65 and fit in one
 32-bit slot payload. `click` reserves the next slot. It does not create
 a visible item renderer; presentation remains authored JSONUI.
 
@@ -391,11 +391,11 @@ Declare a template immediately before a root control. Arguments specialize only
 its inherited base after `@`; the instance itself is an ordinary control name.
 
 ```jsonui
-!structure Liquid { type: radix<0,5>; amount: radix<0,16000>; }
+!structure Liquid { type: Radix<6>; amount: Radix<16001>; }
 !const LAYERS = 6;
 {
     "namespace": "example",
-    !template<integer LayerIndex>
+    !template<Integer LayerIndex>
     "layer": {
         "type": "image",
         "visible": !expr(!ref(liquids[LayerIndex].amount) > 0)
@@ -606,3 +606,15 @@ into the consumer; the imported UI controls remain in their owning pack.
 `!expandrange` performs bounded runtime array selection. It expands into selector
 expressions and bindings, increasing output size and evaluation work as the
 interval grows. VS Code shows quiet Hint diagnostics; they do not fail builds.
+
+### Language 6 storage conveniences
+
+Builtin types now use PascalCase: `Radix<B>` (0..B-1), `Boolean` (Radix<2>),
+`Array<T,N>`, `ItemSlot` and template `Integer`. The old lowercase/two-bound
+radix syntax is removed. Language 6 adds `!enum Name : Radix<B> {...}`, fixed
+structure arrays with constant lengths, `!using Name = OtherName;`, and
+line-based `#definition NAME tokens` macros. Numeric leaf fields accept
+`!transform(V -> !expr(...))` or `!transform(+N)`, `(-N)`, `(*N)`, `(/N)`.
+Transforms go directly into the consumer's source_property_name; storage and
+packing remain raw. See the [language guide](docs/LanguageGuide.md) for the
+complete grammar, bounds, import behavior and examples.

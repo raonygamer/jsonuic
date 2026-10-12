@@ -1,5 +1,5 @@
-#include "Internal.hpp"
 #include "Expression.hpp"
+#include "Internal.hpp"
 #include <algorithm>
 #include <cctype>
 #include <regex>
@@ -15,6 +15,7 @@ private:
     Context& c;
     std::vector<Token> tokens;
     size_t position = 0;
+    std::string sourceText;
     Module module;
     std::map<std::string, int64_t> constants;
     size_t expandedValues = 0;
@@ -36,13 +37,18 @@ private:
     std::map<std::string, std::vector<SourceSpan>> arrayDeclarations;
     std::vector<std::pair<std::string, SourceSpan>> arrayReferences;
     size_t indexDepth = 0;
+    std::optional<Token> transformParameter;
     void languageHeader();
+    void expandDefinitions();
+    void usingAlias(bool exported);
+    Token typeIdentifier();
     void requireVersion(int minimum, const std::string& feature, const SourceSpan& source) const;
     bool simpleInteger(size_t begin, size_t end) const;
     void controlTemplate();
     void discoverTemplates();
     std::string specializeKey(std::string key, const SourceSpan& source);
-    std::string specialize(const std::string& name, const std::vector<int64_t>& arguments, const SourceSpan& source);
+    std::string specialize(const std::string& name, const std::vector<int64_t>& arguments,
+                           const SourceSpan& source);
     const Token& peek() const {
         return tokens.at(position);
     }
@@ -64,12 +70,16 @@ private:
         throw Failure(message, peek().span);
     }
     Token identifier();
+    Token constantToken();
     Token instanceName(bool indexed = false);
     std::string string();
     int64_t integer();
     int64_t typeInteger();
+    std::vector<Field> fieldType(const std::string& name, const SourceSpan& source, Structure& owner,
+                                 size_t depth = 0);
     void structure(bool exported);
     void constant(bool exported);
+    void enumeration(bool exported);
     void compilerOptions();
     void emitLayout();
     Json value(const std::string& path, size_t depth = 0);
@@ -94,41 +104,51 @@ Module Context::load(const std::string& file, const std::string& text) {
     return module;
 }
 Parser::Parser(Context& context, const std::string& file, const std::string& text)
-    : c(context), tokens(lex(file, text)) {}
+    : c(context), tokens(lex(file, text)), sourceText(text) {}
 void Parser::requireVersion(int minimum, const std::string& feature, const SourceSpan& source) const {
     if (module.languageVersion < minimum)
         throw Failure(feature + " requires !language " + std::to_string(minimum) +
-            "; or newer (this file declares !language " + std::to_string(module.languageVersion) + ";)", source);
+                          "; or newer (this file declares !language " +
+                          std::to_string(module.languageVersion) + ";)",
+                      source);
 }
 bool Parser::simpleInteger(size_t begin, size_t end) const {
-    if (begin < end && tokens[begin].text == "-") ++begin;
-    if (end != begin + 1) return false;
+    if (begin < end && tokens[begin].text == "-")
+        ++begin;
+    if (end != begin + 1)
+        return false;
     const auto& text = tokens[begin].text;
     return !text.empty() && (std::isdigit(static_cast<unsigned char>(text.front())) ||
-        std::isalpha(static_cast<unsigned char>(text.front())) || text.front() == '_');
+                             std::isalpha(static_cast<unsigned char>(text.front())) || text.front() == '_');
 }
 void Parser::languageHeader() {
     if (!accept("!language"))
-        fail("Missing language version: start this file with !language N; or !language latest; (supported versions: 1.." +
-            std::to_string(LanguageVersion) + ")");
+        fail("Missing language version: start this file with !language N; or !language latest; (supported "
+             "versions: 1.." +
+             std::to_string(LanguageVersion) + ")");
     const auto version = take();
     // An explicit number or latest keeps the contract independent of declarations/imports.
     int number = LanguageVersion;
     if (version.text != "latest") {
         if (version.text.empty() || version.text.find_first_not_of("0123456789") != std::string::npos)
-            throw Failure("!language requires an integer version literal in 1.." + std::to_string(LanguageVersion) + " or 'latest'", version.span);
+            throw Failure("!language requires an integer version literal in 1.." +
+                              std::to_string(LanguageVersion) + " or 'latest'",
+                          version.span);
         number = 0;
         for (char digit : version.text) {
             number = number * 10 + digit - '0';
-            if (number > LanguageVersion) break;
+            if (number > LanguageVersion)
+                break;
         }
     }
     if (number < 1 || number > LanguageVersion)
         throw Failure("Unsupported language version '" + version.text + "'; supported versions: 1.." +
-            std::to_string(LanguageVersion), version.span);
+                          std::to_string(LanguageVersion),
+                      version.span);
     expect(";");
     module.languageVersion = number;
-    if (c.result.dependencies.size() == 1) c.result.languageVersion = number;
+    if (c.result.dependencies.size() == 1)
+        c.result.languageVersion = number;
 
     // Inspect authored tokens too: unused templates must not hide newer syntax,
     // and each range hint appears once even when a template expands many times.
@@ -136,10 +156,20 @@ void Parser::languageHeader() {
         const auto& token = tokens[i];
         if (token.text == "!language")
             throw Failure("!language must appear exactly once, at the start of the file", token.span);
-        if (token.text == "!compiler" || token.text == "!alias") requireVersion(2, token.text, token.span);
+        if (token.text == "!compiler" || token.text == "!alias")
+            requireVersion(2, token.text, token.span);
+        if (token.text == "#definition" || token.text == "!using" || token.text == "using" ||
+            token.text == "!transform")
+            requireVersion(6, token.text, token.span);
+        if (token.text == "!enum" || (token.text == "enum" && i && tokens[i - 1].text == "!export"))
+            requireVersion(6, "Enums", token.span);
         if (token.text == "!expandrange") {
             requireVersion(3, "!expandrange", token.span);
-            c.result.hints.push_back({"Runtime selection expands into generated selector expressions and bindings for the declared records in the range. Large ranges increase output size and runtime binding work; prefer a compile-time index or keep the range small. Constant indices are folded.", token.span});
+            c.result.hints.push_back(
+                {"Runtime selection expands into generated selector expressions and bindings for the "
+                 "declared records in the range. Large ranges increase output size and runtime binding work; "
+                 "prefer a compile-time index or keep the range small. Constant indices are folded.",
+                 token.span});
         }
         if ((token.text == "this" || token.text == "ancestor" || token.text == "sibling") &&
             (tokens[i + 1].text == "." || tokens[i + 1].text == "("))
@@ -150,22 +180,132 @@ void Parser::languageHeader() {
                 size_t end = next + 1;
                 int depth = 1;
                 for (; end < tokens.size(); ++end) {
-                    if (tokens[end].text == "[") ++depth;
-                    if (tokens[end].text == "]" && --depth == 0) break;
+                    if (tokens[end].text == "[")
+                        ++depth;
+                    if (tokens[end].text == "]" && --depth == 0)
+                        break;
                 }
-                if (!simpleInteger(next + 1, end)) requireVersion(3, "Array index expressions", tokens[next].span);
+                if (!simpleInteger(next + 1, end))
+                    requireVersion(3, "Array index expressions", tokens[next].span);
                 next = end + 1;
             } else if (tokens[next].text == "<") {
-                while (next < tokens.size() && tokens[next].text != ">") ++next;
+                while (next < tokens.size() && tokens[next].text != ">")
+                    ++next;
                 ++next;
             }
             const auto& instance = tokens[i + 2].text;
-            if (instance != "this" && instance != "ancestor" && instance != "sibling" && next + 3 < tokens.size() &&
-                tokens[next].text == "." && tokens[next + 2].text == "." &&
-                !(tokens[next + 3].text == "present" && next + 4 < tokens.size() && tokens[next + 4].text == ")"))
+            if (instance != "this" && instance != "ancestor" && instance != "sibling" &&
+                next + 3 < tokens.size() && tokens[next].text == "." && tokens[next + 2].text == "." &&
+                !(tokens[next + 3].text == "present" && next + 4 < tokens.size() &&
+                  tokens[next + 4].text == ")"))
                 requireVersion(5, "Nested field references", tokens[next + 3].span);
         }
     }
+}
+void Parser::expandDefinitions() {
+    struct Definition {
+        std::vector<Token> tokens;
+        SourceSpan source;
+    };
+    std::map<std::string, Definition> definitions;
+    std::vector<Token> expanded(tokens.begin(), tokens.begin() + static_cast<ptrdiff_t>(position));
+    std::function<void(const Token&, std::set<std::string>&)> expand = [&](const Token& token,
+                                                                           std::set<std::string>& active) {
+        const auto found = definitions.find(token.text);
+        if (found == definitions.end()) {
+            expanded.push_back(token);
+            return;
+        }
+        if (active.contains(token.text) || active.size() >= 128)
+            throw Failure("Recursive macro expansion: " + token.text, token.span);
+        active.insert(token.text);
+        c.result.references.push_back({token.span, found->second.source});
+        for (const auto& replacement : found->second.tokens) {
+            if (expanded.size() >= 100000)
+                throw Failure("Macro expansion exceeds 100000 tokens", token.span);
+            expand({replacement.text, token.span}, active);
+        }
+        active.erase(token.text);
+    };
+    for (size_t i = position; i + 1 < tokens.size(); ++i) {
+        if (tokens[i].text == "#definition") {
+            requireVersion(6, "#definition", tokens[i].span);
+            const auto lineEnd = sourceText.find_first_of("\r\n", tokens[i].span.end);
+            if (++i >= tokens.size() - 1 || tokens[i].span.begin >= lineEnd ||
+                !std::regex_match(tokens[i].text, std::regex("[A-Za-z_][A-Za-z_0-9]*")))
+                throw Failure("#definition requires a name on the same line", tokens[i - 1].span);
+            const auto name = tokens[i];
+            if (definitions.contains(name.text))
+                throw Failure("Duplicate macro '" + name.text + "'", name.span);
+            Definition definition{{}, name.span};
+            while (i + 1 < tokens.size() - 1 && tokens[i + 1].span.begin < lineEnd)
+                definition.tokens.push_back(tokens[++i]);
+            definitions.emplace(name.text, definition);
+            c.result.symbols.push_back(
+                {name.text, "macro", "Token macro; expanded after its definition", name.span});
+        } else {
+            std::set<std::string> active;
+            expand(tokens[i], active);
+        }
+    }
+    expanded.push_back(tokens.back());
+    tokens = std::move(expanded);
+}
+Token Parser::typeIdentifier() {
+    auto type = identifier();
+    if (module.builtinAliases.contains(type.text)) {
+        const auto& alias = module.builtinAliases.at(type.text);
+        c.result.references.push_back({type.span, alias.source});
+        type.text = alias.target;
+    }
+    return type;
+}
+void Parser::usingAlias(bool exported) {
+    const auto name = identifier();
+    requireVersion(6, "!using", name.span);
+    static const std::set<std::string> builtins{"Radix", "Boolean", "Array", "ItemSlot", "Integer"};
+    if (builtins.contains(name.text) || module.structures.contains(name.text) ||
+        module.enumerations.contains(name.text) || constants.contains(name.text) ||
+        module.builtinAliases.contains(name.text))
+        throw Failure("Duplicate or reserved alias '" + name.text + "'", name.span);
+    expect("=");
+    const auto target = typeIdentifier();
+    expect(";");
+    if (builtins.contains(target.text)) {
+        module.builtinAliases[name.text] = {target.text, name.span, exported};
+        c.result.symbols.push_back({name.text, "type alias", target.text, name.span});
+    } else if (module.structures.contains(target.text)) {
+        auto structure = module.structures.at(target.text);
+        c.result.references.push_back({target.span, structure.source});
+        structure.name = name.text;
+        structure.source = name.span;
+        structure.exported = exported;
+        module.structures[name.text] = structure;
+        c.result.symbols.push_back({name.text, "structure", "Alias of " + target.text, name.span});
+        for (const auto& field : structure.fields)
+            c.result.symbols.push_back({name.text + "." + field.name, "field", field.kind, field.source});
+    } else if (module.enumerations.contains(target.text)) {
+        auto enumeration = module.enumerations.at(target.text);
+        c.result.references.push_back({target.span, enumeration.source});
+        enumeration.name = name.text;
+        enumeration.source = name.span;
+        enumeration.exported = exported;
+        module.enumerations[name.text] = enumeration;
+        c.result.symbols.push_back({name.text, "enum", "Alias of " + target.text, name.span});
+        for (const auto& [member, data] : enumeration.members) {
+            constants[name.text + "." + member] = data.value;
+            c.result.symbols.push_back(
+                {name.text + "." + member, "enum member", std::to_string(data.value), data.source});
+        }
+    } else if (constants.contains(target.text)) {
+        const auto value = constants.at(target.text);
+        constants[name.text] = value;
+        module.constants[name.text] = {value, name.span, exported};
+        if (module.constants.contains(target.text))
+            c.result.references.push_back({target.span, module.constants.at(target.text).source});
+        c.result.symbols.push_back({name.text, "constant", std::to_string(value), name.span});
+    } else
+        throw Failure("Unknown alias target '" + target.text + "'", target.span);
 }
 Token Parser::identifier() {
     static const std::regex pattern("[A-Za-z_][A-Za-z_0-9]*");
@@ -175,7 +315,8 @@ Token Parser::identifier() {
 }
 Token Parser::instanceName(bool indexed) {
     auto token = peek();
-    if (token.text.starts_with('"')) token.text = string();
+    if (token.text.starts_with('"'))
+        token.text = string();
     else {
         token = identifier();
         if (accept("<")) {
@@ -219,7 +360,8 @@ std::string Parser::string() {
                 at += replacement.size();
             }
         }
-        if (value.find('<') == std::string::npos) return value;
+        if (value.find('<') == std::string::npos)
+            return value;
         const auto atSign = value.find('@');
         const auto limit = atSign == std::string::npos ? value.size() : atSign;
         static const std::regex angle("<([A-Za-z_][A-Za-z_0-9]*)>");
@@ -227,7 +369,8 @@ std::string Parser::string() {
         size_t cursor = 0;
         for (std::sregex_iterator it(prefix.begin(), prefix.end(), angle), end; it != end; ++it) {
             const auto name = (*it)[1].str();
-            if (!constants.contains(name)) continue;
+            if (!constants.contains(name))
+                continue;
             const auto at = static_cast<size_t>(it->position());
             expanded += prefix.substr(cursor, at - cursor) + std::to_string(constants.at(name));
             cursor = at + static_cast<size_t>(it->length());
@@ -238,12 +381,31 @@ std::string Parser::string() {
         throw Failure("Invalid JSON string", token.span);
     }
 }
+Token Parser::constantToken() {
+    auto token = take();
+    if (!module.enumerations.contains(token.text))
+        return token;
+    requireVersion(6, "Enum values", token.span);
+    const auto& enumeration = module.enumerations.at(token.text);
+    const auto typeSource = token.span;
+    expect(".");
+    const auto member = identifier();
+    if (!enumeration.members.contains(member.text))
+        throw Failure("Unknown enum member '" + token.text + "." + member.text + "'", member.span);
+    c.result.references.push_back({typeSource, enumeration.source});
+    c.result.references.push_back({member.span, enumeration.members.at(member.text).source});
+    token.text += "." + member.text;
+    token.span.end = member.span.end;
+    return token;
+}
 int64_t Parser::integer() {
     const bool negative = accept("-");
-    auto token = take();
+    auto token = constantToken();
     if (constants.contains(token.text)) {
-        if (parameterSources.contains(token.text)) c.result.references.push_back({token.span, parameterSources.at(token.text)});
-        else if (module.constants.contains(token.text)) c.result.references.push_back({token.span, module.constants.at(token.text).source});
+        if (parameterSources.contains(token.text))
+            c.result.references.push_back({token.span, parameterSources.at(token.text)});
+        else if (module.constants.contains(token.text))
+            c.result.references.push_back({token.span, module.constants.at(token.text).source});
         return (negative ? -1 : 1) * constants.at(token.text);
     }
     if (negative)
@@ -264,17 +426,23 @@ void Parser::constant(bool exported) {
     const auto source = peek().span;
     const auto start = position;
     const bool wrapped = accept("!expr");
-    if (wrapped) expect("(");
+    if (wrapped)
+        expect("(");
     auto pieces = expression();
-    if (wrapped) expect(")");
-    if (!simpleInteger(start, position)) requireVersion(2, "Constant arithmetic", source);
+    if (wrapped)
+        expect(")");
+    if (!simpleInteger(start, position))
+        requireVersion(2, "Constant arithmetic", source);
     auto evaluated = IntegerExpression(pieces, source).lower(true, true);
     if (!evaluated.is_number_integer())
         throw Failure("Constant declarations require integer arithmetic using earlier constants", source);
     auto number = evaluated.get<int64_t>();
     expect(";");
-    if (constants.contains(name.text) || module.structures.contains(name.text))
-        throw Failure("Duplicate declaration '" + name.text + "'", name.span);
+    if (constants.contains(name.text) || module.structures.contains(name.text) ||
+        module.enumerations.contains(name.text) || module.builtinAliases.contains(name.text) ||
+        name.text == "Radix" || name.text == "Boolean" || name.text == "Array" || name.text == "Integer" ||
+        name.text == "ItemSlot")
+        throw Failure("Duplicate or reserved declaration '" + name.text + "'", name.span);
     constants[name.text] = number;
     module.constants[name.text] = {number, name.span, exported};
     c.result.symbols.push_back({name.text, "constant", std::to_string(number), name.span});
@@ -291,18 +459,190 @@ void Parser::compilerOptions() {
         auto setting = identifier();
         if (setting.text != "enable" && setting.text != "disable")
             throw Failure("Expected enable or disable", setting.span);
-        if (option.text == "fold") module.optimization.fold = setting.text == "enable";
-        else module.optimization.constexprExpressions = setting.text == "enable";
-    } else throw Failure("Unknown compiler optimization option '" + option.text + "'", option.span);
+        if (option.text == "fold")
+            module.optimization.fold = setting.text == "enable";
+        else
+            module.optimization.constexprExpressions = setting.text == "enable";
+    } else
+        throw Failure("Unknown compiler optimization option '" + option.text + "'", option.span);
     accept(";");
 }
 
+void Parser::enumeration(bool exported) {
+    auto name = identifier();
+    requireVersion(6, "Enums", name.span);
+    if (constants.contains(name.text) || module.structures.contains(name.text) ||
+        module.enumerations.contains(name.text) || module.builtinAliases.contains(name.text) ||
+        name.text == "Radix" || name.text == "Boolean" || name.text == "Array" || name.text == "Integer" ||
+        name.text == "ItemSlot")
+        throw Failure("Duplicate or reserved type declaration '" + name.text + "'", name.span);
+    expect(":");
+    const auto baseType = typeIdentifier();
+    if (baseType.text != "Radix")
+        throw Failure("Enum underlying type must be Radix", baseType.span);
+    c.result.symbols.push_back({"Radix", "builtin type", "Storage type", baseType.span});
+    expect("<");
+    const auto base = typeInteger();
+    expect(">");
+    if (base < 1 || base > 2147483648LL)
+        throw Failure("Enum Radix base must be in 1..2147483648", name.span);
+    const int64_t minimum = 0, maximum = base - 1;
+    module.enumerations[name.text] = {name.text, minimum, maximum, name.span, exported, {}};
+    auto& enumeration = module.enumerations.at(name.text);
+    c.result.symbols.push_back({name.text, "enum", "Radix<" + std::to_string(base) + ">", name.span});
+    expect("{");
+    int64_t next = minimum;
+    std::map<std::string, std::pair<std::optional<int64_t>, std::optional<SourceSpan>>> shadowed;
+    while (!accept("}")) {
+        const auto member = identifier();
+        if (enumeration.members.contains(member.text))
+            throw Failure("Duplicate enum member '" + member.text + "'", member.span);
+        int64_t number = next;
+        if (accept("=")) {
+            const bool wrapped = accept("!expr");
+            if (wrapped)
+                expect("(");
+            const auto pieces = expression();
+            if (wrapped)
+                expect(")");
+            const auto evaluated = IntegerExpression(pieces, member.span).lower(true, true);
+            if (!evaluated.is_number_integer())
+                throw Failure("Enum members require compile-time integer values", member.span);
+            number = evaluated.get<int64_t>();
+        }
+        if (number < minimum || number > maximum)
+            throw Failure("Enum member value exceeds its radix bounds", member.span);
+        enumeration.members[member.text] = {number, member.span};
+        constants[name.text + "." + member.text] = number;
+        shadowed[member.text] = {constants.contains(member.text)
+                                     ? std::optional<int64_t>(constants.at(member.text))
+                                     : std::nullopt,
+                                 parameterSources.contains(member.text)
+                                     ? std::optional<SourceSpan>(parameterSources.at(member.text))
+                                     : std::nullopt};
+        constants[member.text] = number;
+        parameterSources[member.text] = member.span;
+        c.result.symbols.push_back(
+            {name.text + "." + member.text, "enum member", std::to_string(number), member.span});
+        next = number + 1;
+        if (!accept(";") && !accept(",") && peek().text != "}")
+            fail("Expected ';', ',' or '}' after enum member");
+    }
+    accept(";");
+    for (const auto& [member, previous] : shadowed) {
+        if (previous.first)
+            constants[member] = *previous.first;
+        else
+            constants.erase(member);
+        if (previous.second)
+            parameterSources[member] = *previous.second;
+        else
+            parameterSources.erase(member);
+    }
+}
+std::vector<Field> Parser::fieldType(const std::string& name, const SourceSpan& source, Structure& owner,
+                                     size_t depth) {
+    if (depth > 128)
+        throw Failure("Maximum nested type depth exceeded", source);
+    const auto type = typeIdentifier();
+    Field field;
+    field.name = name;
+    field.source = source;
+    field.kind = type.text;
+    if (type.text == "Array") {
+        c.result.symbols.push_back({"Array", "builtin type", "Fixed storage array", type.span});
+        requireVersion(6, "Structure arrays", type.span);
+        expect("<");
+        auto elements = fieldType(name + "[0]", source, owner, depth + 1);
+        expect(",");
+        const auto count = typeInteger();
+        expect(">");
+        if (count < 1 || count > 10000)
+            throw Failure("Array length must be a compile-time integer in 1..10000", type.span);
+        if (elements.size() > 100000 / static_cast<size_t>(count))
+            throw Failure("Structure expansion exceeds 100000 fields", source);
+        // The prototype also records nested type paths. Replicate those paths by value.
+        const auto prefix = name + "[0]";
+        const auto nested = owner.nestedTypes;
+        const auto arrays = owner.arrays;
+        std::vector<Field> result;
+        result.reserve(elements.size() * static_cast<size_t>(count));
+        for (int64_t i = 0; i < count; ++i) {
+            const auto element = name + "[" + std::to_string(i) + "]";
+            for (auto leaf : elements) {
+                leaf.name.replace(0, prefix.size(), element);
+                result.push_back(std::move(leaf));
+            }
+            for (const auto& [path, info] : nested)
+                if (path == prefix || path.starts_with(prefix + ".") || path.starts_with(prefix + "["))
+                    owner.nestedTypes[element + path.substr(prefix.size())] = info;
+            for (const auto& [path, info] : arrays)
+                if (path == prefix || path.starts_with(prefix + ".") || path.starts_with(prefix + "["))
+                    owner.arrays[element + path.substr(prefix.size())] = info;
+        }
+        owner.arrays[name] = count;
+        c.result.symbols.push_back(
+            {owner.name + "." + name, "field", "Array; " + std::to_string(count) + " elements", source});
+        return result;
+    }
+    if (type.text == "Radix") {
+        expect("<");
+        const auto base = typeInteger();
+        expect(">");
+        if (base < 1 || base > 2147483648LL)
+            throw Failure("Radix base must be in 1..2147483648 so decoded values fit signed int32",
+                          type.span);
+        field.min = 0;
+        field.max = base - 1;
+        field.radix = static_cast<uint64_t>(base);
+        field.kind = "radix";
+    } else if (type.text == "Boolean") {
+        requireVersion(6, "Boolean alias", type.span);
+        field.min = 0;
+        field.max = 1;
+        field.radix = 2;
+        field.kind = "radix";
+    } else if (module.enumerations.contains(type.text)) {
+        requireVersion(6, "Enum fields", type.span);
+        const auto& enumeration = module.enumerations.at(type.text);
+        field.min = enumeration.min;
+        field.max = enumeration.max;
+        field.radix = static_cast<uint64_t>(field.max - field.min) + 1;
+        field.enumInfo = {{"name", enumeration.name}, {"members", Json::object()}};
+        for (const auto& [member, data] : enumeration.members)
+            field.enumInfo["members"][member] = data.value;
+        c.result.references.push_back({type.span, enumeration.source});
+        field.kind = "radix";
+    } else if (module.structures.contains(type.text)) {
+        requireVersion(5, "Nested structures", type.span);
+        const auto& nested = module.structures.at(type.text);
+        c.result.references.push_back({type.span, nested.source});
+        owner.nestedTypes[name] = {type.text, source};
+        for (const auto& [path, info] : nested.nestedTypes)
+            owner.nestedTypes[name + "." + path] = info;
+        for (const auto& [path, info] : nested.arrays)
+            owner.arrays[name + "." + path] = info;
+        auto leaves = nested.fields;
+        for (auto& leaf : leaves) {
+            leaf.name = name + "." + leaf.name;
+            if (std::count(leaf.name.begin(), leaf.name.end(), '.') > 128)
+                throw Failure("Maximum nested structure depth exceeded", source);
+        }
+        return leaves;
+    } else if (type.text != "ItemSlot")
+        throw Failure("Unknown field type '" + type.text + "'", type.span);
+    c.result.symbols.push_back({type.text, "builtin type", "Storage type", type.span});
+    return {field};
+}
 void Parser::structure(bool exported) {
     auto name = identifier();
     Structure s;
     s.name = name.text;
     s.source = name.span;
     s.exported = exported;
+    if (module.builtinAliases.contains(name.text) || name.text == "Radix" || name.text == "Boolean" ||
+        name.text == "Array" || name.text == "Integer" || name.text == "ItemSlot")
+        throw Failure("Reserved type name", name.span);
     expect("{");
     std::set<std::string> memberNames;
     while (!accept("}")) {
@@ -313,20 +653,7 @@ void Parser::structure(bool exported) {
         f.name = member.text;
         f.source = member.span;
         expect(":");
-        const auto type = identifier();
-        f.kind = type.text;
-        if (f.kind == "radix") {
-            expect("<");
-            f.min = typeInteger();
-            expect(",");
-            f.max = typeInteger();
-            expect(">");
-            if (f.min < -2147483648LL || f.max > 2147483647LL || f.min > f.max)
-                throw Failure("Radix bounds must be ordered and fit signed 32-bit field bounds", f.source);
-            f.radix = static_cast<uint64_t>(f.max - f.min) + 1;
-            if (f.radix > SlotCapacity) throw Failure("Field exceeds the largest transport channel", f.source);
-        } else if (f.kind != "ItemSlot" && !module.structures.contains(f.kind))
-            throw Failure("Unknown field type '" + f.kind + "'", f.source);
+        auto leaves = fieldType(f.name, f.source, s);
         std::set<std::string> modifiers;
         while (accept(",")) {
             auto modifier = identifier();
@@ -344,6 +671,39 @@ void Parser::structure(bool exported) {
                 throw Failure("Unknown field modifier", modifier.span);
             expect(")");
         }
+        if (accept("!transform")) {
+            requireVersion(6, "Field transforms", tokens[position - 1].span);
+            if (leaves.size() != 1 || leaves.front().name != f.name || leaves.front().kind != "radix")
+                throw Failure("!transform requires a numeric leaf field", f.source);
+            expect("(");
+            if (peek().text == "+" || peek().text == "-" || peek().text == "*" || peek().text == "/") {
+                const auto operation = take();
+                leaves.front().transform =
+                    Json::array({Json{{"__jx", "transform_parameter"}}, operation.text, "("});
+                for (const auto& token : expression())
+                    leaves.front().transform.push_back(token);
+                leaves.front().transform.push_back(")");
+                expect(")");
+            } else {
+                const auto parameter = identifier();
+                expect("-");
+                expect(">");
+                expect("!expr");
+                expect("(");
+                transformParameter = parameter;
+                c.result.symbols.push_back(
+                    {parameter.text, "transform parameter", "Decoded field value", parameter.span});
+                leaves.front().transform = expression();
+                transformParameter.reset();
+                expect(")");
+                expect(")");
+            }
+            for (const auto& token : leaves.front().transform)
+                if (token.is_object() && token.value("__jx", "") != "transform_parameter")
+                    throw Failure("!transform accepts its value parameter, constants and literals; external "
+                                  "references are not supported",
+                                  f.source);
+        }
         expect(";");
         if (f.scope != "collection" && f.scope != "global")
             throw Failure("Supported source scopes: collection, global", f.source);
@@ -351,31 +711,23 @@ void Parser::structure(bool exported) {
             "always", "once", "visible", "always_when_visible", "visibility_changed", "none"};
         if (!conditions.contains(f.condition))
             throw Failure("Unknown binding condition", f.source);
-        if (module.structures.contains(f.kind)) {
-            requireVersion(5, "Nested structures", type.span);
-            const auto& nested = module.structures.at(f.kind);
-            c.result.references.push_back({type.span, nested.source});
-            s.nestedTypes[f.name] = {f.kind, f.source};
-            for (const auto& [path, info] : nested.nestedTypes)
-                s.nestedTypes[f.name + "." + path] = info;
-            for (auto leaf : nested.fields) {
-                leaf.name = f.name + "." + leaf.name;
-                if (std::count(leaf.name.begin(), leaf.name.end(), '.') > 128)
-                    throw Failure("Maximum nested structure depth exceeded", f.source);
-                if (modifiers.contains("collection")) {
-                    leaf.collection = f.collection;
-                    leaf.explicitCollection = true;
-                } else if (!leaf.explicitCollection) leaf.collection.clear();
-                if (modifiers.contains("scope")) leaf.scope = f.scope;
-                if (modifiers.contains("condition")) leaf.condition = f.condition;
-                s.fields.push_back(std::move(leaf));
-                if (s.fields.size() > 100000)
-                    throw Failure("Structure expansion exceeds 100000 fields", f.source);
-            }
-        } else s.fields.push_back(f);
+        for (auto& leaf : leaves) {
+            if (modifiers.contains("collection")) {
+                leaf.collection = f.collection;
+                leaf.explicitCollection = true;
+            } else if (!leaf.explicitCollection)
+                leaf.collection.clear();
+            if (modifiers.contains("scope"))
+                leaf.scope = f.scope;
+            if (modifiers.contains("condition"))
+                leaf.condition = f.condition;
+            s.fields.push_back(std::move(leaf));
+            if (s.fields.size() > 100000)
+                throw Failure("Structure expansion exceeds 100000 fields", f.source);
+        }
     }
-    while (peek().text == "!collection" || peek().text == "!pack_aggressive" || peek().text == "!aggressive" ||
-           peek().text == "!pack_sequential_radixes") {
+    while (peek().text == "!collection" || peek().text == "!pack_aggressive" ||
+           peek().text == "!aggressive" || peek().text == "!pack_sequential_radixes") {
         auto modifier = take();
         if (modifier.text == "!collection") {
             expect("(");
@@ -387,32 +739,41 @@ void Parser::structure(bool exported) {
     }
     accept(";");
     pack(s);
-    if (module.structures.contains(s.name) || constants.contains(s.name))
+    if (module.structures.contains(s.name) || constants.contains(s.name) ||
+        module.enumerations.contains(s.name))
         throw Failure("Duplicate structure '" + s.name + "'", s.source);
     c.result.symbols.push_back({s.name, "structure", std::to_string(s.slots) + " slots", s.source});
     for (const auto& [path, info] : s.nestedTypes)
-        c.result.symbols.push_back({s.name + "." + path, "field", info.first + "; embedded structure", info.second});
+        c.result.symbols.push_back(
+            {s.name + "." + path, "field", info.first + "; embedded structure", info.second});
     for (auto& f : s.fields)
-        c.result.symbols.push_back({s.name + "." + f.name, "field",
-                                    f.kind + (f.kind == "radix" ? "<" + std::to_string(f.min) + ", " +
-                                        std::to_string(f.max) + ">; inclusive bounds; base " + std::to_string(f.radix) : "") +
-                                    "; collection " + f.collection + "; scope " + f.scope + "; condition " + f.condition +
-                                    "; slot offset " + std::to_string(f.slot) + "; multiplier " + std::to_string(f.multiplier),
-                                    f.source});
+        c.result.symbols.push_back(
+            {s.name + "." + f.name, "field",
+             (f.enumInfo.is_object() ? f.enumInfo["name"].get<std::string>() + "; " : "") +
+                 (f.kind == "radix"
+                      ? "Radix<" + std::to_string(f.radix) + ">; values 0.." + std::to_string(f.max)
+                      : f.kind) +
+                 "; collection " + f.collection + "; scope " + f.scope + "; condition " + f.condition +
+                 "; slot offset " + std::to_string(f.slot) + "; multiplier " + std::to_string(f.multiplier),
+             f.source});
     module.structures[s.name] = std::move(s);
 }
 int64_t Parser::typeInteger() {
     const auto source = peek().span;
     const auto start = position;
     const bool wrapped = accept("!expr");
-    if (wrapped) expect("(");
+    if (wrapped)
+        expect("(");
     // '>' closes the type argument instead of becoming a comparison operator.
     auto parts = expression(wrapped ? 0 : 4);
-    if (wrapped) expect(")");
-    if (!simpleInteger(start, position)) requireVersion(5, "Radix type-parameter expressions", source);
+    if (wrapped)
+        expect(")");
+    if (!simpleInteger(start, position))
+        requireVersion(5, "Radix type-parameter expressions", source);
     const auto result = IntegerExpression(parts, source).lower(true, true);
     if (!result.is_number_integer())
-        throw Failure("Type parameters require compile-time integer arithmetic using earlier constants", source);
+        throw Failure("Type parameters require compile-time integer arithmetic using earlier constants",
+                      source);
     return result.get<int64_t>();
 }
 void Parser::controlTemplate() {
@@ -423,38 +784,51 @@ void Parser::controlTemplate() {
     std::set<std::string> names;
     if (!accept(">")) {
         do {
-            const auto type = identifier();
-            if (type.text != "integer") throw Failure("Template parameter type must be integer", type.span);
+            const auto type = typeIdentifier();
+            c.result.symbols.push_back({"Integer", "builtin type", "Compile-time parameter type", type.span});
+            if (type.text != "Integer")
+                throw Failure("Template parameter type must be Integer", type.span);
             auto parameter = identifier();
-            if (!names.insert(parameter.text).second) throw Failure("Duplicate template parameter", parameter.span);
+            if (!names.insert(parameter.text).second)
+                throw Failure("Duplicate template parameter", parameter.span);
             declaration.parameters.push_back(parameter);
         } while (accept(","));
         expect(">");
     }
     auto key = take();
-    if (!key.text.starts_with('"')) throw Failure("Expected control declaration after !template", key.span);
+    if (!key.text.starts_with('"'))
+        throw Failure("Expected control declaration after !template", key.span);
     declaration.key = Json::parse(key.text).get<std::string>();
     const auto name = declaration.key.substr(0, declaration.key.find('@'));
     static const std::regex valid("[A-Za-z_][A-Za-z_0-9]*");
-    if (!std::regex_match(name, valid)) throw Failure("Template control name must be an identifier", key.span);
+    if (!std::regex_match(name, valid))
+        throw Failure("Template control name must be an identifier", key.span);
     expect(":");
-    if (peek().text != "{") fail("Template control body must be an object");
+    if (peek().text != "{")
+        fail("Template control body must be an object");
     declaration.body = position;
     int nesting = 0;
     do {
         const auto token = take();
-        if (token.text.empty()) throw Failure("Unterminated template control", directive.span);
-        if (token.text == "{") ++nesting;
-        if (token.text == "}") --nesting;
+        if (token.text.empty())
+            throw Failure("Unterminated template control", directive.span);
+        if (token.text == "{")
+            ++nesting;
+        if (token.text == "}")
+            --nesting;
     } while (nesting > 0);
     declaration.end = position;
     declaration.keySource = key.span;
     declaration.source = {key.span.file, key.span.begin + 1, key.span.begin + 1 + name.size()};
     declaration.constants = constants;
-    if (templates.contains(name)) throw Failure("Duplicate template control: " + name, key.span);
-    c.result.symbols.push_back({name, "template", std::to_string(declaration.parameters.size()) + " integer parameters", declaration.source});
+    if (templates.contains(name))
+        throw Failure("Duplicate template control: " + name, key.span);
+    c.result.symbols.push_back({name, "template",
+                                std::to_string(declaration.parameters.size()) + " integer parameters",
+                                declaration.source});
     for (const auto& parameter : declaration.parameters)
-        c.result.symbols.push_back({name + "." + parameter.text, "template parameter", "integer", parameter.span});
+        c.result.symbols.push_back(
+            {name + "." + parameter.text, "template parameter", "integer", parameter.span});
     // Index authored parameter uses before expansion, including unused templates.
     for (const auto& parameter : declaration.parameters) {
         for (size_t i = declaration.body; i < declaration.end; ++i) {
@@ -468,7 +842,8 @@ void Parser::controlTemplate() {
                     size_t cursor = 0;
                     while ((cursor = token.text.find(marker, cursor)) != std::string::npos) {
                         const auto begin = token.span.begin + cursor + (marker.starts_with("${") ? 2 : 1);
-                        c.result.references.push_back({{token.span.file, begin, begin + parameter.text.size()}, parameter.span});
+                        c.result.references.push_back(
+                            {{token.span.file, begin, begin + parameter.text.size()}, parameter.span});
                         cursor += marker.size();
                     }
                 }
@@ -487,34 +862,42 @@ void Parser::discoverTemplates() {
             --position;
             continue;
         }
-        if (nesting == 1 && peek().text == "\"namespace\"" &&
-            position + 2 < tokens.size() && tokens[position + 1].text == ":" && tokens[position + 2].text.starts_with('"'))
+        if (nesting == 1 && peek().text == "\"namespace\"" && position + 2 < tokens.size() &&
+            tokens[position + 1].text == ":" && tokens[position + 2].text.starts_with('"'))
             currentNamespace = Json::parse(tokens[position + 2].text).get<std::string>();
-        if (peek().text == "{") ++nesting;
-        if (peek().text == "}" && --nesting == 0) break;
+        if (peek().text == "{")
+            ++nesting;
+        if (peek().text == "}" && --nesting == 0)
+            break;
     }
     position = saved;
 }
 std::string Parser::specializeKey(std::string key, const SourceSpan& source) {
     const auto at = key.find('@');
-    if (at == std::string::npos) return key;
+    if (at == std::string::npos)
+        return key;
     const auto reference = key.substr(at + 1);
-    auto original = std::find_if(tokens.begin(), tokens.end(), [&](const Token& token) { return token.span.begin == source.begin; });
+    auto original = std::find_if(tokens.begin(), tokens.end(),
+                                 [&](const Token& token) { return token.span.begin == source.begin; });
     const auto rawAt = original == tokens.end() ? at + 1 : original->text.find('@');
     const auto referenceBegin = source.begin + rawAt + 1;
     const auto angle = reference.find('<');
     if (angle == std::string::npos) {
         auto name = reference;
-        if (name.starts_with(currentNamespace + ".")) name.erase(0, currentNamespace.size() + 1);
-        if (templates.contains(name)) throw Failure("Template control requires explicit <...> arguments: " + name, source);
+        if (name.starts_with(currentNamespace + "."))
+            name.erase(0, currentNamespace.size() + 1);
+        if (templates.contains(name))
+            throw Failure("Template control requires explicit <...> arguments: " + name, source);
         return key;
     }
-    if (!reference.ends_with('>')) throw Failure("Unterminated template arguments", source);
+    if (!reference.ends_with('>'))
+        throw Failure("Unterminated template arguments", source);
     auto name = reference.substr(0, angle);
     const auto dot = name.find('.');
     std::string prefix;
     if (dot != std::string::npos) {
-        if (name.substr(0, dot) != currentNamespace) throw Failure("Template must belong to this document's namespace", source);
+        if (name.substr(0, dot) != currentNamespace)
+            throw Failure("Template must belong to this document's namespace", source);
         prefix = name.substr(0, dot + 1);
         name.erase(0, dot + 1);
     }
@@ -524,46 +907,81 @@ std::string Parser::specializeKey(std::string key, const SourceSpan& source) {
     size_t cursor = 0;
     while (!argumentsTokens[cursor].text.empty()) {
         bool negative = argumentsTokens[cursor].text == "-";
-        if (negative) ++cursor;
+        if (negative)
+            ++cursor;
         const auto argumentToken = argumentsTokens[cursor++];
-        const auto token = argumentToken.text;
+        auto token = argumentToken.text;
+        if (module.enumerations.contains(token) && argumentsTokens[cursor].text == ".") {
+            ++cursor;
+            const auto memberToken = argumentsTokens[cursor++];
+            const auto& enumeration = module.enumerations.at(token);
+            if (!enumeration.members.contains(memberToken.text))
+                throw Failure("Unknown enum member '" + token + "." + memberToken.text + "'", source);
+            const auto base = referenceBegin + angle + 1;
+            c.result.references.push_back(
+                {{source.file, base + argumentToken.span.begin, base + argumentToken.span.end},
+                 enumeration.source});
+            c.result.references.push_back(
+                {{source.file, base + memberToken.span.begin, base + memberToken.span.end},
+                 enumeration.members.at(memberToken.text).source});
+            token += "." + memberToken.text;
+        }
         if (parameterSources.contains(token)) {
             const auto base = referenceBegin + angle + 1;
-            c.result.references.push_back({{source.file, base + argumentToken.span.begin, base + argumentToken.span.end}, parameterSources.at(token)});
+            c.result.references.push_back(
+                {{source.file, base + argumentToken.span.begin, base + argumentToken.span.end},
+                 parameterSources.at(token)});
         }
         int64_t number;
-        if (constants.contains(token)) number = constants.at(token);
+        if (constants.contains(token))
+            number = constants.at(token);
         else {
             try {
                 size_t used = 0;
                 number = std::stoll((negative ? "-" : "") + token, &used);
-                if (used != token.size() + (negative ? 1 : 0)) throw std::invalid_argument("integer");
+                if (used != token.size() + (negative ? 1 : 0))
+                    throw std::invalid_argument("integer");
                 negative = false;
-            } catch (...) { throw Failure("Template arguments must be integer literals or compile-time constants: " + token, source); }
+            } catch (...) {
+                throw Failure("Template arguments must be integer literals or compile-time constants: " +
+                                  token,
+                              source);
+            }
         }
         if (negative) {
-            if (number == INT64_MIN) throw Failure("Template integer argument overflow", source);
+            if (number == INT64_MIN)
+                throw Failure("Template integer argument overflow", source);
             number = -number;
         }
         arguments.push_back(number);
-        if (argumentsTokens[cursor].text.empty()) break;
+        if (argumentsTokens[cursor].text.empty())
+            break;
         if (argumentsTokens[cursor++].text != "," || argumentsTokens[cursor].text.empty())
             throw Failure("Expected comma between template arguments", source);
     }
-    return key.substr(0, at + 1) + prefix + specialize(name, arguments, {source.file, referenceBegin + prefix.size(), referenceBegin + prefix.size() + name.size()});
+    return key.substr(0, at + 1) + prefix +
+           specialize(
+               name, arguments,
+               {source.file, referenceBegin + prefix.size(), referenceBegin + prefix.size() + name.size()});
 }
-std::string Parser::specialize(const std::string& name, const std::vector<int64_t>& arguments, const SourceSpan& source) {
+std::string Parser::specialize(const std::string& name, const std::vector<int64_t>& arguments,
+                               const SourceSpan& source) {
     auto found = templates.find(name);
-    if (found == templates.end()) throw Failure("Unknown template control: " + name, source);
+    if (found == templates.end())
+        throw Failure("Unknown template control: " + name, source);
     const auto& declaration = found->second;
-    if (arguments.size() != declaration.parameters.size()) throw Failure("Template argument count mismatch for " + name, source);
+    if (arguments.size() != declaration.parameters.size())
+        throw Failure("Template argument count mismatch for " + name, source);
     std::string signature = name;
-    for (const auto argument : arguments) signature += ":" + std::to_string(argument);
+    for (const auto argument : arguments)
+        signature += ":" + std::to_string(argument);
     if (specializing.contains(signature) || specializing.size() >= 100)
         throw Failure("Recursive template specialization: " + name, source);
     c.result.references.push_back({source, declaration.source});
-    if (specializations.contains(signature)) return specializations.at(signature);
-    if (specializations.size() >= 10000) throw Failure("Template specialization limit exceeded", source);
+    if (specializations.contains(signature))
+        return specializations.at(signature);
+    if (specializations.size() >= 10000)
+        throw Failure("Template specialization limit exceeded", source);
     const auto generatedName = name + "__jx_template_" + std::to_string(specializations.size());
     specializations[signature] = generatedName;
     specializing.insert(signature);
@@ -594,19 +1012,25 @@ std::string Parser::alias(bool ranged, int64_t index) {
     if (ranged) {
         expect("(");
         const auto parameter = identifier();
-        expect(")"); expect("-"); expect(">");
+        expect(")");
+        expect("-");
+        expect(">");
         const auto old = constants.find(parameter.text);
         const bool shadowed = old != constants.end();
         const auto previous = shadowed ? old->second : 0;
         const auto savedParameters = parameterSources;
         parameterSources[parameter.text] = parameter.span;
-        c.result.symbols.push_back({parameter.text, "alias parameter", "integer range index", parameter.span});
+        c.result.symbols.push_back(
+            {parameter.text, "alias parameter", "integer range index", parameter.span});
         constants[parameter.text] = index;
         name = string();
         parameterSources = savedParameters;
-        if (shadowed) constants[parameter.text] = previous;
-        else constants.erase(parameter.text);
-    } else name = string();
+        if (shadowed)
+            constants[parameter.text] = previous;
+        else
+            constants.erase(parameter.text);
+    } else
+        name = string();
     expect(")");
     if (!std::regex_match(name, std::regex("[A-Za-z_][A-Za-z_0-9]*")))
         throw Failure("Alias must be an identifier after interpolation", begin.span);
@@ -614,20 +1038,28 @@ std::string Parser::alias(bool ranged, int64_t index) {
 }
 Json Parser::rangedUse(const std::string& path, size_t firstIndex) {
     const auto begin = expect("!use");
-    expect("in"); expect("range"); expect("(");
+    expect("in");
+    expect("range");
+    expect("(");
     const auto first = integer();
     int64_t start = 0, end = first, step = 1;
     if (accept(",")) {
-        start = first; end = integer();
-        if (accept(",")) step = integer();
+        start = first;
+        end = integer();
+        if (accept(","))
+            step = integer();
     }
     expect(")");
     if (step <= 0 || start < 0 || end < start || end > 1000000 ||
         (end - start) / step + ((end - start) % step != 0) > 10000)
         fail("range requires 0 <= start <= end <= 1000000, positive step and at most 10000 iterations");
     const auto type = identifier();
-    if (!module.structures.contains(type.text)) throw Failure("Unknown structure: " + type.text, type.span);
-    expect("as"); const auto name = identifier(); expect("["); expect("]");
+    if (!module.structures.contains(type.text))
+        throw Failure("Unknown structure: " + type.text, type.span);
+    expect("as");
+    const auto name = identifier();
+    expect("[");
+    expect("]");
     arrayDeclarations[name.text].push_back(name.span);
     auto& array = module.instanceArrays[name.text];
     if (!array.type.empty() && array.type != type.text)
@@ -636,15 +1068,21 @@ Json Parser::rangedUse(const std::string& path, size_t firstIndex) {
     array.source = name.span;
     c.result.symbols.push_back({name.text, "instance array", type.text, name.span});
     Json allocation;
-    if (accept("at")) { expect("("); allocation = allocationExpression(); expect(")"); }
+    if (accept("at")) {
+        expect("(");
+        allocation = allocationExpression();
+        expect(")");
+    }
     const auto aliasStart = position;
     const bool hasAlias = peek().text == "!alias";
-    if (hasAlias) alias(true, start); // Validate even an empty range.
+    if (hasAlias)
+        alias(true, start); // Validate even an empty range.
     const auto aliasEnd = position;
     const auto source = SourceSpan{begin.span.file, begin.span.begin, tokens.at(position - 1).span.end};
     Json items = Json::array();
     for (auto i = start; i < end; i += std::min(step, end - i)) {
-        if (++expandedValues > 100000) throw Failure("Expansion exceeds 100000 values", source);
+        if (++expandedValues > 100000)
+            throw Failure("Expansion exceeds 100000 values", source);
         const auto index = std::to_string(firstIndex + items.size());
         const auto itemPath = path + "/" + index;
         const auto instance = name.text + "_" + std::to_string(i);
@@ -656,8 +1094,11 @@ Json Parser::rangedUse(const std::string& path, size_t firstIndex) {
             position = aliasEnd;
         }
         if (!allocation.is_null()) {
-            if (!module.structures.contains(type.text)) throw Failure("Unknown structure: " + type.text, type.span);
-            item["start"] = {{"operation", "+"}, {"left", allocation},
+            if (!module.structures.contains(type.text))
+                throw Failure("Unknown structure: " + type.text, type.span);
+            item["start"] = {
+                {"operation", "+"},
+                {"left", allocation},
                 {"right", static_cast<uint64_t>(items.size()) * module.structures.at(type.text).slots},
                 {"source", spanJson(source)}};
         }
@@ -672,7 +1113,10 @@ Json Parser::localReference() {
     const auto contextSource = begin.span;
     const auto context = begin.text;
     std::string control;
-    if (context != "this" && accept("(")) { control = string(); expect(")"); }
+    if (context != "this" && accept("(")) {
+        control = string();
+        expect(")");
+    }
     expect(".");
     auto space = identifier();
     if (space.text != "property" && space.text != "variable")
@@ -683,14 +1127,21 @@ Json Parser::localReference() {
     auto nameSource = peek().span;
     auto name = peek().text.starts_with('"') ? string() : identifier().text;
     const char prefix = space.text == "property" ? '#' : '$';
-    if (!name.empty() && name.front() == prefix) name.erase(0, 1);
+    if (!name.empty() && name.front() == prefix)
+        name.erase(0, 1);
     if (!std::regex_match(name, std::regex("[A-Za-z_][A-Za-z_0-9]*")))
-        throw Failure("Local reference name must be an identifier with its optional matching prefix", nameSource);
+        throw Failure("Local reference name must be an identifier with its optional matching prefix",
+                      nameSource);
     begin.span.end = tokens.at(position - 1).span.end;
-    Json result = {{"__jx", "ref"}, {"local", space.text}, {"context", context},
-        {"member", name}, {"context_source", spanJson(contextSource)},
-        {"member_source", spanJson(nameSource)}, {"source", spanJson(begin.span)}};
-    if (!control.empty()) result["control"] = control;
+    Json result = {{"__jx", "ref"},
+                   {"local", space.text},
+                   {"context", context},
+                   {"member", name},
+                   {"context_source", spanJson(contextSource)},
+                   {"member_source", spanJson(nameSource)},
+                   {"source", spanJson(begin.span)}};
+    if (!control.empty())
+        result["control"] = control;
     return result;
 }
 Json Parser::reference() {
@@ -707,7 +1158,8 @@ Json Parser::reference() {
     Json range;
     if (accept("[")) {
         arrayReferences.emplace_back(instance.text, instance.span);
-        if (++indexDepth > 128) fail("Maximum reference index depth exceeded");
+        if (++indexDepth > 128)
+            fail("Maximum reference index depth exceeded");
         const auto source = peek().span;
         if (accept("!expandrange")) {
             expect("(");
@@ -718,38 +1170,56 @@ Json Parser::reference() {
             const auto maximum = integer();
             expect(")");
             if (minimum < 0 || maximum < minimum || maximum > 1000000)
-                throw Failure("!expandrange requires 0 <= minimum <= maximum <= 1000000 (maximum exclusive)", source);
+                throw Failure("!expandrange requires 0 <= minimum <= maximum <= 1000000 (maximum exclusive)",
+                              source);
             range = Json::array({minimum, maximum});
-        } else index = expression();
+        } else
+            index = expression();
         index = IntegerExpression(index, source).lower(true, true);
-        if (!index.is_number_integer()) requireVersion(3, "Runtime array selection", source);
+        if (!index.is_number_integer())
+            requireVersion(3, "Runtime array selection", source);
         --indexDepth;
         expect("]");
         if (index.is_number_integer() && range.is_null()) {
             instance.text += "_" + std::to_string(index.get<int64_t>());
             index = nullptr;
-        } else if (index.is_number_integer()) index = Json::array({std::to_string(index.get<int64_t>())});
+        } else if (index.is_number_integer())
+            index = Json::array({std::to_string(index.get<int64_t>())});
     }
     expect(".");
     auto member = identifier();
     bool present = false;
-    while (accept(".")) {
-        const auto segment = identifier();
-        if (segment.text == "present" && peek().text == ")") { present = true; break; }
-        requireVersion(5, "Nested field references", segment.span);
-        member.text += "." + segment.text;
-        member.span.end = segment.span.end;
+    while (peek().text == "." || peek().text == "[") {
+        if (accept("[")) {
+            requireVersion(6, "Structure array references", tokens[position - 1].span);
+            const auto source = peek().span;
+            auto parts = expression();
+            const auto index = IntegerExpression(parts, source).lower(true, true);
+            if (!index.is_number_integer() || index.get<int64_t>() < 0)
+                throw Failure("Structure array indices must be nonnegative compile-time integers", source);
+            member.text += "[" + std::to_string(index.get<int64_t>()) + "]";
+            member.span.end = expect("]").span.end;
+        } else {
+            expect(".");
+            const auto segment = identifier();
+            if (segment.text == "present" && peek().text == ")") {
+                present = true;
+                break;
+            }
+            requireVersion(5, "Nested field references", segment.span);
+            member.text += "." + segment.text;
+            member.span.end = segment.span.end;
+        }
     }
     auto end = expect(")");
     begin.span.end = end.span.end;
-    Json result = {{"__jx", "ref"},
-            {"instance", instance.text},
-            {"member", member.text},
-            {"member_source", spanJson(member.span)},
-            {"present", present},
-            {"source", spanJson(begin.span)}};
-    if (!index.is_null()) result["index"] = std::move(index);
-    if (!range.is_null()) result["range"] = std::move(range);
+    Json result = {{"__jx", "ref"},         {"instance", instance.text},
+                   {"member", member.text}, {"member_source", spanJson(member.span)},
+                   {"present", present},    {"source", spanJson(begin.span)}};
+    if (!index.is_null())
+        result["index"] = std::move(index);
+    if (!range.is_null())
+        result["range"] = std::move(range);
     return result;
 }
 Json Parser::slotMetadata() {
@@ -759,7 +1229,8 @@ Json Parser::slotMetadata() {
     auto end = expect(")");
     begin.span.end = end.span.end;
     if (field.contains("local"))
-        throw Failure(begin.text + " requires a structure field; local values have no collection slot", begin.span);
+        throw Failure(begin.text + " requires a structure field; local values have no collection slot",
+                      begin.span);
     if (field.contains("index"))
         throw Failure(begin.text + " requires a compile-time array index", begin.span);
     if (field.value("present", false))
@@ -779,13 +1250,16 @@ Json Parser::expression(int minimum, size_t depth) {
         parts.push_back(")");
     } else if (peek().text == "-" || peek().text == "not") {
         auto op = take().text;
-        if (op == "-" && !peek().text.empty() && std::isdigit(static_cast<unsigned char>(peek().text.front()))) {
+        if (op == "-" && !peek().text.empty() &&
+            std::isdigit(static_cast<unsigned char>(peek().text.front()))) {
             parts.push_back("-" + take().text);
         } else {
             parts.push_back("(");
-            if (op == "-") parts.push_back("0");
+            if (op == "-")
+                parts.push_back("0");
             parts.push_back(op);
-            for (auto& part : expression(6, depth + 1)) parts.push_back(part);
+            for (auto& part : expression(6, depth + 1))
+                parts.push_back(part);
             parts.push_back(")");
         }
     } else if (peek().text == "!indexof" || peek().text == "!collectionof")
@@ -796,11 +1270,17 @@ Json Parser::expression(int minimum, size_t depth) {
         parts.push_back(localReference());
     else if (peek().text == "!sizeof" || peek().text == "!offsetof")
         parts.push_back({{"__jx", "static"}, {"value", allocationExpression(3)}});
-    else {
-        auto token = take();
+    else if (transformParameter && peek().text == transformParameter->text) {
+        const auto parameter = take();
+        parts.push_back({{"__jx", "transform_parameter"}});
+        c.result.references.push_back({parameter.span, transformParameter->span});
+    } else {
+        auto token = constantToken();
         if (constants.contains(token.text)) {
-            if (parameterSources.contains(token.text)) c.result.references.push_back({token.span, parameterSources.at(token.text)});
-        else if (module.constants.contains(token.text)) c.result.references.push_back({token.span, module.constants.at(token.text).source});
+            if (parameterSources.contains(token.text))
+                c.result.references.push_back({token.span, parameterSources.at(token.text)});
+            else if (module.constants.contains(token.text))
+                c.result.references.push_back({token.span, module.constants.at(token.text).source});
             token.text = std::to_string(constants.at(token.text));
         }
         auto literal = Json::parse(token.text, nullptr, false);
@@ -862,14 +1342,17 @@ Json Parser::value(const std::string& path, size_t depth) {
         peek().text == "!expr" || peek().text == "!use" || peek().text == "!packgroup")
         module.directives.insert(path);
     Json result;
-    if (peek().text == "{" && path.empty()) discoverTemplates();
+    if (peek().text == "{" && path.empty())
+        discoverTemplates();
     if (accept("{")) {
         result = Json::object();
         while (!accept("}")) {
             if (peek().text == "!template") {
-                if (!path.empty()) fail("Control templates must be declared at the document root");
+                if (!path.empty())
+                    fail("Control templates must be declared at the document root");
                 position = templateEnds.at(position);
-                if (accept("}")) break;
+                if (accept("}"))
+                    break;
                 expect(",");
                 continue;
             }
@@ -880,7 +1363,8 @@ Json Parser::value(const std::string& path, size_t depth) {
                 throw Failure("Duplicate object key '" + key + "'", keySource);
             module.declarations[path + "/" + pointerKey(key)] = keySource;
             result[key] = value(path + "/" + pointerKey(key), depth + 1);
-            if (path.empty() && key == "namespace" && result[key].is_string()) currentNamespace = result[key].get<std::string>();
+            if (path.empty() && key == "namespace" && result[key].is_string())
+                currentNamespace = result[key].get<std::string>();
             if (accept("}"))
                 break;
             expect(",");
@@ -890,7 +1374,8 @@ Json Parser::value(const std::string& path, size_t depth) {
         while (!accept("]")) {
             if (peek().text == "!use" && tokens.at(position + 1).text == "in") {
                 auto items = rangedUse(path, result.size());
-                for (auto& item : items) result.push_back(std::move(item));
+                for (auto& item : items)
+                    result.push_back(std::move(item));
             } else if (accept("!for")) {
                 auto variable = identifier();
                 expect("in");
@@ -938,8 +1423,7 @@ Json Parser::value(const std::string& path, size_t depth) {
     else if (peek().text == "!sizeof" || peek().text == "!offsetof") {
         module.directives.insert(path);
         result = {{"__jx", "static"}, {"value", allocationExpression(3)}};
-    }
-    else if (accept("!expr")) {
+    } else if (accept("!expr")) {
         expect("(");
         auto pieces = expression();
         expect(")");
@@ -948,16 +1432,20 @@ Json Parser::value(const std::string& path, size_t depth) {
         auto name = instanceName();
         result = {{"__jx", "packgroup"}, {"name", name.text}, {"source", spanJson(name.span)}};
         if (accept("at")) {
-            expect("("); result["start"] = allocationExpression(); expect(")");
+            expect("(");
+            result["start"] = allocationExpression();
+            expect(")");
         }
         bool aggressive = false;
         while (peek().text == "!pack_aggressive" || peek().text == "!aggressive" || peek().text == "!alias") {
             const auto modifier = take();
             if (modifier.text == "!pack_aggressive" || modifier.text == "!aggressive") {
-                if (aggressive) throw Failure("Duplicate packing modifier", modifier.span);
+                if (aggressive)
+                    throw Failure("Duplicate packing modifier", modifier.span);
                 aggressive = true;
             } else if (modifier.text == "!alias") {
-                if (result.contains("alias")) throw Failure("Duplicate alias modifier", modifier.span);
+                if (result.contains("alias"))
+                    throw Failure("Duplicate alias modifier", modifier.span);
                 --position;
                 result["alias"] = alias();
             }
@@ -975,16 +1463,18 @@ Json Parser::value(const std::string& path, size_t depth) {
             result["start"] = allocationExpression();
             expect(")");
         }
-        if (peek().text == "!alias") result["alias"] = alias();
+        if (peek().text == "!alias")
+            result["alias"] = alias();
     } else if (peek().text.starts_with('"'))
         result = string();
-    else if (constants.contains(peek().text)) {
-        auto token = take();
-        if (parameterSources.contains(token.text)) c.result.references.push_back({token.span, parameterSources.at(token.text)});
-        else if (module.constants.contains(token.text)) c.result.references.push_back({token.span, module.constants.at(token.text).source});
+    else if (constants.contains(peek().text) || module.enumerations.contains(peek().text)) {
+        auto token = constantToken();
+        if (parameterSources.contains(token.text))
+            c.result.references.push_back({token.span, parameterSources.at(token.text)});
+        else if (module.constants.contains(token.text))
+            c.result.references.push_back({token.span, module.constants.at(token.text).source});
         result = constants.at(token.text);
-    }
-    else {
+    } else {
         auto t = take();
         if (t.text == "-") {
             if (peek().text.empty() || !std::isdigit(static_cast<unsigned char>(peek().text.front())))
@@ -1028,11 +1518,14 @@ void Parser::emitLayout() {
 }
 Module Parser::parse() {
     languageHeader();
+    expandDefinitions();
     while (peek().text.starts_with("!")) {
         if (peek().text == "!compiler")
             compilerOptions();
         else if (peek().text == "!emitlayout")
             emitLayout();
+        else if (accept("!using"))
+            usingAlias(false);
         else if (accept("!import")) {
             expect("{");
             std::vector<Token> names;
@@ -1057,8 +1550,16 @@ Module Parser::parse() {
                 throw Failure(e.what(), pathToken.span);
             }
             for (auto& name : names) {
-                if (module.structures.contains(name.text) || constants.contains(name.text))
+                if (module.structures.contains(name.text) || constants.contains(name.text) ||
+                    module.enumerations.contains(name.text) || module.builtinAliases.contains(name.text))
                     throw Failure("Duplicate import", name.span);
+                if (auto entry = imported.builtinAliases.find(name.text);
+                    entry != imported.builtinAliases.end() && entry->second.exported) {
+                    module.builtinAliases[name.text] = entry->second;
+                    module.builtinAliases[name.text].exported = false;
+                    c.result.references.push_back({name.span, entry->second.source});
+                    continue;
+                }
                 if (auto entry = imported.constants.find(name.text);
                     entry != imported.constants.end() && entry->second.exported) {
                     module.constants[name.text] = entry->second;
@@ -1067,9 +1568,18 @@ Module Parser::parse() {
                     c.result.references.push_back({name.span, entry->second.source});
                     continue;
                 }
+                if (auto entry = imported.enumerations.find(name.text);
+                    entry != imported.enumerations.end() && entry->second.exported) {
+                    module.enumerations[name.text] = entry->second;
+                    module.enumerations[name.text].exported = false;
+                    for (const auto& [member, data] : entry->second.members)
+                        constants[name.text + "." + member] = data.value;
+                    c.result.references.push_back({name.span, entry->second.source});
+                    continue;
+                }
                 auto found = imported.structures.find(name.text);
                 if (found == imported.structures.end() || !found->second.exported)
-                    throw Failure("Structure is not exported: " + name.text, name.span);
+                    throw Failure("Declaration is not exported: " + name.text, name.span);
                 if (module.structures.contains(name.text))
                     throw Failure("Duplicate import", name.span);
                 module.structures[name.text] = found->second;
@@ -1082,6 +1592,10 @@ Module Parser::parse() {
                 constant(exported);
             else if (exported && accept("structure"))
                 structure(true);
+            else if (exported && accept("using"))
+                usingAlias(true);
+            else if ((exported && accept("enum")) || accept("!enum"))
+                enumeration(exported);
             else {
                 expect("!structure");
                 structure(exported);
@@ -1091,7 +1605,8 @@ Module Parser::parse() {
     if (!peek().text.empty())
         module.document = value("");
     for (auto it = generatedTemplates.begin(); it != generatedTemplates.end(); ++it) {
-        if (module.document.contains(it.key())) throw Failure("Generated template name collides with a control: " + it.key(), {});
+        if (module.document.contains(it.key()))
+            throw Failure("Generated template name collides with a control: " + it.key(), {});
         module.document[it.key()] = it.value();
     }
     while (peek().text == "!emitlayout")
