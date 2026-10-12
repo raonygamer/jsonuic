@@ -628,3 +628,8 @@ consumer `source_property_name`. Cycles and invalid leaves are rejected.
 Explicit floats use typed consumer variables, while raw slot decoding stays
 int32. See the [language guide](docs/LanguageGuide.md#self-references-in-transforms-language-7)
 and [one-slot decoding example](docs/SlotBusDecoding.md).
+
+Generated views also use scope-aware reference CSE, expression fusion and shared
+calculation hoisting. These passes preserve layout and slot decoding, and retain
+one producer for repeated arithmetic. Use `!compiler optimize bindings disable;`
+for an unoptimized baseline. See [binding optimization](docs/LanguageGuide.md#generated-binding-optimization).

@@ -1,3 +1,4 @@
+#include "BindingOptimization.hpp"
 #include "Expression.hpp"
 #include "Internal.hpp"
 #include <algorithm>
@@ -76,6 +77,9 @@ public:
     std::map<std::string, Instance> instances;
     std::map<std::string, Instance> groupedInstances;
     std::map<std::string, std::string> groupOwners;
+    std::map<std::string, std::string> groupOwnerPointers;
+    GeneratedBindingTargets generatedBindings;
+    BindingSourceOwners bindingSourceOwners;
     std::map<std::string, Json> parentRelays;
     std::map<std::string, uint64_t> next;
     std::set<std::pair<std::string, uint64_t>> allocated;
@@ -138,6 +142,7 @@ public:
             if (groupOwners.contains(name))
                 throw Failure("Duplicate pack group '" + name + "'", span);
             groupOwners[name] = ownerPath;
+            groupOwnerPointers[name] = parentPath;
             Structure combined;
             combined.name = name;
             combined.source = span;
@@ -867,6 +872,7 @@ public:
                      i, *found, [&](const Field& field) { return exposed(i, field, presence); }, consumer),
                  target, i.owner);
             consumer["bindings"].back()["resolve_ancestor_scope"] = true;
+            bindingSourceOwners[{currentPath, target}] = groupOwnerPointers.at(i.group);
             return target;
         }
         if (found->kind == "ItemSlot")
@@ -1022,6 +1028,8 @@ public:
                 throw Failure("bindings must be an array", {});
             for (auto& binding : added["bindings"])
                 node["bindings"].push_back(binding);
+            for (const auto& binding : added["bindings"])
+                generatedBindings[path].insert(binding.at("target_property_name").get<std::string>());
         }
         if (added.contains("property_bag")) {
             if (!node.contains("property_bag"))
@@ -1098,6 +1106,8 @@ public:
             collect(it.value(), "/" + pointerKey(it.key()));
             lower(it.value(), "/" + pointerKey(it.key()));
         }
+        if (module.optimization.bindings)
+            optimizeBindings(module.document, generatedBindings, bindingSourceOwners);
         c.result.document = module.document;
         fingerprint(c.result.layout);
     }

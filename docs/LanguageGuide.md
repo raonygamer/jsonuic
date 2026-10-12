@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **7**, compiler **0.1.0-alpha.23**. The compiler produces ordinary
+Language version **7**, compiler **0.1.0-alpha.24**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -418,7 +418,35 @@ instances. Source metadata supports declaration navigation, references and
 diagnostics through imports and unsaved documents. Those are source tools;
 runtime server transactions remain outside the compiler.
 
-`!compiler optimize disable/max` or `!compiler optimize fold/constexpr
-enable/disable` configures optional integer optimizations before the document.
+`!compiler optimize disable/max` or `!compiler optimize fold/constexpr/bindings
+enable/disable` configures optional optimizations before the document.
 Required type bounds, constants, repetition and allocation always evaluate.
 These settings do not change packing or native float/string/comparison rules.
+
+### Generated binding optimization
+
+The `bindings` pass is enabled by default. Disable it independently with
+`!compiler optimize bindings disable;` to compare emitted code and behavior.
+It applies only to compiler-generated views:
+
+- Common subexpression elimination (CSE) reuses identical reference imports
+  within one control, including an existing output property when it already
+  supplies the same value. Source identity, scope flags and conditions must match.
+- Binding fusion embeds references into the final `source_property_name` when
+  all runtime properties come from the same source context. A consumer-local
+  property or a different source scope prevents fusion. Typed literal properties
+  move to consumer construction variables so a named source bag cannot hide them.
+- Repeated arithmetic retains one calculation producer rather than duplicating
+  its work through inlining. Identical calculations shared by distinct controls
+  can be hoisted to their statically proven pack-group owner. Typed literal
+  variables move with them; consumer-local or unresolved dependencies cannot move.
+
+These passes add no controls, do not rewrite authored bindings and do not change
+physical slot readers, packing, layout artifacts or compatibility hashes. CSE
+matches generated reads and complete view expressions; it does not reassociate
+arithmetic or factor arbitrary native expression subtrees. Native delimiter
+separators and integer/float distinctions remain intact.
+
+On the Forge screen analyzed for this implementation, the pass reduced the
+authored generated-document binding count from 1455 to 1252, with the same
+layout artifacts. This measures emitted definitions, not live bindings or FPS.

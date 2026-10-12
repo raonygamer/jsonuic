@@ -459,14 +459,17 @@ void Parser::compilerOptions() {
         const bool enabled = option.text == "max";
         module.optimization.fold = enabled;
         module.optimization.constexprExpressions = enabled;
-    } else if (option.text == "fold" || option.text == "constexpr") {
+        module.optimization.bindings = enabled;
+    } else if (option.text == "fold" || option.text == "constexpr" || option.text == "bindings") {
         auto setting = identifier();
         if (setting.text != "enable" && setting.text != "disable")
             throw Failure("Expected enable or disable", setting.span);
         if (option.text == "fold")
             module.optimization.fold = setting.text == "enable";
-        else
+        else if (option.text == "constexpr")
             module.optimization.constexprExpressions = setting.text == "enable";
+        else
+            module.optimization.bindings = setting.text == "enable";
     } else
         throw Failure("Unknown compiler optimization option '" + option.text + "'", option.span);
     accept(";");

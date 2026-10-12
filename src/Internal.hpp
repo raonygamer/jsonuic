@@ -60,7 +60,7 @@ struct Constant {
     bool exported;
 };
 struct Optimization {
-    bool fold = true, constexprExpressions = true;
+    bool fold = true, constexprExpressions = true, bindings = true;
 };
 struct BuiltinAlias {
     std::string target;
