@@ -1,0 +1,23 @@
+!language latest;
+
+!structure Packet {
+    Enabled: Boolean;
+    Kind: Radix<16>;
+    Value: Radix<128>;
+};
+
+{
+    "namespace": "slot_decoding",
+    "main": {
+        "type": "panel",
+        "controls": [
+            !use Packet as packet;
+            {
+                "value": {
+                    "type": "label",
+                    "text": !ref(packet.Value)
+                }
+            }
+        ]
+    }
+}

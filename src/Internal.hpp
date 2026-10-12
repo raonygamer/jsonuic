@@ -32,6 +32,7 @@ struct Field {
     bool explicitCollection = false;
     Json enumInfo;
     Json transform;
+    std::vector<std::pair<SourceSpan, std::string>> transformReferences;
 };
 struct Structure {
     std::string name, collection = "container_items";
@@ -41,6 +42,7 @@ struct Structure {
     bool explicitCollection = false;
     std::map<std::string, std::pair<std::string, SourceSpan>> nestedTypes;
     std::map<std::string, int64_t> arrays;
+    std::map<std::string, SourceSpan> arraySources;
     uint64_t slots = 0;
 };
 struct LayoutSelection {

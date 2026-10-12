@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **6**, compiler **0.1.0-alpha.21**. The compiler produces ordinary
+Language version **7**, compiler **0.1.0-alpha.22**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -8,9 +8,9 @@ generated output outside source packs loaded by the editor.
 ## Language version declaration
 
 Every source file, including imported declaration-only modules, must begin with
-`!language N;`. Comments and whitespace may precede it. `N` can be a literal integer from **1 through 6**, or **`latest`**;
+`!language N;`. Comments and whitespace may precede it. `N` can be a literal integer from **1 through 7**, or **`latest`**;
 the semicolon is required. `!language latest;` selects the compiler's highest
-supported version (currently 6), including future versions after upgrades. Numeric
+supported version (currently 7), including future versions after upgrades. Numeric
 declarations stay pinned. Metadata records the resolved numeric version. There is
 no implicit latest version. Missing, repeated, misplaced and unsupported versions are errors.
 Ordinary native `.json` files loaded directly by the editor do not use this header.
@@ -32,6 +32,7 @@ Each feature requires its introduction version or newer:
 | 4 | `ancestor` and `sibling` references |
 | 5 | Nested structures/field paths and arithmetic, parentheses or `!expr` in type parameters |
 | 6 | Enums, Boolean, fixed structure arrays, inline transforms, token macros and aliases |
+| 7 | Lexical structure self references in transforms, including nested/indexed leaves |
 
 Builtin types use PascalCase: `Radix`, `Boolean`, `Array`, `ItemSlot` and `Integer`.
 `Radix<B>` has a zero origin and B possible values. The old lowercase/two-bound
@@ -142,11 +143,47 @@ A numeric field's `!transform` changes its **read value**, while scripting still
 writes the untransformed stored number. Use the lambda form shown above or the
 short forms `!transform(+N)`, `(-N)`, `(*N)` and `(/N)`. Operands may contain
 constant arithmetic. The transformation is inserted directly into the consumer
-binding's `source_property_name`, with no helper controls/bindings. Floating
-literals are hoisted to the same consumer's property bag. A transform cannot
-reference other fields/controls or apply to an entire structure, array or ItemSlot.
+binding's `source_property_name`, with no helper controls/bindings. Explicit floating
+literals become typed JSON `$variables` on the consumer, so they remain floats
+even when the binding reads another control's property bag. A transform cannot
+reference arbitrary native controls or apply to an entire structure, array or ItemSlot.
 Nested fields preserve their transformations. Slot metadata and `.present`
 continue to describe storage rather than transformed values.
+
+### Self references in transforms (language 7)
+
+```jsonui
+!structure Box {
+    other: Radix<4> !transform(+1);
+    value: Radix<16> !transform(X -> !expr(X * this.other));
+};
+
+!structure Inventory {
+    boxes: Array<Box, 2>;
+    selected: Radix<16> !transform(X -> !expr(X + this.boxes[1].value));
+};
+```
+
+`this` means the structure that declared the transform. A `Box` embedded in
+`Inventory.boxes[1]` reads that same box's `other`, never another array element
+or the parent. Dotted paths and nested arrays accept compile-time integer
+indices/constants. Fields may be declared later in the same structure.
+
+The lambda parameter reads its own **raw** stored number; a `this` leaf reads
+that leaf's **transformed** value, recursively inlined in the consumer's single
+`source_property_name`. In this example, raw `other = 2` and `value = 5` produce
+`5 * (2 + 1) = 15`. Same-slot dependencies use the existing reader. Dependencies
+in different slots use raw relays on the existing instance control; pack groups
+already expose the raw leaves. No intermediate transformation binding is emitted.
+
+Keep `!expr(...)` around a lambda body. Whole structures/arrays, ItemSlot,
+missing fields, dynamic indices, direct self-reference and indirect cycles are
+errors. Use the lambda parameter to refer to the field being transformed.
+Dependency depth is bounded to 128; expanded source expressions to 131072 bytes.
+Explicit float operands such as `/ 2.0` retain float32 semantics; the underlying
+slot reconstruction and raw Radix decoding remain signed integer arithmetic.
+See [one-slot decoding](SlotBusDecoding.md) for the actual bus expression and
+integer comparison precautions.
 
 `#definition NAME tokens` defines a line-based token macro after `!language`.
 Uses expand after the definition and only as whole tokens; strings and comments

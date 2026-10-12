@@ -170,6 +170,8 @@ public:
                         throw Failure("Pack group members must use collection scope and the same collection",
                                       f.source);
                     f.name = instanceName + "__" + f.name;
+                    f.transform = nullptr;
+                    f.transformReferences.clear();
                     if (!fieldNames.insert(f.name).second)
                         throw Failure("Ambiguous generated field name", f.source);
                     combined.fields.push_back(f);
@@ -354,6 +356,10 @@ public:
         const auto minimum = f.min == -2147483648LL ? "#jx_int_min" : std::to_string(f.min);
         if (f.radix == 1)
             return "(" + minimum + " + 0)";
+        if (f.radix == 2 && f.multiplier == 1)
+            // Integer comparisons convert operands to float32 in native JSONUI.
+            // Compare the small integer remainder, never adjacent large payloads.
+            return "(1 - (" + payload + " - (" + payload + " / 2) * 2 = 0) * 1 + " + minimum + ")";
         if (f.radix == SlotCapacity)
             return "(" + payload + " + " + minimum + ")";
         if (f.radix > (uint64_t{1} << 31)) {
@@ -389,19 +395,36 @@ public:
                      " + " + std::to_string(remainder) + " < 0) * 1";
         return "((" + digit + ") + ((" + digit + ") < 0) * " + radix + " + " + minimum + ")";
     }
-    std::string fieldTransform(const Field& f, const std::string& decoded, Json& reader) {
+    std::string fieldTransform(const Instance& instance, const Field& f,
+                               const std::function<std::string(const Field&)>& raw, Json& reader,
+                               size_t depth = 0) {
+        if (depth > 128)
+            throw Failure("Maximum transform dependency depth exceeded", f.source);
+        const auto decoded = raw(f);
         if (!f.transform.is_array())
             return decoded;
         std::string result = "(";
         for (const auto& piece : f.transform) {
-            if (piece.is_object())
-                result += decoded;
-            else {
+            if (piece.is_object()) {
+                if (piece.value("__jx", "") == "transform_parameter")
+                    result += decoded;
+                else {
+                    const auto name = piece.at("member").get<std::string>();
+                    const auto found =
+                        std::find_if(instance.structure.fields.begin(), instance.structure.fields.end(),
+                                     [&](const Field& field) { return field.name == name; });
+                    if (found == instance.structure.fields.end())
+                        throw Failure("Unknown transform field '" + name + "'", f.source);
+                    result += fieldTransform(instance, *found, raw, reader, depth + 1);
+                }
+            } else {
                 const auto token = piece.get<std::string>();
                 const auto literal = Json::parse(token, nullptr, false);
                 if (literal.is_number_float() || literal.is_string() || literal.is_boolean()) {
-                    const auto property = "#jx_transform_" + std::to_string(bindingId++);
-                    reader["property_bag"][property] = literal;
+                    // The expression reads another control's property bag. A typed
+                    // definition variable retains the literal in the consumer scope.
+                    const auto property = "$jx_transform_" + std::to_string(bindingId++);
+                    reader[property] = literal;
                     result += property;
                 } else {
                     if (literal.is_number_integer() &&
@@ -413,8 +436,42 @@ public:
                 }
             }
             result += " ";
+            if (result.size() > 131072)
+                throw Failure("Expanded transform expression exceeds 131072 bytes", f.source);
         }
         return nativeExpression(result + ")");
+    }
+    std::set<std::string> transformDependencies(const Instance& instance, const Field& field) const {
+        std::set<std::string> dependencies;
+        std::function<void(const Field&)> visit = [&](const Field& leaf) {
+            if (!dependencies.insert(leaf.name).second)
+                return;
+            if (leaf.transform.is_array())
+                for (const auto& piece : leaf.transform)
+                    if (piece.is_object() && piece.value("__jx", "") == "transform_self") {
+                        const auto name = piece.at("member").get<std::string>();
+                        const auto found =
+                            std::find_if(instance.structure.fields.begin(), instance.structure.fields.end(),
+                                         [&](const Field& f) { return f.name == name; });
+                        if (found == instance.structure.fields.end())
+                            throw Failure("Unknown transform field '" + name + "'", leaf.source);
+                        visit(*found);
+                    }
+        };
+        visit(field);
+        return dependencies;
+    }
+    bool transformCrossesSlots(const Instance& instance, const Field& field) const {
+        if (!field.transform.is_array() ||
+            std::none_of(field.transform.begin(), field.transform.end(), [](const Json& piece) {
+                return piece.is_object() && piece.value("__jx", "") == "transform_self";
+            }))
+            return false;
+        const auto dependencies = transformDependencies(instance, field);
+        for (const auto& leaf : instance.structure.fields)
+            if (dependencies.contains(leaf.name) && leaf.slot != field.slot)
+                return true;
+        return false;
     }
     Json generate(const Instance& i, const std::string& path) {
         Json control = {{"type", "collection_panel"},
@@ -479,6 +536,18 @@ public:
         }
         for (auto& [slot, reader] : readers)
             control["controls"].push_back({{"__jx_" + i.name + "_slot_" + std::to_string(slot), reader}});
+        // Cross-slot transforms need one native source control exposing their raw leaves.
+        // These are transport relays; the transform itself remains one consumer expression.
+        std::set<std::string> relayed;
+        for (const auto& field : i.structure.fields)
+            if (field.kind == "radix" && transformCrossesSlots(i, field)) {
+                const auto dependencies = transformDependencies(i, field);
+                relayed.insert(dependencies.begin(), dependencies.end());
+            }
+        for (const auto& field : i.structure.fields)
+            if (relayed.contains(field.name))
+                view(control, "#" + nativeMember(field.name), "#" + nativeMember(field.name),
+                     readerName(i, field));
         return control;
     }
     std::pair<const Instance*, const Field*> resolveReference(const Json& r) {
@@ -793,7 +862,10 @@ public:
                     span);
             auto target =
                 requestedTarget.empty() ? "#jx_ref_" + std::to_string(bindingId++) : requestedTarget;
-            view(consumer, fieldTransform(*found, exposed(i, *found, presence), consumer), target, i.owner);
+            view(consumer,
+                 fieldTransform(
+                     i, *found, [&](const Field& field) { return exposed(i, field, presence); }, consumer),
+                 target, i.owner);
             consumer["bindings"].back()["resolve_ancestor_scope"] = true;
             return target;
         }
@@ -806,8 +878,10 @@ public:
             return target;
         }
         auto target = requestedTarget.empty() ? "#jx_ref_" + std::to_string(bindingId++) : requestedTarget;
-        view(consumer, fieldTransform(*found, "#" + nativeMember(found->name), consumer), target,
-             readerName(i, *found));
+        view(consumer,
+             fieldTransform(
+                 i, *found, [](const Field& field) { return "#" + nativeMember(field.name); }, consumer),
+             target, transformCrossesSlots(i, *found) ? i.name : readerName(i, *found));
         return target;
     }
     void lowerValue(Json& v, Json& added, const std::string& path, const std::string& property = {},

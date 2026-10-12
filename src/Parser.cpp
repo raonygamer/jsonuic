@@ -38,6 +38,8 @@ private:
     std::vector<std::pair<std::string, SourceSpan>> arrayReferences;
     size_t indexDepth = 0;
     std::optional<Token> transformParameter;
+    bool transformActive = false;
+    std::vector<std::pair<SourceSpan, std::string>> transformReferences;
     void languageHeader();
     void expandDefinitions();
     void usingAlias(bool exported);
@@ -78,6 +80,8 @@ private:
     std::vector<Field> fieldType(const std::string& name, const SourceSpan& source, Structure& owner,
                                  size_t depth = 0);
     void structure(bool exported);
+    Json transformSelf();
+    void validateTransforms(const Structure& structure);
     void constant(bool exported);
     void enumeration(bool exported);
     void compilerOptions();
@@ -565,22 +569,36 @@ std::vector<Field> Parser::fieldType(const std::string& name, const SourceSpan& 
         const auto prefix = name + "[0]";
         const auto nested = owner.nestedTypes;
         const auto arrays = owner.arrays;
+        const auto arraySources = owner.arraySources;
         std::vector<Field> result;
         result.reserve(elements.size() * static_cast<size_t>(count));
         for (int64_t i = 0; i < count; ++i) {
             const auto element = name + "[" + std::to_string(i) + "]";
             for (auto leaf : elements) {
                 leaf.name.replace(0, prefix.size(), element);
+                if (leaf.transform.is_array())
+                    for (auto& piece : leaf.transform)
+                        if (piece.is_object() && piece.value("__jx", "") == "transform_self") {
+                            auto path = piece.at("member").get<std::string>();
+                            if (path.starts_with(prefix + ".") || path.starts_with(prefix + "["))
+                                path.replace(0, prefix.size(), element);
+                            piece["member"] = path;
+                        }
+                leaf.transformReferences.clear();
                 result.push_back(std::move(leaf));
             }
             for (const auto& [path, info] : nested)
                 if (path == prefix || path.starts_with(prefix + ".") || path.starts_with(prefix + "["))
                     owner.nestedTypes[element + path.substr(prefix.size())] = info;
+            for (const auto& [path, info] : arraySources)
+                if (path == prefix || path.starts_with(prefix + ".") || path.starts_with(prefix + "["))
+                    owner.arraySources[element + path.substr(prefix.size())] = info;
             for (const auto& [path, info] : arrays)
                 if (path == prefix || path.starts_with(prefix + ".") || path.starts_with(prefix + "["))
                     owner.arrays[element + path.substr(prefix.size())] = info;
         }
         owner.arrays[name] = count;
+        owner.arraySources[name] = source;
         c.result.symbols.push_back(
             {owner.name + "." + name, "field", "Array; " + std::to_string(count) + " elements", source});
         return result;
@@ -622,9 +640,16 @@ std::vector<Field> Parser::fieldType(const std::string& name, const SourceSpan& 
             owner.nestedTypes[name + "." + path] = info;
         for (const auto& [path, info] : nested.arrays)
             owner.arrays[name + "." + path] = info;
+        for (const auto& [path, info] : nested.arraySources)
+            owner.arraySources[name + "." + path] = info;
         auto leaves = nested.fields;
         for (auto& leaf : leaves) {
             leaf.name = name + "." + leaf.name;
+            if (leaf.transform.is_array())
+                for (auto& piece : leaf.transform)
+                    if (piece.is_object() && piece.value("__jx", "") == "transform_self")
+                        piece["member"] = name + "." + piece.at("member").get<std::string>();
+            leaf.transformReferences.clear();
             if (std::count(leaf.name.begin(), leaf.name.end(), '.') > 128)
                 throw Failure("Maximum nested structure depth exceeded", source);
         }
@@ -644,6 +669,7 @@ void Parser::structure(bool exported) {
         name.text == "Array" || name.text == "Integer" || name.text == "ItemSlot")
         throw Failure("Reserved type name", name.span);
     expect("{");
+    std::map<std::string, size_t> fieldSymbols;
     std::set<std::string> memberNames;
     while (!accept("}")) {
         auto member = identifier();
@@ -654,6 +680,17 @@ void Parser::structure(bool exported) {
         f.source = member.span;
         expect(":");
         auto leaves = fieldType(f.name, f.source, s);
+        auto publish = [&](const std::string& path, const std::string& detail, const SourceSpan& source) {
+            if (!fieldSymbols.contains(path)) {
+                fieldSymbols[path] = c.result.symbols.size();
+                c.result.symbols.push_back({s.name + "." + path, "field", detail, source});
+            }
+        };
+        for (const auto& [path, info] : s.nestedTypes)
+            publish(path, info.first + "; embedded structure", info.second);
+        for (const auto& leaf : leaves)
+            publish(leaf.name, leaf.kind == "radix" ? "Radix<" + std::to_string(leaf.radix) + ">" : leaf.kind,
+                    leaf.source);
         std::set<std::string> modifiers;
         while (accept(",")) {
             auto modifier = identifier();
@@ -676,6 +713,8 @@ void Parser::structure(bool exported) {
             if (leaves.size() != 1 || leaves.front().name != f.name || leaves.front().kind != "radix")
                 throw Failure("!transform requires a numeric leaf field", f.source);
             expect("(");
+            transformActive = true;
+            transformReferences.clear();
             if (peek().text == "+" || peek().text == "-" || peek().text == "*" || peek().text == "/") {
                 const auto operation = take();
                 leaves.front().transform =
@@ -698,9 +737,13 @@ void Parser::structure(bool exported) {
                 expect(")");
                 expect(")");
             }
+            transformActive = false;
+            leaves.front().transformReferences = std::move(transformReferences);
             for (const auto& token : leaves.front().transform)
-                if (token.is_object() && token.value("__jx", "") != "transform_parameter")
-                    throw Failure("!transform accepts its value parameter, constants and literals; external "
+                if (token.is_object() && token.value("__jx", "") != "transform_parameter" &&
+                    token.value("__jx", "") != "transform_self")
+                    throw Failure("!transform accepts its value parameter, this fields, constants and "
+                                  "literals; external "
                                   "references are not supported",
                                   f.source);
         }
@@ -738,25 +781,105 @@ void Parser::structure(bool exported) {
             s.aggressive = modifier.text == "!pack_aggressive" || modifier.text == "!aggressive";
     }
     accept(";");
+    validateTransforms(s);
     pack(s);
     if (module.structures.contains(s.name) || constants.contains(s.name) ||
         module.enumerations.contains(s.name))
         throw Failure("Duplicate structure '" + s.name + "'", s.source);
     c.result.symbols.push_back({s.name, "structure", std::to_string(s.slots) + " slots", s.source});
-    for (const auto& [path, info] : s.nestedTypes)
-        c.result.symbols.push_back(
-            {s.name + "." + path, "field", info.first + "; embedded structure", info.second});
     for (auto& f : s.fields)
-        c.result.symbols.push_back(
-            {s.name + "." + f.name, "field",
-             (f.enumInfo.is_object() ? f.enumInfo["name"].get<std::string>() + "; " : "") +
-                 (f.kind == "radix"
-                      ? "Radix<" + std::to_string(f.radix) + ">; values 0.." + std::to_string(f.max)
-                      : f.kind) +
-                 "; collection " + f.collection + "; scope " + f.scope + "; condition " + f.condition +
-                 "; slot offset " + std::to_string(f.slot) + "; multiplier " + std::to_string(f.multiplier),
-             f.source});
+        c.result.symbols[fieldSymbols.at(f.name)] = {
+            s.name + "." + f.name, "field",
+            (f.enumInfo.is_object() ? f.enumInfo["name"].get<std::string>() + "; " : "") +
+                (f.kind == "radix"
+                     ? "Radix<" + std::to_string(f.radix) + ">; values 0.." + std::to_string(f.max)
+                     : f.kind) +
+                "; collection " + f.collection + "; scope " + f.scope + "; condition " + f.condition +
+                "; slot offset " + std::to_string(f.slot) + "; multiplier " + std::to_string(f.multiplier),
+            f.source};
     module.structures[s.name] = std::move(s);
+}
+Json Parser::transformSelf() {
+    const auto context = expect("this");
+    requireVersion(7, "Structure self references in transforms", context.span);
+    c.result.symbols.push_back(
+        {"this", "transform self", "Current lexical structure instance", context.span});
+    expect(".");
+    std::string path;
+    for (;;) {
+        const auto member = identifier();
+        if (!path.empty())
+            path += ".";
+        path += member.text;
+        transformReferences.emplace_back(member.span, path);
+        while (accept("[")) {
+            const auto source = peek().span;
+            const auto parts = expression();
+            const auto index = IntegerExpression(parts, source).lower(true, true);
+            if (!index.is_number_integer() || index.get<int64_t>() < 0)
+                throw Failure("Transform structure array indices must be nonnegative compile-time integers",
+                              source);
+            path += "[" + std::to_string(index.get<int64_t>()) + "]";
+            expect("]");
+        }
+        if (!accept("."))
+            break;
+    }
+    return {{"__jx", "transform_self"}, {"member", path}};
+}
+void Parser::validateTransforms(const Structure& structure) {
+    std::map<std::string, const Field*> fields;
+    for (const auto& field : structure.fields)
+        fields[field.name] = &field;
+    for (const auto& field : structure.fields) {
+        for (const auto& [source, path] : field.transformReferences) {
+            if (fields.contains(path))
+                c.result.references.push_back({source, fields.at(path)->source});
+            else if (structure.nestedTypes.contains(path))
+                c.result.references.push_back({source, structure.nestedTypes.at(path).second});
+            else if (structure.arraySources.contains(path))
+                c.result.references.push_back({source, structure.arraySources.at(path)});
+        }
+        if (!field.transform.is_array())
+            continue;
+        for (const auto& piece : field.transform) {
+            if (!piece.is_object() || piece.value("__jx", "") != "transform_self")
+                continue;
+            const auto path = piece.at("member").get<std::string>();
+            auto source = field.source;
+            for (const auto& [span, used] : field.transformReferences)
+                if (path == used || path.starts_with(used + "["))
+                    source = span;
+            if (!fields.contains(path))
+                throw Failure("Unknown numeric transform field 'this." + path + "'", source);
+            if (fields.at(path)->kind != "radix")
+                throw Failure("Transform self reference requires a numeric leaf: this." + path, source);
+        }
+    }
+    std::map<std::string, int> states;
+    std::map<std::string, size_t> depths;
+    std::function<size_t(const Field&, size_t)> visit = [&](const Field& field,
+                                                            size_t activeDepth) -> size_t {
+        if (activeDepth > 128)
+            throw Failure("Maximum transform dependency depth exceeded", field.source);
+        if (states[field.name] == 1)
+            throw Failure("Circular transform dependency at '" + field.name + "'", field.source);
+        if (states[field.name] == 2)
+            return depths.at(field.name);
+        states[field.name] = 1;
+        size_t depth = 0;
+        if (field.transform.is_array())
+            for (const auto& piece : field.transform)
+                if (piece.is_object() && piece.value("__jx", "") == "transform_self")
+                    depth = std::max(
+                        depth, 1 + visit(*fields.at(piece.at("member").get<std::string>()), activeDepth + 1));
+        if (depth > 128)
+            throw Failure("Maximum transform dependency depth exceeded", field.source);
+        states[field.name] = 2;
+        return depths[field.name] = depth;
+    };
+    for (const auto& field : structure.fields)
+        visit(field, 0);
 }
 int64_t Parser::typeInteger() {
     const auto source = peek().span;
@@ -1270,6 +1393,8 @@ Json Parser::expression(int minimum, size_t depth) {
         parts.push_back(localReference());
     else if (peek().text == "!sizeof" || peek().text == "!offsetof")
         parts.push_back({{"__jx", "static"}, {"value", allocationExpression(3)}});
+    else if (transformActive && peek().text == "this")
+        parts.push_back(transformSelf());
     else if (transformParameter && peek().text == transformParameter->text) {
         const auto parameter = take();
         parts.push_back({{"__jx", "transform_parameter"}});

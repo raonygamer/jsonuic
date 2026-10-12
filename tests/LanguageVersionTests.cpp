@@ -36,7 +36,7 @@ int main() {
         }
         for (const auto& body : {"", "{}", "!structure Data { x: ItemSlot; }", "// comment\n{}"})
             error(compiler.compileText("missing", body), "Missing language version");
-        for (const auto& header : {"!language 0;", "!language 7;", "!language 999999999999999999999999999999;"})
+        for (const auto& header : {"!language 0;", "!language 8;", "!language 999999999999999999999999999999;"})
             error(compiler.compileText("invalid", std::string(header) + "{}"), "Unsupported language version");
         for (const auto& header : {"!language -1;", "!language 1.0;", "!language 1e0;", "!language VERSION;", "!language \"5\";", "!language \"latest\";", "!language Latest;"})
             error(compiler.compileText("invalid", std::string(header) + "{}"), "integer version literal");
@@ -63,7 +63,8 @@ int main() {
             {5, "!const N = 8; !structure D { n: Radix<(N * 2 - 1) + 1>; } {}"},
             {5, "!structure D { n: Radix<((15)) + 1>; } {}"},
             {5, "!structure D { n: Radix<!expr(16)>; } {}"},
-            {6, "!enum State : Radix<3> { Idle; Running; Done; } !structure D { state: State; } {}"}
+            {6, "!enum State : Radix<3> { Idle; Running; Done; } !structure D { state: State; } {}"},
+            {7, "!structure D { a: Radix<2>; b: Radix<2> !transform(X -> !expr(X * this.a)); } {}"}
         };
         for (const auto& feature : features) {
             for (int version = 1; version <= LanguageVersion; ++version) {

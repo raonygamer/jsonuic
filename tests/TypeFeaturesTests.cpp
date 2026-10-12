@@ -68,14 +68,98 @@ int main() {
 !structure B { value: Radix<256> !transform(/200.0); }
 {"root":{"controls":[!use A as a; !use B as b; {"value":{"text":!ref(a.value),"alpha":!ref(b.value)}}]}}
 )");
-        const auto& constantsBag = separateConstants.document["root"]["controls"][2]["value"]["property_bag"];
-        check(constantsBag.size() == 2 && constantsBag.begin().value() != (++constantsBag.begin()).value(),
-              "Same-named fields with different transforms do not share consumer literal properties");
+        const auto& constantsControl = separateConstants.document["root"]["controls"][2]["value"];
+        std::vector<Json> literals;
+        for (const auto& [name, value] : constantsControl.items())
+            if (name.starts_with("$jx_transform_"))
+                literals.push_back(value);
+        check(literals.size() == 2 && literals[0].is_number_float() && literals[1].is_number_float() &&
+                  literals[0] != literals[1],
+              "Same-named fields keep distinct typed consumer variables");
         auto grouped = compile(R"(!structure D { n: Radix<16> !transform(*2); }
 {"root":{"controls":[!packgroup bus [!use D as data]; {"v":{"text":!ref(data.n)}}]}})");
         check(grouped.document["root"]["controls"].back()["v"]["bindings"].size() == 1,
               "Group transforms do not add helper bindings");
 
+        const auto sameSlot = compile(R"(
+!structure Box { other: Radix<1>; value: Radix<16> !transform(X -> !expr(X * this.other)); }
+{"root":{"controls":[!use Box as box; {"value":{"text":!ref(box.value)}}]}}
+)");
+        const auto& sameConsumer = sameSlot.document["root"]["controls"][1]["value"];
+        check(sameConsumer["bindings"].size() == 1 &&
+                  sameConsumer["bindings"][0]["source_property_name"].get<std::string>().find("#other") !=
+                      std::string::npos,
+              "Self fields inline into the existing consumer expression");
+        check(!sameSlot.document["root"]["controls"][0]["box"].contains("bindings"),
+              "Same-slot self fields need no transport relays");
+        const auto nestedSelf = compile(R"(
+!const INDEX = 1;
+!structure Box { value: Radix<16> !transform(X -> !expr(X * this.other)); other: Radix<4> !transform(+1); }
+!structure Pair { a: Box; b: Box; boxes: Array<Box,2>; value: Radix<16> !transform(X -> !expr(X + this.a.value + this.boxes[INDEX].value)); }
+{"root":{"controls":[!packgroup bus [!use Pair as p]; {"value":{"text":!ref(p.value),"alpha":!ref(p.boxes[1].value)}}]}}
+!emitlayout(root) to "layout.json";
+)");
+        const auto& nestedBindings = nestedSelf.document["root"]["controls"].back()["value"]["bindings"];
+        check(nestedBindings.size() == 2 &&
+                  nestedBindings[1]["source_property_name"].get<std::string>().find("boxes_open_1_close_") !=
+                      std::string::npos &&
+                  nestedBindings[1]["source_property_name"].get<std::string>().find("boxes_open_0_close_") ==
+                      std::string::npos,
+              "Embedding and array replication rebase lexical this fields");
+        check(nestedSelf.artifacts[0].content["structures"]["Pair"]["fields"]["boxes[1].value"]["transform"]
+                                             [2]["member"] == "boxes[1].other",
+              "Layout preserves rebased self paths without authored source locations");
+        const auto acrossSlots = compile(R"(
+!structure Data { wide: Radix<2147483648>; value: Radix<16> !transform(X -> !expr(X * this.wide)); }
+{"root":{"controls":[!use Data as data; {"value":{"text":!ref(data.value)}}]}}
+)");
+        const auto& crossData = acrossSlots.document["root"]["controls"][0]["data"];
+        check(crossData["controls"].size() == 2 && crossData["bindings"].size() == 2,
+              "Cross-slot self transform shares raw leaves at its instance control");
+        const auto& crossConsumer = acrossSlots.document["root"]["controls"][1]["value"];
+        check(crossConsumer["bindings"].size() == 1 &&
+                  crossConsumer["bindings"][0]["source_control_name"] == "data",
+              "Cross-slot transform still needs only one consumer expression");
+        for (const auto& invalid :
+             {"!structure D { n: Radix<4> !transform(X -> (X * this.n)); }",
+              "!structure D { n: Radix<4> !transform(X -> !expr(X * this.n)); }",
+              "!structure D { a: Radix<4> !transform(X -> !expr(this.b)); b: Radix<4> !transform(X -> "
+              "!expr(this.a)); }",
+              "!structure D { a: Radix<4> !transform(X -> !expr(this.missing)); }",
+              "!structure I { n: Radix<4>; } !structure D { i: I; a: Radix<4> !transform(X -> "
+              "!expr(this.i)); }",
+              "!structure D { item: ItemSlot; a: Radix<4> !transform(X -> !expr(this.item)); }",
+              "!structure D { values: Array<Boolean,2>; a: Radix<4> !transform(X -> !expr(this.values[2])); "
+              "}"})
+            check(!Compiler{}.compileText("invalid-self", "!language latest; " + std::string(invalid)).ok(),
+                  "Invalid, cyclic or nonnumeric self reference is rejected");
+        check(!Compiler{}
+                   .compileText("old-self", "!language 6; !structure D { a: Radix<4>; b: Radix<4> "
+                                            "!transform(X -> !expr(X * this.a)); }")
+                   .ok(),
+              "Self transforms require language 7");
+        Options importedOptions;
+        importedOptions.resolveImport = [](const std::string&, const std::string&) {
+            return Source{"types", R"(!language 7;
+!structure Inner { factor: Radix<4>; value: Radix<16> !transform(X -> !expr(X * this.factor)); }
+!export structure Public { records: Array<Array<Inner,2>,2>; }
+)"};
+        };
+        const auto importedSelf = Compiler(importedOptions).compileText("imported", R"(!language 7;
+!import { Public } from "types.jsonui";
+!structure Local { stored: Public; }
+{"root":{"controls":[!use Local as data; {"value":{"text":!ref(data.stored.records[1][1].value)}}]}}
+)");
+        check(importedSelf.ok() && importedSelf.document.dump().find("records_open_1_close__open_1_close_") !=
+                                       std::string::npos,
+              "Imported private transforms rebase through multidimensional arrays and embedding");
+        std::string deep = "!structure Deep { n0: Radix<2>;";
+        for (int index = 1; index <= 129; ++index)
+            deep += "n" + std::to_string(index) + ": Radix<2> !transform(X -> !expr(this.n" +
+                    std::to_string(index - 1) + "));";
+        deep += "}";
+        check(!Compiler{}.compileText("deep", "!language 7; " + deep).ok(),
+              "Dependency depth is checked even when earlier dependencies were already visited");
         auto macros = compile(R"(
 #definition BYTE Radix<256>
 #definition OFFSET 4

@@ -618,3 +618,13 @@ line-based `#definition NAME tokens` macros. Numeric leaf fields accept
 Transforms go directly into the consumer's source_property_name; storage and
 packing remain raw. See the [language guide](docs/LanguageGuide.md) for the
 complete grammar, bounds, import behavior and examples.
+
+### Language 7 structure self references
+
+`!transform(X -> !expr(X * this.other))` can read a sibling numeric field,
+including nested and constant-index array leaves. References retain lexical
+structure scope when embedded; referenced transforms inline recursively in one
+consumer `source_property_name`. Cycles and invalid leaves are rejected.
+Explicit floats use typed consumer variables, while raw slot decoding stays
+int32. See the [language guide](docs/LanguageGuide.md#self-references-in-transforms-language-7)
+and [one-slot decoding example](docs/SlotBusDecoding.md).

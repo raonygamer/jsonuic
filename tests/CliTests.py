@@ -6,7 +6,7 @@ import tempfile
 
 compiler = pathlib.Path(sys.argv[1]).resolve()
 version = subprocess.run([str(compiler), "--version"], check=True, capture_output=True, text=True)
-assert "0.1.0-alpha.21" in version.stdout and "language 6" in version.stdout
+assert "0.1.0-alpha.22" in version.stdout and "language 7" in version.stdout
 with tempfile.TemporaryDirectory(prefix="bedrock-ui-compiler-cli-") as directory:
     root = pathlib.Path(directory)
     shared = root / "shared"
@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory(prefix="bedrock-ui-compiler-cli-") as directory
     plan = subprocess.run([str(compiler), str(source), "--shared", str(shared), "--plan"],
                           check=True, capture_output=True, text=True)
     bundle = json.loads(plan.stdout)
-    assert bundle["language_version"] == 5 and bundle["compiler_version"] == "0.1.0-alpha.21"
+    assert bundle["language_version"] == 5 and bundle["compiler_version"] == "0.1.0-alpha.22"
     assert json.loads(bundle["document"])["namespace"] == "test"
     assert bundle["artifacts"][0]["path"] == "@shared/instanceddata.json"
     assert not output.exists() and not (shared / "instanceddata.json").exists()
@@ -100,7 +100,7 @@ with tempfile.TemporaryDirectory(prefix="jsonui-version-cli-") as directory:
     assert json.loads(plan.stdout)['language_version'] == 1
     source.write_text('!language latest; {}')
     latest = subprocess.run([str(compiler), str(source), '--plan'], capture_output=True, text=True, check=True)
-    assert json.loads(latest.stdout)['language_version'] == 6
+    assert json.loads(latest.stdout)['language_version'] == 7
     output.write_text('keep existing output')
     for text, error in [('{}', 'Missing language version'),
                         ('!language 1; !const N = 1 + 2; {}', 'requires !language 2'),
