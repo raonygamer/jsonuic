@@ -32,6 +32,11 @@ class FilterTests(unittest.TestCase):
     def test_compile_stage_register_and_preserve_sources(self):
         result = self.run_filter()
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('[BedrockUICompiler] RP/ui/reservoir.jsonui: Parse and allocate', result.stdout)
+        self.assertIn('Optimize control trees: anti-unification', result.stdout)
+        self.assertEqual(result.stdout.count('RP/ui/reservoir.jsonui:') , 6)
+        self.assertIn('declared bindings', result.stdout)
+        self.assertIn('shared trees', result.stdout)
         self.assertFalse(self.source.exists())
         self.assertTrue(self.output.exists())
         self.assertTrue(self.manifest.exists())
@@ -113,6 +118,7 @@ class FilterTests(unittest.TestCase):
         (self.work / 'RP/ui/_ui_defs.json').write_text('{// comment\n"ui_defs":["ui/reservoir.jsonui","ui/types.jsonui",]}')
         result = self.run_filter()
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('RP/ui/types.jsonui: 0 declared bindings', result.stdout)
         self.assertFalse((self.work / 'RP/ui/types.json').exists())
         self.assertEqual(json.loads((self.work / 'RP/ui/_ui_defs.json').read_text())['ui_defs'], ['ui/reservoir.json'])
 

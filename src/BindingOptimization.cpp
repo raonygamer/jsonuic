@@ -5,9 +5,9 @@
 
 namespace bedrock::jsonui::detail {
 std::string nativeExpression(const std::string& expression);
-namespace {
 // Preserve quoted data and replace complete property/variable tokens only.
-std::string rewrite(const std::string& text, const std::function<std::string(const std::string&)>& replace) {
+std::string rewriteNativeTokens(const std::string& text,
+                                const std::function<std::string(const std::string&)>& replace) {
     std::string result;
     char quote = 0;
     bool escaped = false;
@@ -40,9 +40,10 @@ std::string rewrite(const std::string& text, const std::function<std::string(con
     }
     return result;
 }
+namespace {
 std::set<std::string> tokens(const std::string& text) {
     std::set<std::string> result;
-    rewrite(text, [&](const auto& token) {
+    rewriteNativeTokens(text, [&](const auto& token) {
         result.insert(token);
         return token;
     });
@@ -58,7 +59,7 @@ bool typedLiteral(const std::string& name, const Json& node) {
 Json normalizedExpression(const std::string& expression, const Json& node) {
     std::map<std::string, std::string> canonical;
     Json values = Json::array();
-    const auto text = rewrite(expression, [&](const auto& token) {
+    const auto text = rewriteNativeTokens(expression, [&](const auto& token) {
         if (!typedLiteral(token, node))
             return token;
         if (!canonical.contains(token)) {
@@ -141,8 +142,8 @@ void deduplicate(Json& node, const std::set<std::string>& targets) {
     }
     for (auto& binding : retained)
         if (generated(binding, targets) && binding.contains("source_property_name"))
-            binding["source_property_name"] =
-                rewrite(binding["source_property_name"].get<std::string>(), [&](const auto& token) {
+            binding["source_property_name"] = rewriteNativeTokens(
+                binding["source_property_name"].get<std::string>(), [&](const auto& token) {
                     return replacements.contains(token) ? replacements.at(token) : token;
                 });
     node["bindings"] = std::move(retained);
@@ -153,12 +154,14 @@ class Optimizer {
     BindingSourceOwners owners;
     std::set<std::string> names;
     size_t identifier = 0;
+    std::set<std::string> created;
     std::string fresh(const std::string& prefix) {
         std::string name;
         do {
             name = prefix + std::to_string(identifier++);
         } while (names.contains(name));
         names.insert(name);
+        created.insert(name);
         return name;
     }
     void collectNames(const Json& value) {
@@ -184,7 +187,7 @@ class Optimizer {
                 binding.contains("source_control_name"))
                 imports[binding["target_property_name"].get<std::string>()] = binding;
         for (const auto& binding : node["bindings"])
-            rewrite(binding.value("source_property_name", ""), [&](const auto& token) {
+            rewriteNativeTokens(binding.value("source_property_name", ""), [&](const auto& token) {
                 if (imports.contains(token))
                     ++usesPerImport[token];
                 return token;
@@ -241,7 +244,7 @@ class Optimizer {
                 variables[variable] = value;
                 substitutions[token] = variable;
             }
-            auto combined = rewrite(expression, [&](const auto& token) {
+            auto combined = rewriteNativeTokens(expression, [&](const auto& token) {
                 return substitutions.contains(token) ? substitutions.at(token) : token;
             });
             // Replacing a token with an expression can introduce adjacent closing groups.
@@ -335,12 +338,12 @@ class Optimizer {
             const auto property = fresh("#jx_shared_");
             source["bindings"].push_back(
                 {{"binding_type", "view"},
-                 {"source_property_name", rewrite(original["source_property_name"].get<std::string>(),
-                                                  [&](const auto& token) {
-                                                      return substitutions.contains(token)
-                                                                 ? substitutions.at(token)
-                                                                 : token;
-                                                  })},
+                 {"source_property_name",
+                  rewriteNativeTokens(original["source_property_name"].get<std::string>(),
+                                      [&](const auto& token) {
+                                          return substitutions.contains(token) ? substitutions.at(token)
+                                                                               : token;
+                                      })},
                  {"target_property_name", property}});
             source["property_bag"][property] = 0;
             for (const auto& candidate : candidates) {
@@ -357,6 +360,9 @@ public:
         : document(document), targets(targets), owners(std::move(owners)) {
         collectNames(document);
     }
+    const std::set<std::string>& createdNames() const {
+        return created;
+    }
     void run() {
         for (const auto& [path, generatedTargets] : targets)
             deduplicate(document[Json::json_pointer(path)], generatedTargets);
@@ -367,7 +373,10 @@ public:
     }
 };
 } // namespace
-void optimizeBindings(Json& document, const GeneratedBindingTargets& targets, BindingSourceOwners owners) {
-    Optimizer(document, targets, std::move(owners)).run();
+std::set<std::string> optimizeBindings(Json& document, const GeneratedBindingTargets& targets,
+                                       BindingSourceOwners owners) {
+    Optimizer optimizer(document, targets, std::move(owners));
+    optimizer.run();
+    return optimizer.createdNames();
 }
 } // namespace bedrock::jsonui::detail

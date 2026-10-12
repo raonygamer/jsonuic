@@ -7,7 +7,7 @@
 namespace bedrock::jsonui {
 using Json = nlohmann::ordered_json;
 inline constexpr int LanguageVersion = 7;
-inline constexpr const char* CompilerVersion = "0.1.0-alpha.24";
+inline constexpr const char* CompilerVersion = "0.1.0-alpha.25";
 struct SourceSpan {
     std::string file;
     size_t begin = 0, end = 0; // UTF-8 byte offsets; end is exclusive.
@@ -44,10 +44,12 @@ struct Result {
     std::vector<SourceMapping> mappings;
     std::vector<std::string> dependencies;
     std::vector<Artifact> artifacts;
+    Json optimizationStatistics = Json::object();
     bool ok() const {
         return diagnostics.empty();
     }
     Json metadata() const;
+    Json statistics() const;
 };
 struct Source {
     std::string id, text;
@@ -55,6 +57,8 @@ struct Source {
 struct Options {
     // The host resolves relative paths, aliases and unsaved buffers. The core performs no IO.
     std::function<Source(const std::string& importer, const std::string& specifier)> resolveImport;
+    // Optional host progress observer. The library never prints to stdout/stderr.
+    std::function<void(const std::string& stage)> onStage;
 };
 class Compiler {
 public:

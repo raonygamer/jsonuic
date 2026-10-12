@@ -60,7 +60,7 @@ struct Constant {
     bool exported;
 };
 struct Optimization {
-    bool fold = true, constexprExpressions = true, bindings = true;
+    bool fold = true, constexprExpressions = true, bindings = true, trees = true;
 };
 struct BuiltinAlias {
     std::string target;
@@ -80,6 +80,7 @@ struct Module {
         std::vector<std::pair<int64_t, std::string>> members;
     };
     std::map<std::string, InstanceArray> instanceArrays;
+    std::map<std::string, std::string> templateSpecializations;
     Json document = Json::object();
     std::map<std::string, SourceSpan> declarations;
     std::set<std::string> directives; // Provenance distinguishes syntax nodes from ordinary JSON objects.
@@ -101,6 +102,7 @@ std::vector<Token> lex(const std::string& file, const std::string& text);
 void pack(Structure& structure);
 void packFree(Structure& structure);
 void lower(Context& context, Module& module);
+void deduplicateControlTrees(Context& context, Module& module, const std::set<std::string>& ownedNames);
 void emitLayouts(Context& context, const Module& module);
 void fingerprint(Json& layout);
 std::string controlPath(const std::string& pointer);

@@ -6,7 +6,7 @@ import tempfile
 
 compiler = pathlib.Path(sys.argv[1]).resolve()
 version = subprocess.run([str(compiler), "--version"], check=True, capture_output=True, text=True)
-assert "0.1.0-alpha.24" in version.stdout and "language 7" in version.stdout
+assert "0.1.0-alpha.25" in version.stdout and "language 7" in version.stdout
 with tempfile.TemporaryDirectory(prefix="bedrock-ui-compiler-cli-") as directory:
     root = pathlib.Path(directory)
     shared = root / "shared"
@@ -25,9 +25,19 @@ with tempfile.TemporaryDirectory(prefix="bedrock-ui-compiler-cli-") as directory
     plan = subprocess.run([str(compiler), str(source), "--shared", str(shared), "--plan"],
                           check=True, capture_output=True, text=True)
     bundle = json.loads(plan.stdout)
-    assert bundle["language_version"] == 5 and bundle["compiler_version"] == "0.1.0-alpha.24"
+    assert bundle["language_version"] == 5 and bundle["compiler_version"] == "0.1.0-alpha.25"
     assert json.loads(bundle["document"])["namespace"] == "test"
     assert bundle["artifacts"][0]["path"] == "@shared/instanceddata.json"
+    statistics = bundle['statistics']
+    assert statistics['output_bytes'] == len(bundle['document'].encode('utf-8')) + 1
+    assert statistics['bindings'] > 0 and statistics['binding_types']['collection'] > 0
+    assert statistics['controls'] > 0 and statistics['compile_ms'] >= 0
+    assert [s['name'] for s in bundle['stages']] == [
+        'Parse and allocate', 'Lower transport and bindings',
+        'Optimize bindings: CSE, fusion and hoisting',
+        'Optimize control trees: anti-unification', 'Emit layouts']
+    assert all(s['milliseconds'] >= 0 for s in bundle['stages'])
+    assert 'declared bindings' in plan.stderr and 'shared trees' in plan.stderr
     assert not output.exists() and not (shared / "instanceddata.json").exists()
     subprocess.run(command, check=True, capture_output=True, text=True)
     layout = json.loads((shared / "instanceddata.json").read_text())
@@ -109,3 +119,4 @@ with tempfile.TemporaryDirectory(prefix="jsonui-version-cli-") as directory:
         failed = subprocess.run([str(compiler), str(source), '-o', str(output)], capture_output=True, text=True)
         assert failed.returncode == 1 and error in failed.stderr, failed.stderr
         assert output.read_text() == 'keep existing output'
+        assert 'declared bindings' not in failed.stderr

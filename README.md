@@ -633,3 +633,10 @@ Generated views also use scope-aware reference CSE, expression fusion and shared
 calculation hoisting. These passes preserve layout and slot decoding, and retain
 one producer for repeated arithmetic. Use `!compiler optimize bindings disable;`
 for an unoptimized baseline. See [binding optimization](docs/LanguageGuide.md#generated-binding-optimization).
+
+
+Repeated control trees and template specializations share ordinary JSONUI
+inheritance bases, with native variables for differing indices, names and whole
+source expressions. Use `!compiler optimize trees disable;` for comparisons.
+The CLI/filter report compilation stages and per-file declaration/byte statistics.
+See [tree anti-unification and statistics](docs/LanguageGuide.md#control-tree-anti-unification).

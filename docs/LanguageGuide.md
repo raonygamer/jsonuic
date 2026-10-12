@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **7**, compiler **0.1.0-alpha.24**. The compiler produces ordinary
+Language version **7**, compiler **0.1.0-alpha.25**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -418,7 +418,7 @@ instances. Source metadata supports declaration navigation, references and
 diagnostics through imports and unsaved documents. Those are source tools;
 runtime server transactions remain outside the compiler.
 
-`!compiler optimize disable/max` or `!compiler optimize fold/constexpr/bindings
+`!compiler optimize disable/max` or `!compiler optimize fold/constexpr/bindings/trees
 enable/disable` configures optional optimizations before the document.
 Required type bounds, constants, repetition and allocation always evaluate.
 These settings do not change packing or native float/string/comparison rules.
@@ -450,3 +450,88 @@ separators and integer/float distinctions remain intact.
 On the Forge screen analyzed for this implementation, the pass reduced the
 authored generated-document binding count from 1455 to 1252, with the same
 layout artifacts. This measures emitted definitions, not live bindings or FPS.
+
+
+### Control tree anti-unification
+
+The `trees` pass is enabled by default and can be disabled independently with
+`!compiler optimize trees disable;`. It runs after binding optimization. It
+compares siblings and specializations of the same template, shares their common
+structure in an ordinary JSONUI definition, and turns differing scalar leaves
+into parameters. Raw layout/grid arrays (`size`, `min_size`, `max_size`,
+`offset`, `grid_position`, `grid_dimensions`) parameterize the whole array;
+the native readers do not resolve variables inside its axes. Repeated combinations of differences reuse one parameter.
+Native `$name@$base` keys can parameterize child names and inheritance targets;
+instance names, order, collection indices and grid positions remain unchanged.
+
+For example, cells whose only differences are their indices and expressions
+become thin inherited controls:
+
+```json
+{
+    "namespace": "example",
+    "shared_cell": {
+        "type": "label",
+        "collection_index": "$index",
+        "text": "#text",
+        "bindings": [
+            {
+                "binding_type": "view",
+                "source_control_name": "data",
+                "source_property_name": "$expression",
+                "target_property_name": "#text"
+            }
+        ]
+    },
+    "cell_0@example.shared_cell": {
+        "$index": 0,
+        "variables": {
+            "$expression": "(#value * 2)"
+        }
+    }
+}
+```
+
+The `variables` block keeps parenthesized expressions deferred until the view
+binding reads them. It does not introduce another expression binding or control.
+Plain parameters preserve their JSON scalar type, including explicit floats.
+Compiler-owned temporary names are normalized locally; authored names and
+quoted literal contents remain untouched. Source mappings follow the shared
+body or the corresponding instance parameter.
+
+The pass requires matching dictionary shape, array arity, control type and base.
+It excludes physical slot readers, modifications, existing root `variables`
+blocks and varying `$alias` values whose construction scope cannot safely move.
+Groups with negligible byte savings stay inline. Slot decoders, layout artifacts
+and compatibility hashes remain unchanged.
+
+For the Forge fixture, four shared bodies replace 72 repeated trees (54 item
+cells, 16 liquid specializations and two fuel controls). Compact output falls
+from 396,308 to 245,108 bytes, and declared bindings from 1,252 to 612. Inherited
+instances still create their own runtime bindings. These numbers measure output
+size and declarations; they do not establish native parsing time or FPS.
+
+### Compilation stages and statistics
+
+The CLI prints stage names and one successful compilation summary per input to
+stderr, keeping JSON stdout valid. The Regolith filter prints the stages with
+elapsed milliseconds and a summary for every compiled file, including modules
+with no UI controls. Stages cover parsing/allocation, lowering, binding
+optimization, control tree optimization and layout emission; disabled passes
+are omitted.
+
+The summary reports declared bindings (and view bindings), static control
+bodies, top-level definitions, template specializations, output bytes and
+compilation time. Tree statistics include shared bases, factored instances and
+compact bytes saved. Control bodies include shared definitions and thin aliases;
+the counts do not expand inheritance, factories or runtime collections.
+
+`--plan` includes `statistics` and `stages` alongside its existing document,
+artifacts and dependencies. `statistics.output_bytes` counts serialized UI JSON
+plus its trailing newline, honoring `--compact`; it excludes layout artifacts
+and the plan envelope. `statistics.optimization.control_trees.saved_bytes`
+compares complete compact documents before and after factoring.
+
+Library hosts can call `Result::statistics()` and set `Options::onStage` to
+observe progress. The compiler library itself performs no console output, so
+embedding it in an LSP cannot corrupt the protocol stream.

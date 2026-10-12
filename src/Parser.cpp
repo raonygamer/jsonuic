@@ -460,7 +460,9 @@ void Parser::compilerOptions() {
         module.optimization.fold = enabled;
         module.optimization.constexprExpressions = enabled;
         module.optimization.bindings = enabled;
-    } else if (option.text == "fold" || option.text == "constexpr" || option.text == "bindings") {
+        module.optimization.trees = enabled;
+    } else if (option.text == "fold" || option.text == "constexpr" || option.text == "bindings" ||
+               option.text == "trees") {
         auto setting = identifier();
         if (setting.text != "enable" && setting.text != "disable")
             throw Failure("Expected enable or disable", setting.span);
@@ -468,8 +470,10 @@ void Parser::compilerOptions() {
             module.optimization.fold = setting.text == "enable";
         else if (option.text == "constexpr")
             module.optimization.constexprExpressions = setting.text == "enable";
-        else
+        else if (option.text == "bindings")
             module.optimization.bindings = setting.text == "enable";
+        else
+            module.optimization.trees = setting.text == "enable";
     } else
         throw Failure("Unknown compiler optimization option '" + option.text + "'", option.span);
     accept(";");
@@ -1123,6 +1127,7 @@ std::string Parser::specialize(const std::string& name, const std::vector<int64_
     const auto inheritedKey = specializeKey(declaration.key, declaration.keySource);
     const auto at = inheritedKey.find('@');
     const auto outputKey = generatedName + (at == std::string::npos ? "" : inheritedKey.substr(at));
+    module.templateSpecializations[outputKey] = name;
     position = declaration.body;
     generatedTemplates[outputKey] = value("/" + pointerKey(outputKey), 1);
     position = savedPosition;

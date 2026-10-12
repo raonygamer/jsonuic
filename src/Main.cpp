@@ -1,8 +1,10 @@
 #include "BedrockJsonUI/Compiler.hpp"
 #include "BedrockJsonUI/ImportPaths.hpp"
 #include "BedrockJsonUI/PackFiles.hpp"
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <set>
 #include <stdexcept>
@@ -21,7 +23,8 @@ void write(const fs::path& p, const Json& j, int indent) {
 int main(int argc, char** argv) {
     try {
         if (argc == 2 && std::string(argv[1]) == "--version") {
-            std::cout << "bedrock-ui-compiler " << CompilerVersion << " (language " << LanguageVersion << ")\n";
+            std::cout << "bedrock-ui-compiler " << CompilerVersion << " (language " << LanguageVersion
+                      << ")\n";
             return 0;
         }
         if (argc < 2) {
@@ -35,7 +38,10 @@ int main(int argc, char** argv) {
         int indent = 4;
         for (int i = 2; i < argc; ++i) {
             std::string flag = argv[i];
-            if (flag == "--compact") { indent = -1; continue; }
+            if (flag == "--compact") {
+                indent = -1;
+                continue;
+            }
             if (flag == "--plan") {
                 plan = true;
                 continue;
@@ -64,7 +70,8 @@ int main(int argc, char** argv) {
                 if (relative.empty() || *relative.begin() == "..")
                     throw std::runtime_error("Path escapes shared directory");
             } else if (specifier.starts_with('@')) {
-                const auto resolved = scopedImportPath(fs::path(importer), specifier, [](const fs::path& path) { return read(path); });
+                const auto resolved = scopedImportPath(fs::path(importer), specifier,
+                                                       [](const fs::path& path) { return read(path); });
                 importConfigurations.insert(resolved.configuration.string());
                 p = resolved.path;
             } else
@@ -72,12 +79,30 @@ int main(int argc, char** argv) {
             return p;
         };
         Options options;
+        using Clock = std::chrono::steady_clock;
+        const auto started = Clock::now();
+        auto stageStarted = started;
+        Json stages = Json::array();
+        const auto finishStage = [&] {
+            if (!stages.empty())
+                stages.back()["milliseconds"] =
+                    std::chrono::duration<double, std::milli>(Clock::now() - stageStarted).count();
+        };
+        options.onStage = [&](const std::string& stage) {
+            finishStage();
+            stageStarted = Clock::now();
+            stages.push_back({{"name", stage}, {"milliseconds", 0.0}});
+            std::cerr << "[BedrockUICompiler] " << input.filename().string() << ": " << stage << '\n';
+        };
         options.resolveImport = [&](const std::string& importer, const std::string& specifier) {
             const auto path = resolvePath(importer, specifier);
             return Source{path.string(), read(path)};
         };
         auto result = Compiler(options).compileText(input.string(), read(input));
-        for (const auto& configuration : importConfigurations) result.dependencies.push_back(configuration);
+        finishStage();
+        const auto elapsed = std::chrono::duration<double, std::milli>(Clock::now() - started).count();
+        for (const auto& configuration : importConfigurations)
+            result.dependencies.push_back(configuration);
         for (auto& d : result.diagnostics)
             std::cerr << d.source.file << ':' << d.source.begin << ':' << d.source.end << ": " << d.message
                       << '\n';
@@ -86,20 +111,42 @@ int main(int argc, char** argv) {
                       << ": hint: " << hint.message << '\n';
         if (!result.ok())
             return 1;
+        auto statistics = result.statistics();
+        const auto document = result.document.dump(indent);
+        statistics["output_bytes"] = document.size() + 1;
+        statistics["compile_ms"] = elapsed;
+        const auto report = [&] {
+            std::cerr << "[BedrockUICompiler] " << input.filename().string() << ": " << statistics["bindings"]
+                      << " declared bindings (" << statistics["binding_types"].value("view", size_t{0})
+                      << " view), " << statistics["controls"] << " control bodies, "
+                      << statistics["definitions"] << " definitions, "
+                      << statistics["template_specializations"] << " template specializations, "
+                      << statistics["output_bytes"] << " bytes, " << std::fixed << std::setprecision(2)
+                      << elapsed << " ms";
+            const auto trees = result.optimizationStatistics.value("control_trees", Json::object());
+            if (!trees.empty())
+                std::cerr << "; " << trees["shared_bases"] << " shared trees, " << trees["factored_instances"]
+                          << " factored instances, " << trees["saved_bytes"] << " bytes saved (compact)";
+            std::cerr << '\n';
+        };
         // Build hosts own output placement. Preserve serialized JSON (including 1.0)
         // so a JavaScript host cannot accidentally change native expression types.
         if (plan) {
             if (!output.empty() || !layout.empty() || !metadata.empty())
                 throw std::runtime_error("--plan cannot be combined with output options");
-            Json bundle = {{"language_version", result.languageVersion}, {"compiler_version", CompilerVersion},
-                           {"document", result.document.dump(indent)},
+            Json bundle = {{"language_version", result.languageVersion},
+                           {"compiler_version", CompilerVersion},
+                           {"document", document},
+                           {"statistics", statistics},
+                           {"stages", stages},
                            {"dependencies", result.dependencies},
                            {"artifacts", Json::array()}};
             for (const auto& artifact : result.artifacts)
                 bundle["artifacts"].push_back({{"path", artifact.path},
-                                              {"source", artifact.source.file},
-                                              {"content", artifact.content.dump(indent)}});
+                                               {"source", artifact.source.file},
+                                               {"content", artifact.content.dump(indent)}});
             std::cout << bundle.dump() << '\n';
+            report();
             return 0;
         }
         // Resolve and validate every destination before writing any output.
@@ -120,13 +167,15 @@ int main(int argc, char** argv) {
             if (!destinations.insert(canonical).second)
                 throw std::runtime_error("Output destinations collide: " + canonical.string());
             for (const auto& dependency : result.dependencies)
-                if (canonical == fs::weakly_canonical(dependency) || canonical == PackFiles::backingFile(dependency))
+                if (canonical == fs::weakly_canonical(dependency) ||
+                    canonical == PackFiles::backingFile(dependency))
                     throw std::runtime_error("Output must not overwrite source: " + canonical.string());
         }
         for (const auto& [path, content] : outputs)
             write(path, content, indent);
         if (output.empty())
-            std::cout << result.document.dump(indent) << '\n';
+            std::cout << document << '\n';
+        report();
         return 0;
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

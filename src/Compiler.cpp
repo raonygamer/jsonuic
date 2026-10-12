@@ -38,8 +38,14 @@ Result Compiler::compileText(const std::string& file, const std::string& text) c
     Context context;
     context.options = mOptions;
     try {
+        if (mOptions.onStage)
+            mOptions.onStage("Parse and allocate");
         auto module = context.load(file, text);
+        if (mOptions.onStage)
+            mOptions.onStage("Lower transport and bindings");
         lower(context, module);
+        if (mOptions.onStage)
+            mOptions.onStage("Emit layouts");
         emitLayouts(context, module);
     } catch (const Failure& e) {
         context.result.diagnostics.push_back({e.what(), e.span});
@@ -77,5 +83,49 @@ Json Result::metadata() const {
         output["artifacts"].push_back(
             {{"path", artifact.path}, {"content", artifact.content}, {"source", spanJson(artifact.source)}});
     return output;
+}
+Json Result::statistics() const {
+    size_t definitions = 0, controls = 0, bindings = 0, templates = 0;
+    Json bindingTypes = Json::object();
+    std::function<void(const Json&, bool)> visit = [&](const Json& node, bool control) {
+        if (node.is_object()) {
+            if (control && !node.contains("anim_type"))
+                ++controls;
+            if (node.contains("bindings") && node["bindings"].is_array()) {
+                bindings += node["bindings"].size();
+                for (const auto& binding : node["bindings"]) {
+                    const auto kind = binding.is_object() && binding.contains("binding_type") &&
+                                              binding["binding_type"].is_string()
+                                          ? binding["binding_type"].get<std::string>()
+                                          : "default";
+                    bindingTypes[kind] = bindingTypes.value(kind, size_t{0}) + 1;
+                }
+            }
+            for (auto it = node.begin(); it != node.end(); ++it) {
+                if (it.key() == "controls" && it.value().is_array()) {
+                    for (const auto& entry : it.value())
+                        if (entry.is_object())
+                            for (const auto& child : entry)
+                                visit(child, true);
+                } else
+                    visit(it.value(), false);
+            }
+        } else if (node.is_array())
+            for (const auto& child : node)
+                visit(child, false);
+    };
+    for (auto it = document.begin(); it != document.end(); ++it)
+        if (it.value().is_object()) {
+            ++definitions;
+            if (it.key().find("__jx_template_") != std::string::npos)
+                ++templates;
+            visit(it.value(), true);
+        }
+    return {{"definitions", definitions},
+            {"controls", controls},
+            {"bindings", bindings},
+            {"binding_types", bindingTypes},
+            {"template_specializations", templates},
+            {"optimization", optimizationStatistics}};
 }
 } // namespace bedrock::jsonui

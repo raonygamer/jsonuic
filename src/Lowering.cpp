@@ -80,6 +80,7 @@ public:
     std::map<std::string, std::string> groupOwnerPointers;
     GeneratedBindingTargets generatedBindings;
     BindingSourceOwners bindingSourceOwners;
+    std::set<std::string> ownedNames;
     std::map<std::string, Json> parentRelays;
     std::map<std::string, uint64_t> next;
     std::set<std::pair<std::string, uint64_t>> allocated;
@@ -1040,6 +1041,18 @@ public:
         for (auto it = added.begin(); it != added.end(); ++it)
             if (it.key().starts_with('$'))
                 node[it.key()] = it.value();
+        for (const auto& binding : added.value("bindings", Json::array())) {
+            const auto name = binding.value("target_property_name", "");
+            if (name.starts_with("#jx_"))
+                ownedNames.insert(name);
+        }
+        if (added.contains("property_bag"))
+            for (auto it = added["property_bag"].begin(); it != added["property_bag"].end(); ++it)
+                if (it.key().starts_with("#jx_"))
+                    ownedNames.insert(it.key());
+        for (auto it = added.begin(); it != added.end(); ++it)
+            if (it.key().starts_with("$jx_"))
+                ownedNames.insert(it.key());
         currentPath = previousPath;
     }
     void run() {
@@ -1106,8 +1119,17 @@ public:
             collect(it.value(), "/" + pointerKey(it.key()));
             lower(it.value(), "/" + pointerKey(it.key()));
         }
-        if (module.optimization.bindings)
-            optimizeBindings(module.document, generatedBindings, bindingSourceOwners);
+        if (module.optimization.bindings) {
+            if (c.options.onStage)
+                c.options.onStage("Optimize bindings: CSE, fusion and hoisting");
+            const auto created = optimizeBindings(module.document, generatedBindings, bindingSourceOwners);
+            ownedNames.insert(created.begin(), created.end());
+        }
+        if (module.optimization.trees) {
+            if (c.options.onStage)
+                c.options.onStage("Optimize control trees: anti-unification");
+            deduplicateControlTrees(c, module, ownedNames);
+        }
         c.result.document = module.document;
         fingerprint(c.result.layout);
     }

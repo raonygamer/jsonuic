@@ -59,7 +59,17 @@ async function run() {
             });
             if (result.error) throw result.error;
             if (result.status !== 0) throw new Error(result.stderr.trim() || `Compilation failed: ${file}`);
-            return JSON.parse(result.stdout);
+            const bundle = JSON.parse(result.stdout);
+            const name = path.relative(workspace, file).split(path.sep).join('/');
+            for (const stage of bundle.stages ?? [])
+                console.info(`[BedrockUICompiler] ${name}: ${stage.name} (${stage.milliseconds.toFixed(2)} ms)`);
+            if (bundle.statistics) {
+                const s = bundle.statistics;
+                const t = s.optimization?.control_trees;
+                const trees = t ? `; ${t.shared_bases} shared trees, ${t.factored_instances} factored instances, ${t.saved_bytes} bytes saved (compact)` : '';
+                console.info(`[BedrockUICompiler] ${name}: ${s.bindings} declared bindings (${s.binding_types.view ?? 0} view), ${s.controls} control bodies, ${s.definitions} definitions, ${s.template_specializations} template specializations, ${s.output_bytes} bytes, ${s.compile_ms.toFixed(2)} ms${trees}`);
+            }
+            return bundle;
         };
         const bundles = inputs.map(file => ({ file, ...compile(file) }));
         const dependencies = new Set(bundles.flatMap(bundle => bundle.dependencies).map(file => path.resolve(file)));

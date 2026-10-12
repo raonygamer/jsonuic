@@ -8,9 +8,10 @@ void require(bool value, const std::string& message) {
         throw std::runtime_error(message);
 }
 Result compile(const std::string& body, bool optimize = true) {
-    auto result = Compiler{}.compileText("binding-optimization",
-                                         "!language latest;\n!compiler optimize bindings " +
-                                             std::string(optimize ? "enable;\n" : "disable;\n") + body);
+    auto result = Compiler{}.compileText(
+        "binding-optimization",
+        "!language latest;\n!compiler optimize trees disable;\n!compiler optimize bindings " +
+            std::string(optimize ? "enable;\n" : "disable;\n") + body);
     if (!result.ok())
         throw std::runtime_error(result.diagnostics.front().message);
     return result;

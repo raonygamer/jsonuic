@@ -1,10 +1,14 @@
 #pragma once
 #include "Internal.hpp"
+#include <functional>
 
 namespace bedrock::jsonui::detail {
 using GeneratedBindingTargets = std::map<std::string, std::set<std::string>>;
 using BindingSourceOwners = std::map<std::pair<std::string, std::string>, std::string>;
 // Only compiler-generated bindings are eligible. Authored bindings and physical
 // slot decoders retain their ordering, scope, conditions and source mappings.
-void optimizeBindings(Json& document, const GeneratedBindingTargets& targets, BindingSourceOwners owners);
+std::string rewriteNativeTokens(const std::string& text,
+                                const std::function<std::string(const std::string&)>& replace);
+std::set<std::string> optimizeBindings(Json& document, const GeneratedBindingTargets& targets,
+                                       BindingSourceOwners owners);
 } // namespace bedrock::jsonui::detail

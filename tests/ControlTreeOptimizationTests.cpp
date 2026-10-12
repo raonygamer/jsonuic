@@ -1,0 +1,141 @@
+#include "BedrockJsonUI/Compiler.hpp"
+#include <iostream>
+#include <stdexcept>
+using namespace bedrock::jsonui;
+namespace {
+void require(bool value, const std::string& message) {
+    if (!value)
+        throw std::runtime_error(message);
+}
+Result compile(const std::string& source, bool trees = true) {
+    auto result = Compiler{}.compileText("trees", "!language latest; !compiler optimize trees " +
+                                                      std::string(trees ? "enable; " : "disable; ") + source);
+    if (!result.ok())
+        throw std::runtime_error(result.diagnostics.front().message);
+    return result;
+}
+Json fixture(size_t count = 12) {
+    Json controls = Json::array();
+    for (size_t i = 0; i < count; ++i) {
+        Json bindings = Json::array();
+        for (int n = 0; n < 6; ++n)
+            bindings.push_back({{"binding_type", "view"},
+                                {"source_control_name", "data"},
+                                {"source_property_name",
+                                 "(#value * " + std::to_string(i + 1) + " + " + std::to_string(n) + ")"},
+                                {"target_property_name", "#computed_" + std::to_string(n)},
+                                {"resolve_ancestor_scope", true}});
+        controls.push_back({{"cell_" + std::to_string(i),
+                             {{"type", "panel"},
+                              {"grid_position", Json::array({i % 4, i / 4})},
+                              {"collection_index", i},
+                              {"size", Json::array({24, 24})},
+                              {"alpha", 1.0},
+                              {"bindings", bindings},
+                              {"controls", Json::array({{{"icon_" + std::to_string(i) + "@common.icon",
+                                                          {{"type", "image"},
+                                                           {"texture", "textures/ui/test"},
+                                                           {"size", Json::array({16, 16})}}}}})}}}});
+    }
+    return {{"namespace", "test"}, {"root", {{"type", "panel"}, {"controls", controls}}}};
+}
+size_t bases(const Result& result) {
+    return result.optimizationStatistics["control_trees"]["shared_bases"].get<size_t>();
+}
+void validMappings(const Result& result) {
+    for (const auto& mapping : result.mappings)
+        require(result.document.contains(Json::json_pointer(mapping.pointer)),
+                "Mapped source pointer exists after factoring: " + mapping.pointer);
+}
+} // namespace
+int main() {
+    try {
+        auto document = fixture();
+        const auto optimized = compile(document.dump()), baseline = compile(document.dump(), false);
+        require(bases(optimized) == 1 &&
+                    optimized.optimizationStatistics["control_trees"]["factored_instances"] == 12,
+                "Sibling trees share one parameterized definition");
+        require(optimized.document.dump().size() < baseline.document.dump().size(), "Factoring saves bytes");
+        require(optimized.optimizationStatistics["control_trees"]["saved_bytes"] ==
+                    baseline.document.dump().size() - optimized.document.dump().size(),
+                "Saved bytes match the complete compact documents");
+        const auto& shared = optimized.document["__jx_tree_0"];
+        require(shared["alpha"].is_number_float() && shared["alpha"] == 1.0,
+                "Native float constants retain their JSON type");
+        require(shared["grid_position"].is_string(),
+                "Native raw-axis arrays parameterize the whole property, never their entries");
+        require(shared["bindings"].size() == 6, "No runtime helper bindings are introduced");
+        require(shared["controls"][0].begin().key().starts_with('$'), "Child names use native parameters");
+        for (size_t i = 0; i < 12; ++i) {
+            const auto& entry = optimized.document["root"]["controls"][i];
+            require(entry.begin().key() == "cell_" + std::to_string(i) + "@test.__jx_tree_0",
+                    "Bare instance names and order remain stable");
+            require(entry.begin().value().contains("variables"), "Whole expressions are deferred parameters");
+            require(entry.begin().value()["variables"].size() == 6,
+                    "Each authored expression remains one source property parameter");
+        }
+        require(optimized.statistics()["bindings"] == 6 && baseline.statistics()["bindings"] == 72,
+                "Statistics count declarations, without counting inherited runtime copies");
+        validMappings(optimized);
+        require(compile(document.dump()).document == optimized.document, "Factoring is deterministic");
+        document["root"]["$__jx_tree_0_p0"] = 77;
+        require(compile(document.dump()).document["__jx_tree_0"].dump().find("$__jx_tree_0_p0\"") ==
+                    std::string::npos,
+                "Authored parameter names cannot collide with generated holes");
+        document = fixture();
+        document["__jx_tree_0@common.panel"] = {{"type", "panel"}};
+        const auto collision = compile(document.dump());
+        require(collision.document.contains("__jx_tree_1") && !collision.document.contains("__jx_tree_0"),
+                "Inherited authored definitions reserve their bare name too");
+        document = fixture();
+        for (auto& entry : document["root"]["controls"])
+            entry.begin().value()["variables"] = {{"$existing", 1}};
+        require(bases(compile(document.dump())) == 0,
+                "Existing conditional parameter blocks keep their scope");
+        document = fixture();
+        for (auto& entry : document["root"]["controls"])
+            entry.begin().value()["modifications"] = Json::array();
+        require(bases(compile(document.dump())) == 0, "Native modifications are not factored");
+        document = fixture();
+        for (size_t i = 0; i < 12; ++i)
+            document["root"]["controls"][i].begin().value()["texture"] = "$alias_" + std::to_string(i);
+        require(bases(compile(document.dump())) == 0,
+                "Varying construction aliases keep their original scope");
+        document = fixture();
+        for (auto& entry : document["root"]["controls"])
+            entry.begin().value()["bindings"][0]["target_property_name"] = "#jx_payload";
+        require(bases(compile(document.dump())) == 0, "Physical payload readers remain independent");
+        const auto templates = compile(R"jx(
+            {"namespace":"test", !template<Integer I> "cell": {
+                "type":"panel", "$index":I, "size":[24,24], "collection_index":I,
+                "anchor_from":"top_left","anchor_to":"top_left","offset":[0,0],
+                "controls":[{"icon":{"type":"image","texture":"textures/ui/test","size":[16,16]}},
+                    {"label":{"type":"label","text":"a long label for a sufficiently substantial control",
+                        "color":[1,1,1],"shadow":true,"size":[100,24]}}]},
+             "root":{"controls":[!for i in range(12) {"cell_<i>@cell<i>":{}}]}}
+        )jx");
+        require(bases(templates) == 1 && templates.document["root"]["controls"].size() == 12,
+                "Template specializations share a body while retaining their public aliases");
+        validMappings(templates);
+        const std::string packed = R"jx(!structure Data { Value: Radix<256>; Slot: ItemSlot; }
+            {"namespace":"test","root":{"controls":[!packgroup Bus [!use in range(12) Data as Records[]];]}}
+            !emitlayout(root) to "layout.json";)jx";
+        const auto packedOn = compile(packed), packedOff = compile(packed, false);
+        require(packedOn.document == packedOff.document && packedOn.layout == packedOff.layout &&
+                    packedOn.artifacts[0].content == packedOff.artifacts[0].content,
+                "Slot decoder, allocation and emitted layout remain byte-identical");
+        std::vector<std::string> stages;
+        Options options;
+        options.onStage = [&](const std::string& stage) { stages.push_back(stage); };
+        require(Compiler(options).compileText("stages", "!language latest; {}").ok(), "Observer compiles");
+        require(stages == std::vector<std::string>{"Parse and allocate", "Lower transport and bindings",
+                                                   "Optimize bindings: CSE, fusion and hoisting",
+                                                   "Optimize control trees: anti-unification",
+                                                   "Emit layouts"},
+                "Host progress reports real passes in order");
+        std::cout << "Tree anti-unification, deferred parameters, statistics and stable layout passed\n";
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}
