@@ -41,6 +41,72 @@ std::string rewriteNativeTokens(const std::string& text,
     }
     return result;
 }
+void compactBindingNames(Context& context, Module& module) {
+    const auto before = module.document.dump().size();
+    std::set<std::string> reserved;
+    std::function<void(const Json&)> collect = [&](const Json& value) {
+        if (value.is_object())
+            for (const auto& [key, child] : value.items()) {
+                reserved.insert(key);
+                collect(child);
+            }
+        else if (value.is_array())
+            for (const auto& child : value)
+                collect(child);
+        else if (value.is_string())
+            rewriteNativeTokens(value.get<std::string>(), [&](const auto& token) {
+                reserved.insert(token);
+                return token;
+            });
+    };
+    collect(module.document);
+    std::map<std::string, std::string> names;
+    size_t next = 0;
+    for (const auto& property : module.privateProperties) {
+        std::string name;
+        do {
+            name = "#j" + std::to_string(next++);
+        } while (reserved.contains(name));
+        names[property] = name;
+        reserved.insert(name);
+    }
+    const auto rename = [&](const std::string& token) {
+        return names.contains(token) ? names.at(token) : token;
+    };
+    std::function<Json(const Json&)> rewrite = [&](const Json& value) -> Json {
+        if (value.is_object()) {
+            Json result = Json::object();
+            for (const auto& [key, child] : value.items())
+                result[rename(key)] = rewrite(child);
+            return result;
+        }
+        if (value.is_array()) {
+            Json result = Json::array();
+            for (const auto& child : value)
+                result.push_back(rewrite(child));
+            return result;
+        }
+        if (value.is_string())
+            return rewriteNativeTokens(value.get<std::string>(), rename);
+        return value;
+    };
+    module.document = rewrite(module.document);
+    for (auto& mapping : context.result.mappings) {
+        std::string pointer;
+        // Only property-bag keys can contain these generated # identifiers.
+        for (size_t i = 0; i < mapping.pointer.size();) {
+            const auto end = mapping.pointer.find('/', i + 1);
+            const auto part = mapping.pointer.substr(i + 1, end == std::string::npos ? end : end - i - 1);
+            pointer += "/" + rename(part);
+            if (end == std::string::npos)
+                break;
+            i = end;
+        }
+        mapping.pointer = pointer;
+    }
+    context.result.optimizationStatistics["names"] = {
+        {"renamed", names.size()}, {"saved_bytes", before - module.document.dump().size()}};
+}
 namespace {
 std::set<std::string> tokens(const std::string& text) {
     std::set<std::string> result;
@@ -181,18 +247,25 @@ class Optimizer {
     void fuse(const std::string& path, Json& node, const std::set<std::string>& generatedTargets) {
         std::map<std::string, Json> imports;
         std::map<std::string, size_t> usesPerImport;
+        std::map<std::string, size_t> consumersPerImport;
         Json variables = Json::object();
         for (const auto& binding : node["bindings"])
             if (generated(binding, generatedTargets) &&
                 temporary(binding.value("target_property_name", "")) &&
                 binding.contains("source_control_name"))
                 imports[binding["target_property_name"].get<std::string>()] = binding;
-        for (const auto& binding : node["bindings"])
+        for (const auto& binding : node["bindings"]) {
+            std::set<std::string> consumed;
             rewriteNativeTokens(binding.value("source_property_name", ""), [&](const auto& token) {
-                if (imports.contains(token))
+                if (imports.contains(token)) {
                     ++usesPerImport[token];
+                    consumed.insert(token);
+                }
                 return token;
             });
+            for (const auto& token : consumed)
+                ++consumersPerImport[token];
+        }
         for (auto& binding : node["bindings"]) {
             if (!generated(binding, generatedTargets) || binding.contains("source_control_name"))
                 continue;
@@ -212,8 +285,14 @@ class Optimizer {
                     // A shared calculation already has one producer. Inlining it
                     // repeatedly would undo CSE and multiply arithmetic work.
                     if (usesPerImport[token] > 1 && value.starts_with('(')) {
-                        valid = false;
-                        break;
+                        const auto cost = nativeExpressionCost(value);
+                        // Small fanout can save transport bindings without copying
+                        // an expensive shared calculation into every consumer.
+                        if (usesPerImport[token] > 2 || consumersPerImport[token] != 2 || !cost ||
+                            *cost > 6) {
+                            valid = false;
+                            break;
+                        }
                     }
                     const auto scope = context(source);
                     if (!hasImport)

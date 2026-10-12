@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **7**, compiler **0.1.0-alpha.28**. The compiler produces ordinary
+Language version **7**, compiler **0.1.0-alpha.29**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -418,7 +418,7 @@ instances. Source metadata supports declaration navigation, references and
 diagnostics through imports and unsaved documents. Those are source tools;
 runtime server transactions remain outside the compiler.
 
-`!compiler optimize disable/max` or `!compiler optimize fold/constexpr/bindings/trees/payloads
+`!compiler optimize disable/max` or `!compiler optimize fold/constexpr/bindings/trees/payloads/decoders/relays/names
 enable/disable` configures optional optimizations before the document.
 Required type bounds, constants, repetition and allocation always evaluate.
 These settings do not change packing or native float/string/comparison rules.
@@ -558,10 +558,48 @@ Containing groups remain protected from general tree matching.
 For the Forge fixture, four shared bodies replace 81 repeated trees (54 item
 cells, eight complete liquid trees, two fuel controls and 17 physical readers). Sixteen single-use
 liquid specialization definitions are inlined. Combined with payload transport,
-244 binding declarations remain, versus 356 before physical reader sharing
-and 612 before these changes. Inherited
+Before decoder sharing and the additional fusion passes, 244 binding declarations
+remained, versus 356 before physical reader sharing and 612 before these changes. Inherited
 instances still create their own runtime bindings; tree sharing alone does not
 establish native parsing time or FPS.
+
+### Decoder sharing, direct relays and compact symbols
+
+`!compiler optimize names enable;` compacts proven compiler-owned pack-group
+properties, including raw fields, transported payloads and decoder helpers.
+It is enabled by `optimize max`; ordinary compilation retains descriptive names
+by default. Authored properties and quoted expression literals are preserved;
+short names avoid existing symbols. Public layouts and field paths stay stable,
+and source mappings follow renamed property-bag keys. Private generated names
+are not a cross-file binding API when this option is enabled.
+
+Tree factoring also compares native expression ASTs. Matching operators retain
+one shared expression; differing integer/property leaves become parameters.
+Quoted literals, differing operators and construction-time aliases are not
+reinterpreted as property parameters. Typed literal dependencies stay with the
+shared expression instead of being evaluated early in derived arguments.
+
+Binding fusion may inline a cheap expression into two distinct consumers (at
+most six operations). Repeated reads inside one expression and larger fanout
+retain their shared producer. Matching boolean guards can remove an integer
+mask; floating-point operations are not reassociated or treated as integer casts.
+
+`!compiler optimize decoders disable;` disables common-subexpression extraction
+from relocated raw decoders. It compares exact arithmetic subtrees, introduces
+at most 32 ordered helper bindings per owner, and requires estimated byte and
+operation savings. Helpers follow payload imports and precede their consumers.
+This shares existing integer arithmetic without assuming carriers are valid.
+
+`!compiler optimize relays disable;` retains the intermediate pack-group relay.
+The direct form removes only generated unconditional, globally resolved view
+relays. Owners read the same named readers directly. Readers remain in their
+original collection panels and retain indices, paths and channel bindings.
+Authored/scoped/conditional relay contracts are left intact.
+
+The Forge fixture now emits 90,262 compact bytes and 257 declared bindings.
+Relative to alpha.28, fusion removes 108 instantiated bindings, direct relays
+remove 17 and decoder CSE adds 32: a net reduction of 93. Declaration counts
+alone do not measure instantiated binding counts or native frame time.
 
 ### Compilation stages and statistics
 

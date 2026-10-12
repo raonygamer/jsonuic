@@ -2,6 +2,7 @@
 #include <iostream>
 #include <stdexcept>
 using namespace bedrock::jsonui::detail;
+using bedrock::jsonui::Json;
 void require(bool value, const char* message) {
     if (!value)
         throw std::runtime_error(message);
@@ -42,6 +43,52 @@ int main() {
                                        "(#i * (not (#j = 0)))", "((#i * (not (#j = 0))) * $f / 64)"})
             require(simplify(simplify(expression)) == simplify(expression),
                     "Emission and analysis are idempotent");
+        require(simplify("(#i * (#j = 2) > 0 and #j = 2)") == "(#i > 0 and #j = 2)",
+                "A repeated boolean guard proves an integer mask equals one");
+        require(simplify("($f * (#j = 2) > 0 and #j = 2)").find(" * ") != std::string::npos,
+                "Mask elimination does not rewrite float multiplication");
+        std::vector<std::vector<Json>> leaves;
+        auto shared =
+            parameterizeNativeExpressions({"(#a * 2 + #a)", "(#b * 3 + #b)"}, [&](const auto& values) {
+                leaves.push_back(values);
+                return "$p" + std::to_string(leaves.size());
+            });
+        require(shared && leaves.size() == 3 && leaves[0][0] == "#a" && leaves[1][1] == 3,
+                "Expression anti-unification distinguishes property leaves and integer leaves");
+        require(!parameterizeNativeExpressions({"(#a * 2)", "(#b + 3)"},
+                                               [&](const auto&) {
+                                                   throw std::runtime_error(
+                                                       "Must validate operator shape before creating holes");
+                                                   return "";
+                                               }),
+                "Different operators cannot be substituted as parameters");
+        require(!parameterizeNativeExpressions({"('#a' + 2)", "('#b' + 3)"},
+                                               [&](const auto&) {
+                                                   throw std::runtime_error(
+                                                       "Quoted data must not become property holes");
+                                                   return "";
+                                               }),
+                "Quoted tokens retain literal semantics");
+        std::vector<std::string> expressions(
+            12, "(#payload / 13 - #payload / 13 / 17 * 17 + (#payload < 0) * 7)");
+        const auto original = expressions;
+        size_t next = 0;
+        const auto helpers = extractNativeCommonExpressions(
+            expressions, [&] { return "#helper" + std::to_string(next++); }, 4);
+        require(!helpers.empty() && helpers.size() <= 4, "Decoder CSE has a bounded helper budget");
+        std::map<std::string, std::string> expanded;
+        for (const auto& [name, expression] : helpers)
+            expanded[name] = rewriteNativeTokens(expression, [&](const auto& token) {
+                return expanded.contains(token) ? expanded.at(token) : token;
+            });
+        for (size_t i = 0; i < expressions.size(); ++i) {
+            const auto restored = rewriteNativeTokens(expressions[i], [&](const auto& token) {
+                return expanded.contains(token) ? expanded.at(token) : token;
+            });
+            require(simplifyNativeExpression(restored, {{"#payload", NativeType::Integer}}) ==
+                        simplifyNativeExpression(original[i], {{"#payload", NativeType::Integer}}),
+                    "Expanding CSE helpers recovers the original arithmetic tree");
+        }
         std::cout << "Typed native expression analysis, precedence, casts and delimiter emission passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

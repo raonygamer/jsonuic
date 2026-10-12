@@ -1,4 +1,5 @@
 #include "BindingOptimization.hpp"
+#include "NativeExpression.hpp"
 #include <algorithm>
 
 namespace bedrock::jsonui::detail {
@@ -239,6 +240,19 @@ public:
                     build(children, childPaths, output + "/" + std::to_string(index), field == "controls"));
             }
             return result;
+        }
+        if (field == "source_property_name" && first.is_string()) {
+            std::vector<std::string> expressions;
+            for (const auto& value : values)
+                expressions.push_back(value.get<std::string>());
+            const auto shared = parameterizeNativeExpressions(expressions, [&](const auto& leaves) {
+                return hole(leaves, paths).template get<std::string>();
+            });
+            if (shared) {
+                for (size_t i = 0; i < paths.size(); ++i)
+                    locations[i][paths[i]] = {output, false};
+                return *shared;
+            }
         }
         return hole(values, paths);
     }

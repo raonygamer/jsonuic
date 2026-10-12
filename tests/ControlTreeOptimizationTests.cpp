@@ -79,7 +79,8 @@ int main() {
                         "Every generated parameter is declared in the shared base");
                 expressions += value.is_string() && value.get_ref<const std::string&>().starts_with('(');
             }
-            require(expressions == 6, "Each authored expression remains one source property parameter");
+            require(expressions == 0,
+                    "Matching expression trees parameterize leaves instead of whole strings");
         }
         require(optimized.statistics()["bindings"] == 6 && baseline.statistics()["bindings"] == 72,
                 "Statistics count declarations, without counting inherited runtime copies");
@@ -171,7 +172,24 @@ int main() {
                     construction(child);
         };
         construction(literals.document);
-        require(checks >= 24, "Constructor check covers both outer and nested expression parameters");
+        require(checks == 0,
+                "AST leaf parameters avoid relocating expressions that depend on inherited literals");
+        size_t literalReferences = 0;
+        std::function<void(const Json&)> countLiteralReferences = [&](const Json& node) {
+            if (node.is_object())
+                for (const auto& [key, value] : node.items()) {
+                    if (key == "source_property_name" && value.is_string() &&
+                        value.get<std::string>().find("$__jx_0_literal_") != std::string::npos)
+                        ++literalReferences;
+                    countLiteralReferences(value);
+                }
+            else if (node.is_array())
+                for (const auto& value : node)
+                    countLiteralReferences(value);
+        };
+        countLiteralReferences(literals.document);
+        require(literalReferences >= 2,
+                "Shared expressions retain outer and nested typed literal references");
         const std::string packed = R"jx(!structure Data { Value: Radix<256>; Slot: ItemSlot; }
             {"namespace":"test","root":{"controls":[!packgroup Bus [!use in range(12) Data as Records[]];]}}
             !emitlayout(root) to "layout.json";)jx";
@@ -202,9 +220,8 @@ int main() {
         }
         require(readerBases.size() == 1 && packedOn.document.dump().size() < packedOff.document.dump().size(),
                 "Identical physical readers share one smaller declaration");
-        require(packedOn.document["root"]["controls"][0]["Bus"]["bindings"] ==
-                    packedOff.document["root"]["controls"][0]["Bus"]["bindings"],
-                "Group relays still address independent reader instances");
+        require(packedOn.document["root"]["bindings"] == packedOff.document["root"]["bindings"],
+                "Owner relays still address independent reader instances");
         require(compile(packed).document == packedOn.document, "Reader sharing is deterministic");
         const auto differentChannels = compile(R"jx(
             !structure A { V: Radix<2147483648>; } !collection("first_items");
@@ -218,12 +235,13 @@ int main() {
         Options options;
         options.onStage = [&](const std::string& stage) { stages.push_back(stage); };
         require(Compiler(options).compileText("stages", "!language latest; {}").ok(), "Observer compiles");
-        require(stages == std::vector<std::string>{"Parse and allocate", "Lower transport and bindings",
-                                                   "Analyze and simplify generated expressions",
-                                                   "Optimize bindings: CSE, fusion and hoisting",
-                                                   "Optimize payload transport: relay whole slots",
-                                                   "Optimize control trees: anti-unification",
-                                                   "Emit layouts"},
+        require(stages ==
+                    std::vector<std::string>{"Parse and allocate", "Lower transport and bindings",
+                                             "Analyze and simplify generated expressions",
+                                             "Optimize bindings: CSE, fusion and hoisting",
+                                             "Optimize payload transport: relay whole slots",
+                                             "Share decoder subexpressions", "Collapse payload relay hops",
+                                             "Optimize control trees: anti-unification", "Emit layouts"},
                 "Host progress reports real passes in order");
         std::cout << "Tree anti-unification, declared parameters, statistics and stable layout passed\n";
     } catch (const std::exception& error) {

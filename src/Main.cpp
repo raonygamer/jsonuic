@@ -135,6 +135,17 @@ int main(int argc, char** argv) {
                 std::cerr << prefix << "Payloads: " << payloads["relayed_slots"] << " slots, "
                           << payloads["moved_decoders"] << " moved decoders, " << payloads["removed_bindings"]
                           << " fewer bindings\n";
+            const auto decoders = result.optimizationStatistics.value("decoders", Json::object());
+            if (!decoders.empty())
+                std::cerr << prefix << "Decoders: " << decoders["shared_expressions"]
+                          << " shared expressions, " << decoders["saved_bytes"] << " bytes saved\n";
+            const auto relays = result.optimizationStatistics.value("relays", Json::object());
+            if (!relays.empty())
+                std::cerr << prefix << "Relays: " << relays["removed_bindings"] << " fewer bindings\n";
+            const auto names = result.optimizationStatistics.value("names", Json::object());
+            if (!names.empty())
+                std::cerr << prefix << "Names: " << names["renamed"] << " compacted, " << names["saved_bytes"]
+                          << " bytes saved\n";
             const auto expressions = result.optimizationStatistics.value("expressions", Json::object());
             if (!expressions.empty())
                 std::cerr << prefix << "Expressions: " << expressions["simplified"] << " simplified, "

@@ -76,6 +76,12 @@ async function run() {
                 }
                 const p = s.optimization?.payload_transport;
                 if (p) log(`Payloads: ${p.relayed_slots} slots, ${p.moved_decoders} moved decoders, ${p.removed_bindings} fewer bindings`);
+                const d = s.optimization?.decoders;
+                if (d) log(`Decoders: ${d.shared_expressions} shared expressions, ${d.saved_bytes} bytes saved`);
+                const r = s.optimization?.relays;
+                if (r) log(`Relays: ${r.removed_bindings} fewer bindings`);
+                const n = s.optimization?.names;
+                if (n) log(`Names: ${n.renamed} compacted, ${n.saved_bytes} bytes saved`);
                 const e = s.optimization?.expressions;
                 if (e) log(`Expressions: ${e.simplified} simplified, ${e.saved_bytes} bytes saved`);
             }

@@ -1,4 +1,5 @@
 #include "BindingOptimization.hpp"
+#include "NativeExpression.hpp"
 #include <algorithm>
 
 namespace bedrock::jsonui::detail {
@@ -143,6 +144,7 @@ void optimizePayloadTransport(Context& context, Module& module,
             groupBindings.push_back(binding);
             ownerBindings.push_back(relay(info.name, payload));
             owner["property_bag"][payload] = 0;
+            module.privateProperties.insert(payload);
         }
         std::map<std::string, std::map<size_t, size_t>> indices;
         bool needsMinimum = false;
@@ -230,5 +232,142 @@ void optimizePayloadTransport(Context& context, Module& module,
         {"moved_decoders", fields},
         {"removed_bindings", removed},
         {"saved_bytes", before > after ? before - after : 0}};
+}
+void optimizeDecoderExpressions(Context& context, Module& module,
+                                const std::vector<PayloadTransportGroup>& groups) {
+    size_t count = 0, sequence = 0;
+    const auto before = module.document.dump().size();
+    std::set<std::string> owners, reserved;
+    // JSON strings are quoted; collect their token content separately.
+    std::function<void(const Json&)> collect = [&](const Json& value) {
+        if (value.is_object())
+            for (const auto& [key, child] : value.items()) {
+                reserved.insert(key);
+                collect(child);
+            }
+        else if (value.is_array())
+            for (const auto& child : value)
+                collect(child);
+        else if (value.is_string())
+            rewriteNativeTokens(value.get<std::string>(), [&](const auto& token) {
+                reserved.insert(token);
+                return token;
+            });
+    };
+    collect(module.document);
+    for (const auto& group : groups) {
+        if (!owners.insert(group.ownerPath).second)
+            continue;
+        auto& owner = module.document[Json::json_pointer(group.ownerPath)];
+        if (!owner.contains("bindings") || !owner["bindings"].is_array())
+            continue;
+        auto& bindings = owner["bindings"];
+        std::vector<size_t> indices;
+        std::vector<std::string> expressions;
+        for (size_t i = 0; i < bindings.size(); ++i) {
+            const auto& binding = bindings[i];
+            if (binding.value("binding_type", "") == "view" && !binding.contains("source_control_name") &&
+                module.privateProperties.contains(binding.value("target_property_name", ""))) {
+                indices.push_back(i);
+                expressions.push_back(binding.value("source_property_name", ""));
+            }
+        }
+        if (indices.empty())
+            continue;
+        const auto helpers = extractNativeCommonExpressions(
+            expressions,
+            [&] {
+                std::string name;
+                do {
+                    name = "#jx_decode_" + std::to_string(sequence++);
+                } while (reserved.contains(name));
+                reserved.insert(name);
+                module.privateProperties.insert(name);
+                return name;
+            },
+            32);
+        if (helpers.empty())
+            continue;
+        for (size_t i = 0; i < indices.size(); ++i)
+            bindings[indices[i]]["source_property_name"] = expressions[i];
+        Json result = Json::array();
+        for (size_t i = 0; i < bindings.size(); ++i) {
+            if (i == indices.front())
+                for (const auto& [name, expression] : helpers)
+                    result.push_back({{"binding_type", "view"},
+                                      {"source_property_name", expression},
+                                      {"target_property_name", name}});
+            result.push_back(bindings[i]);
+        }
+        const auto prefix = group.ownerPath + "/bindings/";
+        for (auto& mapping : context.result.mappings)
+            if (mapping.pointer.starts_with(prefix)) {
+                const auto suffix = mapping.pointer.substr(prefix.size());
+                const auto end = suffix.find_first_not_of("0123456789");
+                const auto index = std::stoul(suffix);
+                if (index >= indices.front())
+                    mapping.pointer = prefix + std::to_string(index + helpers.size()) +
+                                      (end == std::string::npos ? "" : suffix.substr(end));
+            }
+        bindings = std::move(result);
+        count += helpers.size();
+    }
+    const auto after = module.document.dump().size();
+    context.result.optimizationStatistics["decoders"] = {
+        {"shared_expressions", count}, {"saved_bytes", before > after ? before - after : 0}};
+}
+void collapsePayloadRelays(Context& context, Module& module,
+                           const std::vector<PayloadTransportGroup>& groups) {
+    const auto before = module.document.dump().size();
+    size_t removed = 0;
+    for (const auto& info : groups) {
+        auto& group = module.document[Json::json_pointer(info.groupPath)];
+        auto& owner = module.document[Json::json_pointer(info.ownerPath)];
+        if (!group.contains("bindings") || !group["bindings"].is_array() || !owner.contains("bindings"))
+            continue;
+        std::map<std::string, Json> relays;
+        bool valid = !group["bindings"].empty();
+        for (const auto& binding : group["bindings"]) {
+            const auto target = binding.value("target_property_name", "");
+            if (binding.size() != 4 || binding.value("binding_type", "") != "view" ||
+                binding.value("source_property_name", "") != "#jx_payload" ||
+                !module.privateProperties.contains(target)) {
+                valid = false;
+                break;
+            }
+            relays[target] = binding;
+        }
+        if (!valid)
+            continue;
+        std::map<std::string, size_t> consumers;
+        for (size_t i = 0; i < owner["bindings"].size(); ++i) {
+            const auto& binding = owner["bindings"][i];
+            const auto target = binding.value("target_property_name", "");
+            if (binding.size() == 4 && binding.value("binding_type", "") == "view" &&
+                binding.value("source_control_name", "") == info.name &&
+                binding.value("source_property_name", "") == target && relays.contains(target))
+                consumers[target] = i;
+        }
+        if (consumers.size() != relays.size())
+            continue;
+        // Both hops use the same native default/global control-name resolver.
+        // Readers stay under their collection panel; only the property relay
+        // disappears. Scoped/conditional/authored bindings do not match above.
+        for (const auto& [target, index] : consumers)
+            owner["bindings"][index] = relays.at(target);
+        const auto prefix = info.groupPath + "/bindings/";
+        for (auto& mapping : context.result.mappings)
+            if (mapping.pointer.starts_with(prefix)) {
+                const auto i = std::stoul(mapping.pointer.substr(prefix.size()));
+                if (i < group["bindings"].size())
+                    mapping.pointer = info.ownerPath + "/bindings/" +
+                                      std::to_string(consumers.at(
+                                          group["bindings"][i]["target_property_name"].get<std::string>()));
+            }
+        removed += group["bindings"].size();
+        group.erase("bindings");
+    }
+    context.result.optimizationStatistics["relays"] = {
+        {"removed_bindings", removed}, {"saved_bytes", before - module.document.dump().size()}};
 }
 } // namespace bedrock::jsonui::detail

@@ -202,6 +202,7 @@ public:
                         continue;
                     const std::string property = exposed(i, f, item);
                     rawExpressionTypes[property] = NativeType::Integer;
+                    module.privateProperties.insert(property);
                     view(generated, item ? "(not (#jx_item = -1))" : "#" + nativeMember(packedField.name),
                          property, readerName(packed, packedField));
                     view(parent, property, property, name);
@@ -1100,10 +1101,25 @@ public:
                 c.options.onStage("Optimize payload transport: relay whole slots");
             optimizePayloadTransport(c, module, payloadGroups);
         }
+        if (module.optimization.decoders) {
+            if (c.options.onStage)
+                c.options.onStage("Share decoder subexpressions");
+            optimizeDecoderExpressions(c, module, payloadGroups);
+        }
+        if (module.optimization.relays) {
+            if (c.options.onStage)
+                c.options.onStage("Collapse payload relay hops");
+            collapsePayloadRelays(c, module, payloadGroups);
+        }
         if (module.optimization.trees) {
             if (c.options.onStage)
                 c.options.onStage("Optimize control trees: anti-unification");
             deduplicateControlTrees(c, module, ownedNames, payloadGroups);
+        }
+        if (module.optimization.names) {
+            if (c.options.onStage)
+                c.options.onStage("Compact internal binding names");
+            compactBindingNames(c, module);
         }
         c.result.document = module.document;
         fingerprint(c.result.layout);

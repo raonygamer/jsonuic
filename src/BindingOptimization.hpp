@@ -9,6 +9,7 @@ using BindingSourceOwners = std::map<std::pair<std::string, std::string>, std::s
 // slot decoders retain their ordering, scope, conditions and source mappings.
 std::string rewriteNativeTokens(const std::string& text,
                                 const std::function<std::string(const std::string&)>& replace);
+void compactBindingNames(Context& context, Module& module);
 std::set<std::string> optimizeBindings(Json& document, const GeneratedBindingTargets& targets,
                                        BindingSourceOwners& owners);
 } // namespace bedrock::jsonui::detail

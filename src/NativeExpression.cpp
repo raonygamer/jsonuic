@@ -128,6 +128,22 @@ class Analyzer {
         }
         if (node->token == "=" && node->left->type == NativeType::Boolean && node->right->token == "true")
             node = std::move(node->left);
+        // Under the same boolean guard an integer mask is exactly one.
+        // Float multiplication is excluded (NaN/signed-zero semantics).
+        if (node->token == "and" && node->right->type == NativeType::Boolean && node->left->token == ">" &&
+            node->left->right->integer == 0) {
+            auto& product = node->left->left;
+            if (product->token == "*" && product->left->type == NativeType::Integer &&
+                product->right->type == NativeType::Boolean) {
+                std::function<bool(const Node&, const Node&)> equal = [&](const Node& a, const Node& b) {
+                    return a.token == b.token && bool(a.left) == bool(b.left) &&
+                           bool(a.right) == bool(b.right) && (!a.left || equal(*a.left, *b.left)) &&
+                           (!a.right || equal(*a.right, *b.right));
+                };
+                if (equal(*product->right, *node->right))
+                    product = std::move(product->left);
+            }
+        }
     }
 
 public:
@@ -237,6 +253,152 @@ std::string delimiters(const std::string& expression) {
     return safe;
 }
 } // namespace
+std::vector<std::pair<std::string, std::string>>
+extractNativeCommonExpressions(std::vector<std::string>& expressions,
+                               const std::function<std::string()>& fresh, size_t limit) {
+    std::vector<std::unique_ptr<Node>> trees;
+    const NativeExpressionTypes types;
+    try {
+        for (const auto& expression : expressions)
+            trees.push_back(Analyzer(expression, types).tree(false));
+    } catch (const std::exception&) {
+        return {};
+    }
+    std::vector<std::pair<std::string, std::string>> helpers;
+    for (size_t iteration = 0; iteration < limit; ++iteration) {
+        struct Candidate {
+            size_t count = 0, cost = 0;
+        };
+        std::map<std::string, Candidate> candidates;
+        std::function<size_t(const Node&)> collect = [&](const Node& node) -> size_t {
+            if (!node.right)
+                return 0;
+            const auto cost = 1 + collect(*node.right) + (node.left ? collect(*node.left) : 0);
+            auto& candidate = candidates[emit(node)];
+            ++candidate.count;
+            candidate.cost = cost;
+            return cost;
+        };
+        for (const auto& tree : trees)
+            collect(*tree);
+        std::string best;
+        size_t benefit = 0;
+        for (const auto& [expression, candidate] : candidates) {
+            if (candidate.count < 2 || expression.size() < 16)
+                continue;
+            // Budget a compact helper declaration and a short identifier. Prefer
+            // the greatest reduction in repeated operations; cap added bindings.
+            const auto bytes = (expression.size() - 12) * (candidate.count - 1);
+            const auto saved = candidate.cost * (candidate.count - 1);
+            if (bytes > 128 && saved >= 4 && saved > benefit) {
+                best = expression;
+                benefit = saved;
+            }
+        }
+        if (best.empty())
+            break;
+        const auto name = fresh();
+        helpers.emplace_back(name, nativeExpression("(" + best + ")"));
+        std::function<void(std::unique_ptr<Node>&)> replace = [&](auto& node) {
+            if (!node->right)
+                return;
+            if (emit(*node) == best) {
+                node = std::make_unique<Node>();
+                node->token = name;
+                return;
+            }
+            if (node->left)
+                replace(node->left);
+            replace(node->right);
+        };
+        for (auto& tree : trees)
+            replace(tree);
+    }
+    if (!helpers.empty())
+        for (size_t i = 0; i < trees.size(); ++i)
+            expressions[i] = nativeExpression("(" + emit(*trees[i]) + ")");
+    return helpers;
+}
+std::optional<size_t> nativeExpressionCost(const std::string& expression) {
+    try {
+        const NativeExpressionTypes types;
+        const auto root = Analyzer(expression, types).tree(false);
+        std::function<size_t(const Node&)> count = [&](const Node& node) {
+            return (node.right ? 1 + count(*node.right) : 0) + (node.left ? count(*node.left) : 0);
+        };
+        return count(*root);
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+std::optional<std::string>
+parameterizeNativeExpressions(const std::vector<std::string>& expressions,
+                              const std::function<std::string(const std::vector<Json>&)>& hole) {
+    try {
+        std::vector<std::unique_ptr<Node>> trees;
+        std::vector<Node*> roots;
+        const NativeExpressionTypes types;
+        for (const auto& expression : expressions) {
+            if (!expression.starts_with('('))
+                return std::nullopt;
+            trees.push_back(Analyzer(expression, types).tree(false));
+            roots.push_back(trees.back().get());
+        }
+        std::function<bool(const std::vector<Node*>&)> compatible = [&](const auto& nodes) {
+            const auto& first = *nodes.front();
+            for (const auto* node : nodes)
+                if (bool(node->left) != bool(first.left) || bool(node->right) != bool(first.right))
+                    return false;
+            if (!first.right) {
+                if (std::all_of(nodes.begin(), nodes.end(),
+                                [&](auto* node) { return node->token == first.token; }))
+                    return true;
+                return std::all_of(nodes.begin(), nodes.end(), [&](auto* node) {
+                    return first.integer ? node->integer.has_value()
+                                         : first.token.starts_with('#') && node->token.starts_with('#');
+                });
+            }
+            for (auto* node : nodes)
+                if (node->token != first.token)
+                    return false;
+            std::vector<Node*> left, right;
+            for (auto* node : nodes) {
+                if (node->left)
+                    left.push_back(node->left.get());
+                right.push_back(node->right.get());
+            }
+            return (left.empty() || compatible(left)) && compatible(right);
+        };
+        if (roots.empty() || !compatible(roots))
+            return std::nullopt;
+        std::function<void(const std::vector<Node*>&)> unify = [&](const auto& nodes) {
+            auto& first = *nodes.front();
+            if (!first.right) {
+                if (std::all_of(nodes.begin(), nodes.end(),
+                                [&](auto* node) { return node->token == first.token; }))
+                    return;
+                std::vector<Json> values;
+                for (auto* node : nodes)
+                    values.push_back(node->integer ? Json(*node->integer) : Json(node->token));
+                first.token = hole(values);
+                return;
+            }
+            std::vector<Node*> left, right;
+            for (auto* node : nodes) {
+                if (node->left)
+                    left.push_back(node->left.get());
+                right.push_back(node->right.get());
+            }
+            if (!left.empty())
+                unify(left);
+            unify(right);
+        };
+        unify(roots);
+        return nativeExpression("(" + emit(*roots.front()) + ")");
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
 std::string simplifyNativeExpression(const std::string& expression, const NativeExpressionTypes& types) {
     try {
         const auto tree = Analyzer(expression, types).tree(true);

@@ -61,6 +61,8 @@ struct Constant {
 };
 struct Optimization {
     bool fold = true, constexprExpressions = true, bindings = true, trees = true, payloads = true;
+    bool decoders = true, relays = true;
+    bool names = false; // Opt in with max/names: changes internal binding identifiers.
 };
 struct BuiltinAlias {
     std::string target;
@@ -70,6 +72,7 @@ struct BuiltinAlias {
 struct Module {
     int languageVersion = 0;
     Optimization optimization;
+    std::set<std::string> privateProperties;
     std::map<std::string, Constant> constants;
     std::map<std::string, Structure> structures;
     std::map<std::string, Enumeration> enumerations;
@@ -107,6 +110,10 @@ struct PayloadTransportGroup {
 };
 void optimizePayloadTransport(Context& context, Module& module,
                               const std::vector<PayloadTransportGroup>& groups);
+void collapsePayloadRelays(Context& context, Module& module,
+                           const std::vector<PayloadTransportGroup>& groups);
+void optimizeDecoderExpressions(Context& context, Module& module,
+                                const std::vector<PayloadTransportGroup>& groups);
 void deduplicateControlTrees(Context& context, Module& module, const std::set<std::string>& ownedNames,
                              const std::vector<PayloadTransportGroup>& groups);
 void emitLayouts(Context& context, const Module& module);

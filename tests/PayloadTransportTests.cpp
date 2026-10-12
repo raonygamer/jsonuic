@@ -9,7 +9,8 @@ void require(bool value, const std::string& message) {
 }
 Result compile(const std::string& body, bool optimize) {
     auto result =
-        Compiler{}.compileText("payloads", "!language latest; !compiler optimize trees disable; "
+        Compiler{}.compileText("payloads", "!language latest; !compiler optimize trees disable; !compiler "
+                                           "optimize decoders disable; !compiler optimize relays disable; "
                                            "!compiler optimize payloads " +
                                                std::string(optimize ? "enable; " : "disable; ") + body);
     require(result.ok(), result.ok() ? "" : result.diagnostics.front().message);
@@ -23,7 +24,7 @@ int main() {
     try {
         const std::string fixture = R"jx(
             !structure Data { Kind: Radix<3>; Value: Radix<7>; Active: Boolean; Slot: ItemSlot; }
-            {"namespace":"test", "root":{"type":"panel", "property_bag":{"#jx_transport_payload_0":77},
+            {"namespace":"test", "root":{"type":"panel", "property_bag":{"#jx_transport_payload_0":77,"#j0":99},
                 "controls":[!packgroup First [!use in range(3) Data as Entries[]];
                             !packgroup Second [!use Data as Extra];
                     {"text":{"text":!expr(!ref(Entries[1].Value) + !ref(Extra.Value))}}]}}
@@ -75,6 +76,31 @@ int main() {
                         "Raw field source follows its decoder to owner");
         }
         require(compile(fixture, true).document == optimized.document, "Transport output is deterministic");
+        const auto compact = compile("!compiler optimize names enable; " + fixture, true);
+        require(compact.layout == optimized.layout &&
+                    compact.artifacts[0].content == optimized.artifacts[0].content,
+                "Name compaction preserves public layout and artifact bytes");
+        require(compact.document["root"]["property_bag"]["#j0"] == 99,
+                "Compact identifiers avoid authored property collisions");
+        require(compact.optimizationStatistics["names"]["renamed"].get<size_t>() > 0 &&
+                    compact.document.dump().size() < optimized.document.dump().size(),
+                "Only proven private properties are compacted");
+        require(compact.mappings.size() == optimized.mappings.size(),
+                "Name compaction retains source mappings");
+        for (size_t i = 0; i < compact.mappings.size(); ++i)
+            if (optimized.document.contains(Json::json_pointer(optimized.mappings[i].pointer)))
+                require(compact.document.contains(Json::json_pointer(compact.mappings[i].pointer)),
+                        "Compacted source mappings resolve: " + compact.mappings[i].pointer);
+        const auto direct = compile("!compiler optimize relays enable; " + fixture, true);
+        require(direct.optimizationStatistics["relays"]["removed_bindings"] == 2,
+                "Direct owner imports remove one relay per payload");
+        require(!group(direct, 0).contains("bindings") && !group(direct, 1).contains("bindings"),
+                "Collection groups retain their readers without relay bindings");
+        require(direct.layout == optimized.layout, "Direct imports preserve all runtime control paths");
+        size_t directImports = 0;
+        for (const auto& binding : direct.document["root"]["bindings"])
+            directImports += binding.value("source_property_name", "") == "#jx_payload";
+        require(directImports == 2, "Owner imports every reader payload directly");
         const std::string escaped = R"jx(
             !structure Data { A: Radix<3>; B: Radix<7>; }
             {"root":{"controls":[!packgroup Bus [!use Data as D];

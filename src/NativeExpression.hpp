@@ -1,5 +1,6 @@
 #pragma once
 #include "BindingOptimization.hpp"
+#include <optional>
 
 namespace bedrock::jsonui::detail {
 enum class NativeType { Unknown, Integer, Float, Boolean, String };
@@ -10,6 +11,13 @@ NativeType nativeType(const Json& value);
 std::string simplifyNativeExpression(const std::string& expression, const NativeExpressionTypes& types = {});
 NativeType nativeExpressionType(const std::string& expression, const NativeExpressionTypes& types = {});
 std::string nativeExpression(const std::string& expression);
+std::vector<std::pair<std::string, std::string>>
+extractNativeCommonExpressions(std::vector<std::string>& expressions,
+                               const std::function<std::string()>& fresh, size_t limit);
+std::optional<size_t> nativeExpressionCost(const std::string& expression);
+std::optional<std::string>
+parameterizeNativeExpressions(const std::vector<std::string>& expressions,
+                              const std::function<std::string(const std::vector<Json>&)>& hole);
 void optimizeGeneratedExpressions(Context& context, Json& document, const GeneratedBindingTargets& targets,
                                   const NativeExpressionTypes& rawTypes, const BindingSourceOwners& owners);
 } // namespace bedrock::jsonui::detail
