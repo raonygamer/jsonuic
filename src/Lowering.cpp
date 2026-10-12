@@ -389,11 +389,10 @@ public:
                      " + " + std::to_string(remainder) + " < 0) * 1";
         return "((" + digit + ") + ((" + digit + ") < 0) * " + radix + " + " + minimum + ")";
     }
-    std::string fieldTransform(const Field& f, const std::string& decoded, Json& reader) const {
+    std::string fieldTransform(const Field& f, const std::string& decoded, Json& reader) {
         if (!f.transform.is_array())
             return decoded;
         std::string result = "(";
-        size_t index = 0;
         for (const auto& piece : f.transform) {
             if (piece.is_object())
                 result += decoded;
@@ -401,8 +400,7 @@ public:
                 const auto token = piece.get<std::string>();
                 const auto literal = Json::parse(token, nullptr, false);
                 if (literal.is_number_float() || literal.is_string() || literal.is_boolean()) {
-                    const auto property =
-                        "#jx_transform_" + nativeMember(f.name) + "_" + std::to_string(index);
+                    const auto property = "#jx_transform_" + std::to_string(bindingId++);
                     reader["property_bag"][property] = literal;
                     result += property;
                 } else {
@@ -415,7 +413,6 @@ public:
                 }
             }
             result += " ";
-            ++index;
         }
         return nativeExpression(result + ")");
     }

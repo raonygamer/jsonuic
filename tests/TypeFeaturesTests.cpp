@@ -63,6 +63,14 @@ int main() {
         for (const auto& binding : reader["bindings"])
             check(binding.value("source_property_name", "").find("jx_transform") == std::string::npos,
                   "Storage reader is not transformed");
+        const auto separateConstants = compile(R"(
+!structure A { value: Radix<256> !transform(/100.0); }
+!structure B { value: Radix<256> !transform(/200.0); }
+{"root":{"controls":[!use A as a; !use B as b; {"value":{"text":!ref(a.value),"alpha":!ref(b.value)}}]}}
+)");
+        const auto& constantsBag = separateConstants.document["root"]["controls"][2]["value"]["property_bag"];
+        check(constantsBag.size() == 2 && constantsBag.begin().value() != (++constantsBag.begin()).value(),
+              "Same-named fields with different transforms do not share consumer literal properties");
         auto grouped = compile(R"(!structure D { n: Radix<16> !transform(*2); }
 {"root":{"controls":[!packgroup bus [!use D as data]; {"v":{"text":!ref(data.n)}}]}})");
         check(grouped.document["root"]["controls"].back()["v"]["bindings"].size() == 1,
