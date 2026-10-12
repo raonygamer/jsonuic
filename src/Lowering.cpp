@@ -1,55 +1,13 @@
 #include "BindingOptimization.hpp"
 #include "Expression.hpp"
 #include "Internal.hpp"
+#include "NativeExpression.hpp"
 #include <algorithm>
 #include <cctype>
 #include <regex>
 #include <set>
 
 namespace bedrock::jsonui::detail {
-std::string nativeExpression(const std::string& expression) {
-    // Native UIEval can swallow adjacent closing groups. Separate them with
-    // neutral arithmetic, as Core's native-tested math generator does. Quoted
-    // strings are data and must not be rewritten.
-    std::string safe;
-    char quote = 0;
-    bool escaped = false;
-    for (size_t n = 0; n < expression.size(); ++n) {
-        char ch = expression[n];
-        if (quote) {
-            safe += ch;
-            if (escaped)
-                escaped = false;
-            else if (ch == '\\')
-                escaped = true;
-            else if (ch == quote)
-                quote = 0;
-            continue;
-        }
-        if (ch == '\'' || ch == '"') {
-            safe += ch;
-            quote = ch;
-            continue;
-        }
-        // UIEval commits a token on a space. A ')' encountered afterward
-        // without an accumulated operand can be skipped instead of closing
-        // its group. Keep the operand attached to the closing delimiter.
-        if (ch == ')')
-            while (!safe.empty() && std::isspace(static_cast<unsigned char>(safe.back())))
-                safe.pop_back();
-        if (std::isspace(static_cast<unsigned char>(ch)) && !safe.empty() && safe.back() == '(')
-            continue;
-        safe += ch;
-        if (ch != ')')
-            continue;
-        size_t next = n + 1;
-        while (next < expression.size() && std::isspace(static_cast<unsigned char>(expression[next])))
-            ++next;
-        if (next < expression.size() && expression[next] == ')')
-            safe += " + 0";
-    }
-    return safe;
-}
 void view(Json& control, const std::string& expression, const std::string& target,
           const std::string& source = {}) {
     if (!control.contains("bindings"))
@@ -81,6 +39,8 @@ public:
     GeneratedBindingTargets generatedBindings;
     BindingSourceOwners bindingSourceOwners;
     std::set<std::string> ownedNames;
+    NativeExpressionTypes rawExpressionTypes;
+    std::vector<PayloadTransportGroup> payloadGroups;
     std::map<std::string, Json> parentRelays;
     std::map<std::string, uint64_t> next;
     std::set<std::pair<std::string, uint64_t>> allocated;
@@ -204,6 +164,7 @@ public:
             Instance packed{combined, name, start, span, {}, {}};
             const auto groupPath = path + "/" + pointerKey(name);
             const auto groupControlPath = controlPath(groupPath);
+            payloadGroups.push_back({parentPath, groupPath, name});
             const std::string groupAlias = node.value("alias", "");
             if (!groupAlias.empty())
                 addAlias(groupAlias, groupControlPath, span);
@@ -240,6 +201,7 @@ public:
                     if (item)
                         continue;
                     const std::string property = exposed(i, f, item);
+                    rawExpressionTypes[property] = NativeType::Integer;
                     view(generated, item ? "(not (#jx_item = -1))" : "#" + nativeMember(packedField.name),
                          property, readerName(packed, packedField));
                     view(parent, property, property, name);
@@ -1121,9 +1083,22 @@ public:
         }
         if (module.optimization.bindings) {
             if (c.options.onStage)
+                c.options.onStage("Analyze and simplify generated expressions");
+            optimizeGeneratedExpressions(c, module.document, generatedBindings, rawExpressionTypes,
+                                         bindingSourceOwners);
+        }
+        if (module.optimization.bindings) {
+            if (c.options.onStage)
                 c.options.onStage("Optimize bindings: CSE, fusion and hoisting");
             const auto created = optimizeBindings(module.document, generatedBindings, bindingSourceOwners);
             ownedNames.insert(created.begin(), created.end());
+            optimizeGeneratedExpressions(c, module.document, generatedBindings, rawExpressionTypes,
+                                         bindingSourceOwners);
+        }
+        if (module.optimization.payloads) {
+            if (c.options.onStage)
+                c.options.onStage("Optimize payload transport: relay whole slots");
+            optimizePayloadTransport(c, module, payloadGroups);
         }
         if (module.optimization.trees) {
             if (c.options.onStage)

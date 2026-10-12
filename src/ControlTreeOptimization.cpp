@@ -56,7 +56,8 @@ Candidate normalize(const Json& body, const std::string& path, const std::string
         if (!names.contains(name)) {
             std::string replacement;
             do {
-                replacement = name.substr(0, 1) + "__jx_tree_local_" + std::to_string(next++);
+                replacement = name.starts_with('$') ? "$__jx_0_literal_" + std::to_string(next++)
+                                                    : "#__jx_tree_local_" + std::to_string(next++);
             } while (reserved.contains(replacement));
             names[name] = replacement;
         }
@@ -248,7 +249,7 @@ class Optimizer {
     const std::set<std::string>& owned;
     std::set<std::string> reserved;
     std::map<std::string, Json> bases;
-    size_t sequence = 0, instances = 0;
+    size_t sequence = 0, instances = 0, inlined = 0;
     std::string qualify(const std::string& name) const {
         const auto space = module.document.value("namespace", "");
         return space.empty() ? name : space + "." + name;
@@ -290,6 +291,42 @@ class Optimizer {
         if (!unifier.valid)
             return;
         common.update(unifier.defaults);
+        // A derived definition initializes its parameters before inherited locals
+        // exist. Carry compiler-owned literals into that same construction scope;
+        // their canonical names sort before the expression parameters.
+        for (size_t i = 0; i < unifier.overrides.size(); ++i) {
+            auto& arguments = unifier.overrides[i];
+            std::map<std::string, Json> literals;
+            std::function<void(const Json&)> collect = [&](const Json& value) {
+                if (value.is_object())
+                    for (const auto& [key, child] : value.items()) {
+                        if (key.starts_with("$__jx_0_literal_"))
+                            literals[key] = child;
+                        collect(child);
+                    }
+                else if (value.is_array())
+                    for (const auto& child : value)
+                        collect(child);
+            };
+            collect(candidates[i].body);
+            std::vector<std::string> dependencies;
+            for (const auto& value : arguments)
+                if (value.is_string())
+                    rewriteNativeTokens(value.get<std::string>(), [&](const std::string& token) {
+                        if (literals.contains(token))
+                            dependencies.push_back(token);
+                        return token;
+                    });
+            for (const auto& token : dependencies) {
+                const auto& literal = literals.at(token);
+                if (literal.is_string() && (literal.get_ref<const std::string&>().starts_with('$') ||
+                                            literal.get_ref<const std::string&>().starts_with('(')))
+                    return; // Do not relocate a construction-time alias/expression.
+                arguments[token] = literals.at(token);
+                if (!common.contains(token) && !common.contains(token + "|default"))
+                    common[token + "|default"] = literal;
+            }
+        }
         const auto inherited = inheritance(candidates.front().key);
         const auto baseKey = name + (inherited.empty() ? "" : "@" + inherited);
         size_t oldBytes = 0, newBytes = baseKey.size() + common.dump().size();
@@ -375,6 +412,71 @@ class Optimizer {
                     visit(path + "/" + pointerKey(it.key()));
         }
     }
+    void inlineTemplates() {
+        // Single-use internal specializations with an empty instantiation have
+        // no override merge to interpret. Move their body into that exact scope
+        // before anti-unification, so nested templates can share the whole tree.
+        bool changed = true;
+        while (changed) {
+            changed = false;
+            for (const auto& [key, family] : module.templateSpecializations) {
+                if (!module.document.contains(key))
+                    continue;
+                const auto bare = key.substr(0, key.find('@'));
+                const auto qualified = qualify(bare);
+                std::vector<std::pair<std::string, std::string>> uses;
+                bool escaped = false;
+                std::function<void(const Json&, const std::string&, bool)> find;
+                find = [&](const Json& value, const std::string& path, bool entry) {
+                    if (value.is_object()) {
+                        for (const auto& [name, child] : value.items()) {
+                            const auto base = inheritance(name);
+                            if (base == bare || base == qualified) {
+                                if (entry && child.is_object() && child.empty())
+                                    uses.emplace_back(path, name);
+                                else
+                                    escaped = true;
+                            }
+                            find(child, path + "/" + pointerKey(name), false);
+                        }
+                    } else if (value.is_array()) {
+                        for (size_t i = 0; i < value.size(); ++i)
+                            find(value[i], path + "/" + std::to_string(i), path.ends_with("/controls"));
+                    } else if (value.is_string()) {
+                        const auto& text = value.get_ref<const std::string&>();
+                        // Strings/factories/dynamic names can expose definition identity.
+                        if (text.find(bare) != std::string::npos)
+                            escaped = true;
+                    }
+                };
+                find(module.document, "", false);
+                if (escaped || uses.size() != 1 || uses[0].first.starts_with("/" + pointerKey(key) + "/"))
+                    continue;
+                const auto body = module.document[key];
+                if (protectedTree(body) || body.contains("variables") || body.contains("ignored"))
+                    continue;
+                const auto& [parentPath, oldKey] = uses.front();
+                auto name = oldKey.substr(0, oldKey.find('@'));
+                if (!inheritance(key).empty())
+                    name += "@" + inheritance(key);
+                const auto from = "/" + pointerKey(key);
+                const auto oldPath = parentPath + "/" + pointerKey(oldKey);
+                const auto to = parentPath + "/" + pointerKey(name);
+                auto& parent = module.document[Json::json_pointer(parentPath)];
+                parent.erase(oldKey);
+                parent[name] = body;
+                for (auto& mapping : context.result.mappings) {
+                    if (mapping.pointer == from || mapping.pointer.starts_with(from + "/"))
+                        mapping.pointer = to + mapping.pointer.substr(from.size());
+                    else if (mapping.pointer == oldPath || mapping.pointer.starts_with(oldPath + "/"))
+                        mapping.pointer = to + mapping.pointer.substr(oldPath.size());
+                }
+                module.document.erase(key);
+                changed = true;
+                ++inlined;
+            }
+        }
+    }
 
 public:
     Optimizer(Context& context, Module& module, const std::set<std::string>& owned)
@@ -383,6 +485,7 @@ public:
     }
     void run() {
         const auto before = module.document.dump().size();
+        inlineTemplates();
         std::vector<std::pair<std::string, std::string>> templates;
         for (const auto& [key, family] : module.templateSpecializations)
             if (module.document.contains(key))
@@ -400,6 +503,7 @@ public:
         context.result.optimizationStatistics["control_trees"] = {
             {"shared_bases", bases.size()},
             {"factored_instances", instances},
+            {"inlined_specializations", inlined},
             {"saved_bytes", before > after ? before - after : 0}};
     }
 };

@@ -34,7 +34,7 @@ class FilterTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('[BedrockUICompiler] RP/ui/reservoir.jsonui: Parse and allocate', result.stdout)
         self.assertIn('Optimize control trees: anti-unification', result.stdout)
-        self.assertEqual(result.stdout.count('RP/ui/reservoir.jsonui:') , 6)
+        self.assertEqual(result.stdout.count('RP/ui/reservoir.jsonui:') , 14)
         self.assertIn('declared bindings', result.stdout)
         self.assertIn('shared trees', result.stdout)
         self.assertFalse(self.source.exists())

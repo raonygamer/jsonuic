@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **7**, compiler **0.1.0-alpha.26**. The compiler produces ordinary
+Language version **7**, compiler **0.1.0-alpha.27**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -418,7 +418,7 @@ instances. Source metadata supports declaration navigation, references and
 diagnostics through imports and unsaved documents. Those are source tools;
 runtime server transactions remain outside the compiler.
 
-`!compiler optimize disable/max` or `!compiler optimize fold/constexpr/bindings/trees
+`!compiler optimize disable/max` or `!compiler optimize fold/constexpr/bindings/trees/payloads
 enable/disable` configures optional optimizations before the document.
 Required type bounds, constants, repetition and allocation always evaluate.
 These settings do not change packing or native float/string/comparison rules.
@@ -451,6 +451,40 @@ On the Forge screen analyzed for this implementation, the pass reduced the
 authored generated-document binding count from 1455 to 1252, with the same
 layout artifacts. This measures emitted definitions, not live bindings or FPS.
 
+
+### Native expression analysis
+
+Generated expressions have a separate native-syntax analyzer. It constructs an
+operator tree, infers types from literals and proven transport sources, and
+emits the parentheses required by precedence. Right-hand arithmetic groups
+retain their evaluation order; floats are never reassociated. Authored native
+binding strings are not rewritten.
+
+Integer `+ 0`, `- 0`, `* 1` and `/ 1` can disappear when the operand is proven
+integer. Boolean casts, unknown/string operands and float signed-zero behavior
+are preserved. Native zero division returns its left token, so possibly-zero
+divisors constrain type inference. Redundant boolean `= true` comparisons can
+collapse when the emitted result remains boolean. Native delimiter separators
+are applied after simplification, and only where still required.
+
+The analysis runs before and after binding fusion under the `bindings` option.
+It does not remove dependency reads or fold unknown runtime values.
+
+### Whole-slot payload transport
+
+`!compiler optimize payloads disable;` disables the default payload transport
+pass independently. For compiler-owned pack groups it relays each reconstructed
+32-bit slot through the existing group and owner, then performs the original raw
+field extractions on that owner. This replaces two relays per field with two per
+slot; consumer transforms stay next to their consumers. Physical channel reads,
+collection indices, conditions, signed integer extraction and layout artifacts
+remain unchanged. There are no additional controls. Authored consumers of the
+intermediate group/reader controls prevent relocation.
+
+For the Forge fixture, 145 field decoders move to the existing data owner and
+17 slot relay pairs replace 145 field relay pairs, removing 256 runtime binding
+instances. This is distinct from tree deduplication, which reduces declarations
+without reducing inherited runtime instances.
 
 ### Control tree anti-unification
 
@@ -499,6 +533,12 @@ expression-valued parameter read by the native binding getter. Conditional
 `requires` condition cannot supply these values in the game. No additional
 expression binding or control is introduced. Plain parameters preserve their
 JSON scalar type, including explicit floats.
+Compiler-owned literals needed by an expression parameter are copied into its
+derived construction scope. Their canonical variable names sort before the
+parameters, so native initialization never depends on a later inherited local.
+Single-use internal template specializations with empty instantiations are
+inlined before factoring; shared, dynamic or modified references retain their
+definitions.
 Compiler-owned temporary names are normalized locally; authored names and
 quoted literal contents remain untouched. Source mappings follow the shared
 body or the corresponding instance parameter.
@@ -509,25 +549,29 @@ blocks and varying `$alias` values whose construction scope cannot safely move.
 Groups with negligible byte savings stay inline. Slot decoders, layout artifacts
 and compatibility hashes remain unchanged.
 
-For the Forge fixture, four shared bodies replace 72 repeated trees (54 item
-cells, 16 liquid specializations and two fuel controls). Compact output falls
-from 396,308 to 246,201 bytes, and declared bindings from 1,252 to 612. Inherited
-instances still create their own runtime bindings. These numbers measure output
-size and declarations; they do not establish native parsing time or FPS.
+For the Forge fixture, three shared bodies replace 64 repeated trees (54 item
+cells, eight complete liquid trees and two fuel controls). Sixteen single-use
+liquid specialization definitions are inlined. Combined with payload transport,
+356 binding declarations remain, versus 612 before these changes. Inherited
+instances still create their own runtime bindings; tree sharing alone does not
+establish native parsing time or FPS.
 
 ### Compilation stages and statistics
 
-The CLI prints stage names and one successful compilation summary per input to
+The CLI prints stage names and a multiline successful compilation summary per input to
 stderr, keeping JSON stdout valid. The Regolith filter prints the stages with
 elapsed milliseconds and a summary for every compiled file, including modules
-with no UI controls. Stages cover parsing/allocation, lowering, binding
-optimization, control tree optimization and layout emission; disabled passes
+with no UI controls. Stages cover parsing/allocation, lowering, native expression analysis, binding
+optimization, payload transport, control tree optimization and layout emission; disabled passes
 are omitted.
 
 The summary reports declared bindings (and view bindings), static control
 bodies, top-level definitions, template specializations, output bytes and
 compilation time. Tree statistics include shared bases, factored instances and
-compact bytes saved. Control bodies include shared definitions and thin aliases;
+inlined specializations and compact bytes saved. Payload statistics report
+relayed slots, relocated field decoders and removed binding instances. Expression
+statistics count changed generated expressions across both analysis passes.
+Control bodies include shared definitions and thin aliases;
 the counts do not expand inheritance, factories or runtime collections.
 
 `--plan` includes `statistics` and `stages` alongside its existing document,

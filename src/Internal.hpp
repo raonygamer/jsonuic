@@ -60,7 +60,7 @@ struct Constant {
     bool exported;
 };
 struct Optimization {
-    bool fold = true, constexprExpressions = true, bindings = true, trees = true;
+    bool fold = true, constexprExpressions = true, bindings = true, trees = true, payloads = true;
 };
 struct BuiltinAlias {
     std::string target;
@@ -102,6 +102,11 @@ std::vector<Token> lex(const std::string& file, const std::string& text);
 void pack(Structure& structure);
 void packFree(Structure& structure);
 void lower(Context& context, Module& module);
+struct PayloadTransportGroup {
+    std::string ownerPath, groupPath, name;
+};
+void optimizePayloadTransport(Context& context, Module& module,
+                              const std::vector<PayloadTransportGroup>& groups);
 void deduplicateControlTrees(Context& context, Module& module, const std::set<std::string>& ownedNames);
 void emitLayouts(Context& context, const Module& module);
 void fingerprint(Json& layout);

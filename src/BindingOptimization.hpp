@@ -10,5 +10,5 @@ using BindingSourceOwners = std::map<std::pair<std::string, std::string>, std::s
 std::string rewriteNativeTokens(const std::string& text,
                                 const std::function<std::string(const std::string&)>& replace);
 std::set<std::string> optimizeBindings(Json& document, const GeneratedBindingTargets& targets,
-                                       BindingSourceOwners owners);
+                                       BindingSourceOwners& owners);
 } // namespace bedrock::jsonui::detail

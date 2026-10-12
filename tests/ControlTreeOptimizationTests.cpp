@@ -1,3 +1,4 @@
+#include "../src/BindingOptimization.hpp"
 #include "BedrockJsonUI/Compiler.hpp"
 #include <iostream>
 #include <stdexcept>
@@ -123,6 +124,54 @@ int main() {
         require(bases(templates) == 1 && templates.document["root"]["controls"].size() == 12,
                 "Template specializations share a body while retaining their public aliases");
         validMappings(templates);
+        require(templates.statistics()["template_specializations"] == 0 &&
+                    templates.optimizationStatistics["control_trees"]["inlined_specializations"] == 12,
+                "Single-use internal aliases are inlined before factoring");
+        const auto escaping = compile(R"jx({"namespace":"test",
+            !template<Integer I> "cell":{"type":"panel","$index":I},
+            "root":{"controls":[{"first@cell<0>":{}},{"second@cell<0>":{}}]}})jx");
+        require(escaping.statistics()["template_specializations"] == 1,
+                "Multiply used specializations retain one definition");
+        const auto literals = compile(R"jx(
+            !structure Data { Value: Radix<16>; }
+            {"namespace":"test","root":{"controls":[!packgroup Bus [!use in range(12) Data as Records[]];
+              !for i in range(12) {"cell_<i>":{"type":"panel","size":[24,24],
+                "alpha":!expr(!ref(Records[i].Value) * 1.0 / 64),
+                "controls":[{"nested":{"type":"image","size":[16,16],
+                    "alpha":!expr(!ref(Records[i].Value) * 2.0 / 32),
+                    "texture":"textures/ui/test","anchor_from":"center","anchor_to":"center"}}]}}]}}
+        )jx");
+        require(bases(literals) > 0, "Literal scope regression exercises factoring");
+        size_t checks = 0;
+        std::function<void(const Json&)> construction = [&](const Json& value) {
+            if (value.is_object()) {
+                std::map<std::string, Json> ordered;
+                for (const auto& [key, child] : value.items())
+                    if (key.starts_with('$'))
+                        ordered[key] = child;
+                std::set<std::string> available;
+                for (const auto& [key, argument] : ordered) {
+                    if (argument.is_string())
+                        bedrock::jsonui::detail::rewriteNativeTokens(
+                            argument.get<std::string>(), [&](const std::string& token) {
+                                if (token.starts_with("$__jx_0_literal_")) {
+                                    ++checks;
+                                    require(available.contains(token),
+                                            "Literal must exist before expression construction, without "
+                                            "inherited locals");
+                                }
+                                return token;
+                            });
+                    available.insert(key.ends_with("|default") ? key.substr(0, key.size() - 8) : key);
+                }
+                for (const auto& child : value)
+                    construction(child);
+            } else if (value.is_array())
+                for (const auto& child : value)
+                    construction(child);
+        };
+        construction(literals.document);
+        require(checks >= 24, "Constructor check covers both outer and nested expression parameters");
         const std::string packed = R"jx(!structure Data { Value: Radix<256>; Slot: ItemSlot; }
             {"namespace":"test","root":{"controls":[!packgroup Bus [!use in range(12) Data as Records[]];]}}
             !emitlayout(root) to "layout.json";)jx";
@@ -135,7 +184,9 @@ int main() {
         options.onStage = [&](const std::string& stage) { stages.push_back(stage); };
         require(Compiler(options).compileText("stages", "!language latest; {}").ok(), "Observer compiles");
         require(stages == std::vector<std::string>{"Parse and allocate", "Lower transport and bindings",
+                                                   "Analyze and simplify generated expressions",
                                                    "Optimize bindings: CSE, fusion and hoisting",
+                                                   "Optimize payload transport: relay whole slots",
                                                    "Optimize control trees: anti-unification",
                                                    "Emit layouts"},
                 "Host progress reports real passes in order");

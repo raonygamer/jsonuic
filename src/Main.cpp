@@ -116,18 +116,29 @@ int main(int argc, char** argv) {
         statistics["output_bytes"] = document.size() + 1;
         statistics["compile_ms"] = elapsed;
         const auto report = [&] {
-            std::cerr << "[BedrockUICompiler] " << input.filename().string() << ": " << statistics["bindings"]
-                      << " declared bindings (" << statistics["binding_types"].value("view", size_t{0})
-                      << " view), " << statistics["controls"] << " control bodies, "
-                      << statistics["definitions"] << " definitions, "
-                      << statistics["template_specializations"] << " template specializations, "
-                      << statistics["output_bytes"] << " bytes, " << std::fixed << std::setprecision(2)
-                      << elapsed << " ms";
+            const auto prefix = "[BedrockUICompiler] " + input.filename().string() + ": ";
+            std::cerr << prefix << statistics["bindings"] << " declared bindings ("
+                      << statistics["binding_types"].value("view", size_t{0}) << " view)\n"
+                      << prefix << statistics["controls"] << " control bodies, " << statistics["definitions"]
+                      << " definitions, " << statistics["template_specializations"]
+                      << " template specializations\n"
+                      << prefix << statistics["output_bytes"] << " bytes, " << std::fixed
+                      << std::setprecision(2) << elapsed << " ms\n";
             const auto trees = result.optimizationStatistics.value("control_trees", Json::object());
             if (!trees.empty())
-                std::cerr << "; " << trees["shared_bases"] << " shared trees, " << trees["factored_instances"]
-                          << " factored instances, " << trees["saved_bytes"] << " bytes saved (compact)";
-            std::cerr << '\n';
+                std::cerr << prefix << trees["shared_bases"] << " shared trees, "
+                          << trees["factored_instances"] << " factored instances, "
+                          << trees["inlined_specializations"] << " inlined specializations\n"
+                          << prefix << "Trees: " << trees["saved_bytes"] << " bytes saved (compact)\n";
+            const auto payloads = result.optimizationStatistics.value("payload_transport", Json::object());
+            if (!payloads.empty())
+                std::cerr << prefix << "Payloads: " << payloads["relayed_slots"] << " slots, "
+                          << payloads["moved_decoders"] << " moved decoders, " << payloads["removed_bindings"]
+                          << " fewer bindings\n";
+            const auto expressions = result.optimizationStatistics.value("expressions", Json::object());
+            if (!expressions.empty())
+                std::cerr << prefix << "Expressions: " << expressions["simplified"] << " simplified, "
+                          << expressions["saved_bytes"] << " bytes saved\n";
         };
         // Build hosts own output placement. Preserve serialized JSON (including 1.0)
         // so a JavaScript host cannot accidentally change native expression types.

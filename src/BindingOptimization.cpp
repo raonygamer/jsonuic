@@ -1,4 +1,5 @@
 #include "BindingOptimization.hpp"
+#include "NativeExpression.hpp"
 #include <algorithm>
 #include <cctype>
 #include <functional>
@@ -151,7 +152,7 @@ void deduplicate(Json& node, const std::set<std::string>& targets) {
 class Optimizer {
     Json& document;
     const GeneratedBindingTargets& targets;
-    BindingSourceOwners owners;
+    BindingSourceOwners& owners;
     std::set<std::string> names;
     size_t identifier = 0;
     std::set<std::string> created;
@@ -223,7 +224,7 @@ class Optimizer {
                     }
                     hasImport = true;
                     // Keep imported arithmetic grouped, including its native type-preserving separators.
-                    substitutions[token] = value.starts_with('(') ? value : "(" + value + ")";
+                    substitutions[token] = value;
                     const auto owner = owners.find({path, token});
                     sourceOwners.insert(owner == owners.end() ? "" : owner->second);
                 } else if (token.starts_with("#jx_literal_") && node.contains("property_bag") &&
@@ -356,8 +357,8 @@ class Optimizer {
     }
 
 public:
-    Optimizer(Json& document, const GeneratedBindingTargets& targets, BindingSourceOwners owners)
-        : document(document), targets(targets), owners(std::move(owners)) {
+    Optimizer(Json& document, const GeneratedBindingTargets& targets, BindingSourceOwners& owners)
+        : document(document), targets(targets), owners(owners) {
         collectNames(document);
     }
     const std::set<std::string>& createdNames() const {
@@ -374,8 +375,8 @@ public:
 };
 } // namespace
 std::set<std::string> optimizeBindings(Json& document, const GeneratedBindingTargets& targets,
-                                       BindingSourceOwners owners) {
-    Optimizer optimizer(document, targets, std::move(owners));
+                                       BindingSourceOwners& owners) {
+    Optimizer optimizer(document, targets, owners);
     optimizer.run();
     return optimizer.createdNames();
 }

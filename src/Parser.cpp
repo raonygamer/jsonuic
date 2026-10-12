@@ -461,8 +461,9 @@ void Parser::compilerOptions() {
         module.optimization.constexprExpressions = enabled;
         module.optimization.bindings = enabled;
         module.optimization.trees = enabled;
+        module.optimization.payloads = enabled;
     } else if (option.text == "fold" || option.text == "constexpr" || option.text == "bindings" ||
-               option.text == "trees") {
+               option.text == "trees" || option.text == "payloads") {
         auto setting = identifier();
         if (setting.text != "enable" && setting.text != "disable")
             throw Failure("Expected enable or disable", setting.span);
@@ -472,8 +473,10 @@ void Parser::compilerOptions() {
             module.optimization.constexprExpressions = setting.text == "enable";
         else if (option.text == "bindings")
             module.optimization.bindings = setting.text == "enable";
-        else
+        else if (option.text == "trees")
             module.optimization.trees = setting.text == "enable";
+        else
+            module.optimization.payloads = setting.text == "enable";
     } else
         throw Failure("Unknown compiler optimization option '" + option.text + "'", option.span);
     accept(";");

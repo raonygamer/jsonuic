@@ -89,7 +89,7 @@ int main() {
         require(metadataButton["size"][0] == metadataFields["value"]["index"].get<int>() + 2 &&
                 !metadataButton.contains("bindings"), "Index metadata folds without runtime bindings, including radix fields");
         require(metadata.references.size() == 4, "Metadata references retain field navigation");
-        auto groupedMetadata = compiler.compileText("group-metadata", R"jx(!language 5;
+        auto groupedMetadata = compiler.compileText("group-metadata", R"jx(!language 5; !compiler optimize trees disable;
             !structure Data { value: Radix<16>; item: ItemSlot; }
             {"namespace":"slots", !template<Integer I> "button": {
                 "type":"button", "collection_index":!indexof(!ref(records[I].item)),
@@ -198,7 +198,7 @@ int main() {
             {"zero@empty<>":{}}
           ]}
         })jx";
-        auto templated = compiler.compileText("templates", templateSource);
+        auto templated = compiler.compileText("templates", std::string("!language 5; !compiler optimize trees disable;") + std::string(templateSource).substr(12));
         if (!templated.ok()) throw std::runtime_error(templated.diagnostics.front().message);
         require(templated.document.dump().find("!template") == std::string::npos,
                 "Templates are compile-time declarations");
@@ -219,7 +219,7 @@ int main() {
                 ++bases;
             }
         require(bases == 2, "Each distinct argument produces one specialized base");
-        auto forwardTemplate = compiler.compileText("forward-template", R"jx(!language 5; {"namespace":"t",
+        auto forwardTemplate = compiler.compileText("forward-template", R"jx(!language 5; !compiler optimize trees disable; {"namespace":"t",
             "main":{"controls":[{"control@base<3>":{}}]},
             !template<Integer Index> "base":{"type":"panel","$index":Index}})jx");
         require(forwardTemplate.ok(), "Template declarations support forward references");

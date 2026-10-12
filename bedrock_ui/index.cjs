@@ -66,8 +66,18 @@ async function run() {
             if (bundle.statistics) {
                 const s = bundle.statistics;
                 const t = s.optimization?.control_trees;
-                const trees = t ? `; ${t.shared_bases} shared trees, ${t.factored_instances} factored instances, ${t.saved_bytes} bytes saved (compact)` : '';
-                console.info(`[BedrockUICompiler] ${name}: ${s.bindings} declared bindings (${s.binding_types.view ?? 0} view), ${s.controls} control bodies, ${s.definitions} definitions, ${s.template_specializations} template specializations, ${s.output_bytes} bytes, ${s.compile_ms.toFixed(2)} ms${trees}`);
+                const log = message => console.info(`[BedrockUICompiler] ${name}: ${message}`);
+                log(`${s.bindings} declared bindings (${s.binding_types.view ?? 0} view)`);
+                log(`${s.controls} control bodies, ${s.definitions} definitions, ${s.template_specializations} template specializations`);
+                log(`${s.output_bytes} bytes, ${s.compile_ms.toFixed(2)} ms`);
+                if (t) {
+                    log(`${t.shared_bases} shared trees, ${t.factored_instances} factored instances, ${t.inlined_specializations} inlined specializations`);
+                    log(`Trees: ${t.saved_bytes} bytes saved (compact)`);
+                }
+                const p = s.optimization?.payload_transport;
+                if (p) log(`Payloads: ${p.relayed_slots} slots, ${p.moved_decoders} moved decoders, ${p.removed_bindings} fewer bindings`);
+                const e = s.optimization?.expressions;
+                if (e) log(`Expressions: ${e.simplified} simplified, ${e.saved_bytes} bytes saved`);
             }
             return bundle;
         };
