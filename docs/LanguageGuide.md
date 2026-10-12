@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **7**, compiler **0.1.0-alpha.29**. The compiler produces ordinary
+Language version **7**, compiler **0.1.0-alpha.30**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -603,14 +603,15 @@ alone do not measure instantiated binding counts or native frame time.
 
 ### Compilation stages and statistics
 
-The CLI prints stage names and a multiline successful compilation summary per input to
-stderr, keeping JSON stdout valid. The Regolith filter prints the stages with
-elapsed milliseconds and a summary for every compiled file, including modules
-with no UI controls. Stages cover parsing/allocation, lowering, native expression analysis, binding
+The CLI prints one successful summary line per input to stderr: declared bindings,
+output bytes and compilation time. JSON stdout stays valid. Use `--verbose` for
+stage names and detailed multiline statistics. The Regolith filter defaults to
+the same concise summary; set `settings.verbose: true` for stages with elapsed
+milliseconds and detailed statistics, including modules with no UI controls. Stages cover parsing/allocation, lowering, native expression analysis, binding
 optimization, payload transport, control tree optimization and layout emission; disabled passes
 are omitted.
 
-The summary reports declared bindings (and view bindings), static control
+The verbose summary reports declared bindings (and view bindings), static control
 bodies, top-level definitions, template specializations, output bytes and
 compilation time. Tree statistics include shared bases, factored instances and
 inlined specializations and compact bytes saved. Payload statistics report
@@ -619,7 +620,7 @@ statistics count changed generated expressions across both analysis passes.
 Control bodies include shared definitions and thin aliases;
 the counts do not expand inheritance, factories or runtime collections.
 
-`--plan` includes `statistics` and `stages` alongside its existing document,
+Regardless of verbosity, `--plan` includes `statistics` and `stages` alongside its existing document,
 artifacts and dependencies. `statistics.output_bytes` counts serialized UI JSON
 plus its trailing newline, honoring `--compact`; it excludes layout artifacts
 and the plan envelope. `statistics.optimization.control_trees.saved_bytes`

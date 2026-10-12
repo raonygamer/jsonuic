@@ -23,10 +23,13 @@ function write(file, content) {
 async function run() {
     const settings = JSON.parse(process.argv[2] || '{}');
     for (const key of Object.keys(settings)) {
-        if (!['compiler', 'shared', 'register', 'compact'].includes(key)) throw new Error(`Unknown setting: ${key}`);
+        if (!['compiler', 'shared', 'register', 'compact', 'verbose'].includes(key)) throw new Error(`Unknown setting: ${key}`);
     }
     if (settings.compact !== undefined && typeof settings.compact !== 'boolean')
         throw new Error('compact must be a boolean');
+    if (settings.verbose !== undefined && typeof settings.verbose !== 'boolean')
+        throw new Error('verbose must be a boolean');
+    const verbose = settings.verbose === true;
     const compact = settings.compact !== false;
     if (settings.register !== undefined && typeof settings.register !== 'boolean')
         throw new Error('register must be a boolean');
@@ -54,36 +57,40 @@ async function run() {
         if (fs.existsSync(sharedSource)) fs.cpSync(sharedSource, shared, { recursive: true });
         else fs.mkdirSync(shared);
         const compile = file => {
-            const result = spawnSync(compiler, [file, '--shared', shared, '--plan', ...(compact ? ['--compact'] : [])], {
+            const result = spawnSync(compiler, [file, '--shared', shared, '--plan', ...(compact ? ['--compact'] : []), ...(verbose ? ['--verbose'] : [])], {
                 encoding: 'utf8', maxBuffer: 128 * 1024 * 1024
             });
             if (result.error) throw result.error;
             if (result.status !== 0) throw new Error(result.stderr.trim() || `Compilation failed: ${file}`);
             const bundle = JSON.parse(result.stdout);
             const name = path.relative(workspace, file).split(path.sep).join('/');
-            for (const stage of bundle.stages ?? [])
+            for (const stage of verbose ? bundle.stages ?? [] : [])
                 console.info(`[BedrockUICompiler] ${name}: ${stage.name} (${stage.milliseconds.toFixed(2)} ms)`);
             if (bundle.statistics) {
                 const s = bundle.statistics;
                 const t = s.optimization?.control_trees;
                 const log = message => console.info(`[BedrockUICompiler] ${name}: ${message}`);
-                log(`${s.bindings} declared bindings (${s.binding_types.view ?? 0} view)`);
-                log(`${s.controls} control bodies, ${s.definitions} definitions, ${s.template_specializations} template specializations`);
-                log(`${s.output_bytes} bytes, ${s.compile_ms.toFixed(2)} ms`);
-                if (t) {
-                    log(`${t.shared_bases} shared trees, ${t.factored_instances} factored instances, ${t.inlined_specializations} inlined specializations`);
-                    log(`Trees: ${t.saved_bytes} bytes saved (compact)`);
+                if (!verbose) {
+                    log(`${s.bindings} declared bindings, ${s.output_bytes} bytes, ${s.compile_ms.toFixed(2)} ms`);
+                } else {
+                    log(`${s.bindings} declared bindings (${s.binding_types.view ?? 0} view)`);
+                    log(`${s.controls} control bodies, ${s.definitions} definitions, ${s.template_specializations} template specializations`);
+                    log(`${s.output_bytes} bytes, ${s.compile_ms.toFixed(2)} ms`);
+                    if (t) {
+                        log(`${t.shared_bases} shared trees, ${t.factored_instances} factored instances, ${t.inlined_specializations} inlined specializations`);
+                        log(`Trees: ${t.saved_bytes} bytes saved (compact)`);
+                    }
+                    const p = s.optimization?.payload_transport;
+                    if (p) log(`Payloads: ${p.relayed_slots} slots, ${p.moved_decoders} moved decoders, ${p.removed_bindings} fewer bindings`);
+                    const d = s.optimization?.decoders;
+                    if (d) log(`Decoders: ${d.shared_expressions} shared expressions, ${d.saved_bytes} bytes saved`);
+                    const r = s.optimization?.relays;
+                    if (r) log(`Relays: ${r.removed_bindings} fewer bindings`);
+                    const n = s.optimization?.names;
+                    if (n) log(`Names: ${n.renamed} compacted, ${n.saved_bytes} bytes saved`);
+                    const e = s.optimization?.expressions;
+                    if (e) log(`Expressions: ${e.simplified} simplified, ${e.saved_bytes} bytes saved`);
                 }
-                const p = s.optimization?.payload_transport;
-                if (p) log(`Payloads: ${p.relayed_slots} slots, ${p.moved_decoders} moved decoders, ${p.removed_bindings} fewer bindings`);
-                const d = s.optimization?.decoders;
-                if (d) log(`Decoders: ${d.shared_expressions} shared expressions, ${d.saved_bytes} bytes saved`);
-                const r = s.optimization?.relays;
-                if (r) log(`Relays: ${r.removed_bindings} fewer bindings`);
-                const n = s.optimization?.names;
-                if (n) log(`Names: ${n.renamed} compacted, ${n.saved_bytes} bytes saved`);
-                const e = s.optimization?.expressions;
-                if (e) log(`Expressions: ${e.simplified} simplified, ${e.saved_bytes} bytes saved`);
             }
             return bundle;
         };

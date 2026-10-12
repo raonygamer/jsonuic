@@ -30,14 +30,18 @@ int main(int argc, char** argv) {
         if (argc < 2) {
             std::cerr
                 << "bedrock-ui-compiler INPUT.jsonui [-o OUTPUT.json] [--layout FILE] [--metadata FILE] "
-                   "[--shared DIRECTORY] [--plan] [--compact]\n";
+                   "[--shared DIRECTORY] [--plan] [--compact] [--verbose]\n";
             return 2;
         }
         fs::path input = fs::weakly_canonical(argv[1]), output, layout, metadata, shared;
-        bool plan = false;
+        bool plan = false, verbose = false;
         int indent = 4;
         for (int i = 2; i < argc; ++i) {
             std::string flag = argv[i];
+            if (flag == "--verbose") {
+                verbose = true;
+                continue;
+            }
             if (flag == "--compact") {
                 indent = -1;
                 continue;
@@ -92,7 +96,8 @@ int main(int argc, char** argv) {
             finishStage();
             stageStarted = Clock::now();
             stages.push_back({{"name", stage}, {"milliseconds", 0.0}});
-            std::cerr << "[BedrockUICompiler] " << input.filename().string() << ": " << stage << '\n';
+            if (verbose)
+                std::cerr << "[BedrockUICompiler] " << input.filename().string() << ": " << stage << '\n';
         };
         options.resolveImport = [&](const std::string& importer, const std::string& specifier) {
             const auto path = resolvePath(importer, specifier);
@@ -117,6 +122,12 @@ int main(int argc, char** argv) {
         statistics["compile_ms"] = elapsed;
         const auto report = [&] {
             const auto prefix = "[BedrockUICompiler] " + input.filename().string() + ": ";
+            if (!verbose) {
+                std::cerr << prefix << statistics["bindings"] << " declared bindings, "
+                          << statistics["output_bytes"] << " bytes, " << std::fixed
+                          << std::setprecision(2) << elapsed << " ms\n";
+                return;
+            }
             std::cerr << prefix << statistics["bindings"] << " declared bindings ("
                       << statistics["binding_types"].value("view", size_t{0}) << " view)\n"
                       << prefix << statistics["controls"] << " control bodies, " << statistics["definitions"]

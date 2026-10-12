@@ -638,5 +638,6 @@ for an unoptimized baseline. See [binding optimization](docs/LanguageGuide.md#ge
 Repeated control trees and template specializations share ordinary JSONUI
 inheritance bases, with native variables for differing indices, names and whole
 source expressions. Use `!compiler optimize trees disable;` for comparisons.
-The CLI/filter report compilation stages and per-file declaration/byte statistics.
+The CLI/filter print one line per file with binding count, bytes and compilation time.
+Use CLI `--verbose` or filter `settings.verbose: true` for stages and detailed statistics.
 See [tree anti-unification and statistics](docs/LanguageGuide.md#control-tree-anti-unification).

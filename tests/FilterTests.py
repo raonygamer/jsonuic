@@ -32,11 +32,11 @@ class FilterTests(unittest.TestCase):
     def test_compile_stage_register_and_preserve_sources(self):
         result = self.run_filter()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('[BedrockUICompiler] RP/ui/reservoir.jsonui: Parse and allocate', result.stdout)
-        self.assertIn('Optimize control trees: anti-unification', result.stdout)
-        self.assertEqual(result.stdout.count('RP/ui/reservoir.jsonui:') , 18)
+        self.assertNotIn('Parse and allocate', result.stdout)
+        self.assertNotIn('Optimize control trees: anti-unification', result.stdout)
+        self.assertEqual(result.stdout.count('RP/ui/reservoir.jsonui:') , 1)
         self.assertIn('declared bindings', result.stdout)
-        self.assertIn('shared trees', result.stdout)
+        self.assertNotIn('shared trees', result.stdout)
         self.assertFalse(self.source.exists())
         self.assertTrue(self.output.exists())
         self.assertTrue(self.manifest.exists())
@@ -45,6 +45,23 @@ class FilterTests(unittest.TestCase):
         self.assertIn('1.0', self.output.read_text())
         self.assertEqual(json.loads((self.work / 'RP/ui/_ui_defs.json').read_text())['ui_defs'], ['ui/reservoir.json'])
         self.assertTrue(json.loads(self.manifest.read_text())['instances'])
+
+    def test_verbose_logging_preserves_output(self):
+        result = self.run_filter()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        document = self.output.read_bytes()
+        self.output.unlink()
+        self.source.write_text((self.project / 'packs/RP/ui/reservoir.jsonui').read_text())
+        result = self.run_filter(verbose=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(document, self.output.read_bytes())
+        self.assertIn('Parse and allocate', result.stdout)
+        self.assertIn('shared trees', result.stdout)
+        self.assertEqual(result.stdout.count('RP/ui/reservoir.jsonui:'), 18)
+
+    def test_invalid_verbose_setting_is_rejected(self):
+        self.assertNotEqual(self.run_filter(verbose='true').returncode, 0)
+        self.assertFalse(self.output.exists())
 
     def test_shared_module_retains_ancestor_workspace_import_scopes(self):
         catalog = self.project / 'catalog'
