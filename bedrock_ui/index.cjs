@@ -1,7 +1,6 @@
 // Regolith/rgl host. The compiler library itself performs no filesystem writes.
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
 const { spawnSync } = require('node:child_process');
 
 function inside(root, file) {
@@ -44,7 +43,10 @@ async function run() {
     const sharedSource = path.resolve(project, settings.shared || 'shared');
     const sharedOutput = path.join(workspace, 'data/bedrock_ui/shared');
     const inputs = files(path.join(workspace, 'RP')).filter(file => file.endsWith('.jsonui'));
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'bedrock-ui-filter-'));
+    // Keep staged shared modules below the build workspace so ancestor import
+    // scopes remain reachable (not under the unrelated OS temporary directory).
+    const scratch = fs.mkdtempSync(path.join(workspace, '.bedrock-ui-filter-'));
+
     const shared = path.join(scratch, 'shared');
     try {
         // Resolve imports against a copy; !emitlayout never touches project/shared.

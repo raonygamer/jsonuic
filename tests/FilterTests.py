@@ -41,6 +41,23 @@ class FilterTests(unittest.TestCase):
         self.assertEqual(json.loads((self.work / 'RP/ui/_ui_defs.json').read_text())['ui_defs'], ['ui/reservoir.json'])
         self.assertTrue(json.loads(self.manifest.read_text())['instances'])
 
+    def test_shared_module_retains_ancestor_workspace_import_scopes(self):
+        catalog = self.project / 'catalog'
+        catalog.mkdir()
+        (catalog / 'liquids.jsonui').write_text('!language 7; !export enum Liquid : Radix<3> { None; Lava; Water; }')
+        (self.project / 'jsonui.config.json').write_text(json.dumps({'imports': {'@ages/core': 'catalog'}}))
+        original = '!language 7; !import { Liquid } from "@ages/core/liquids.jsonui"; !export structure Data { Type: Liquid; }'
+        (self.project / 'shared/protocol.jsonui').write_text(original)
+        self.source.write_text('!language 7; !import { Data } from "@shared/protocol.jsonui"; '
+                               '{"namespace":"scoped", "main":{"controls":[!use Data as data;]}} '
+                               '!emitlayout(data) to "@shared/layout.json";')
+        result = self.run_filter()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        emitted = json.loads((self.work / 'data/bedrock_ui/shared/layout.json').read_text())
+        self.assertEqual(emitted['structures']['Data']['fields']['Type']['enum']['members']['Water'], 2)
+        self.assertEqual((self.project / 'shared/protocol.jsonui').read_text(), original)
+        self.assertFalse(list(self.work.glob('.bedrock-ui-filter-*')))
+
     def test_compact_default_preserves_strings_and_float_literals(self):
         result = self.run_filter()
         self.assertEqual(result.returncode, 0, result.stderr)
