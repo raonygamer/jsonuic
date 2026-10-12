@@ -7,9 +7,8 @@
 namespace bedrock::jsonui::detail {
 // Bounded deterministic multistart best-fit. Exact integer products decide fit;
 // floating point only chooses candidate orders, never field locations or bounds.
-void packFree(Structure& s, uint64_t capacity) {
-    if (s.countCarrier) capacity = 1u << 30;
-    for (auto& f : s.fields) f.channel = s.countCarrier ? "color_count" : "color";
+void packFree(Structure& s) {
+    constexpr auto capacity = SlotCapacity;
     for (const auto& f : s.fields)
         if (f.kind == "radix" && f.radix > capacity)
             throw Failure("Field exceeds pack group payload capacity", f.source);

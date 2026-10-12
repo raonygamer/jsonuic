@@ -68,7 +68,6 @@ private:
     std::string string();
     int64_t integer();
     int64_t typeInteger();
-    bool carrier();
     void structure(bool exported);
     void constant(bool exported);
     void compilerOptions();
@@ -298,15 +297,6 @@ void Parser::compilerOptions() {
     accept(";");
 }
 
-bool Parser::carrier() {
-    expect("(");
-    const auto width = take();
-    if (width.text != "24" && width.text != "30")
-        throw Failure("Supported carriers: 24bit (color) and 30bit (color plus count)", width.span);
-    expect("bit");
-    expect(")");
-    return width.text == "30";
-}
 void Parser::structure(bool exported) {
     auto name = identifier();
     Structure s;
@@ -331,10 +321,10 @@ void Parser::structure(bool exported) {
             expect(",");
             f.max = typeInteger();
             expect(">");
-            if (f.min < -1073741824 || f.max > 1073741823 || f.min > f.max)
-                throw Failure("Radix bounds must be ordered and fit signed 30-bit field bounds", f.source);
+            if (f.min < -2147483648LL || f.max > 2147483647LL || f.min > f.max)
+                throw Failure("Radix bounds must be ordered and fit signed 32-bit field bounds", f.source);
             f.radix = static_cast<uint64_t>(f.max - f.min) + 1;
-            if (f.radix > (1u << 30)) throw Failure("Field exceeds the largest transport channel", f.source);
+            if (f.radix > SlotCapacity) throw Failure("Field exceeds the largest transport channel", f.source);
         } else if (f.kind != "ItemSlot" && !module.structures.contains(f.kind))
             throw Failure("Unknown field type '" + f.kind + "'", f.source);
         std::set<std::string> modifiers;
@@ -366,7 +356,6 @@ void Parser::structure(bool exported) {
             const auto& nested = module.structures.at(f.kind);
             c.result.references.push_back({type.span, nested.source});
             s.nestedTypes[f.name] = {f.kind, f.source};
-            s.countCarrier |= nested.countCarrier;
             for (const auto& [path, info] : nested.nestedTypes)
                 s.nestedTypes[f.name + "." + path] = info;
             for (auto leaf : nested.fields) {
@@ -385,24 +374,19 @@ void Parser::structure(bool exported) {
             }
         } else s.fields.push_back(f);
     }
-    bool hasCarrier = false;
     while (peek().text == "!collection" || peek().text == "!pack_aggressive" || peek().text == "!aggressive" ||
-           peek().text == "!pack_sequential_radixes" || peek().text == "!carrier") {
+           peek().text == "!pack_sequential_radixes") {
         auto modifier = take();
         if (modifier.text == "!collection") {
             expect("(");
             s.collection = string();
             s.explicitCollection = true;
             expect(")");
-        } else if (modifier.text == "!carrier") {
-            if (hasCarrier) throw Failure("Duplicate carrier modifier", modifier.span);
-            s.countCarrier = carrier();
-            hasCarrier = true;
         } else
             s.aggressive = modifier.text == "!pack_aggressive" || modifier.text == "!aggressive";
     }
     accept(";");
-    pack(s, c.options.payloadCapacity);
+    pack(s);
     if (module.structures.contains(s.name) || constants.contains(s.name))
         throw Failure("Duplicate structure '" + s.name + "'", s.source);
     c.result.symbols.push_back({s.name, "structure", std::to_string(s.slots) + " slots", s.source});
@@ -966,8 +950,8 @@ Json Parser::value(const std::string& path, size_t depth) {
         if (accept("at")) {
             expect("("); result["start"] = allocationExpression(); expect(")");
         }
-        bool aggressive = false, hasCarrier = false;
-        while (peek().text == "!pack_aggressive" || peek().text == "!aggressive" || peek().text == "!carrier" || peek().text == "!alias") {
+        bool aggressive = false;
+        while (peek().text == "!pack_aggressive" || peek().text == "!aggressive" || peek().text == "!alias") {
             const auto modifier = take();
             if (modifier.text == "!pack_aggressive" || modifier.text == "!aggressive") {
                 if (aggressive) throw Failure("Duplicate packing modifier", modifier.span);
@@ -976,10 +960,6 @@ Json Parser::value(const std::string& path, size_t depth) {
                 if (result.contains("alias")) throw Failure("Duplicate alias modifier", modifier.span);
                 --position;
                 result["alias"] = alias();
-            } else {
-                if (hasCarrier) throw Failure("Duplicate carrier modifier", modifier.span);
-                result["count_carrier"] = carrier();
-                hasCarrier = true;
             }
         }
         result["aggressive"] = aggressive;

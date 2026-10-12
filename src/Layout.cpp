@@ -4,23 +4,19 @@
 #include <set>
 
 namespace bedrock::jsonui::detail {
-uint64_t channelCapacity(const Field& field, uint64_t colorCapacity) {
-    return field.channel == "color_count" ? (1u << 30) : colorCapacity;
-}
-void pack(Structure& s, uint64_t capacity) {
-    if (s.countCarrier) capacity = 1u << 30;
+void pack(Structure& s) {
+    constexpr auto capacity = SlotCapacity;
     std::set<std::string> nativeNames;
     for (auto& f : s.fields) {
         if (!nativeNames.insert(nativeMember(f.name)).second)
             throw Failure("Ambiguous generated member property", f.source);
         if (f.collection.empty() && s.explicitCollection) f.explicitCollection = true;
-        f.channel = s.countCarrier ? "color_count" : "color";
-        if (s.countCarrier && f.kind == "radix" && f.scope != "collection")
-            throw Failure("Color/count carriers require collection scope", f.source);
+        if (f.kind == "radix" && f.scope != "collection")
+            throw Failure("The 32-bit slot bus requires collection scope", f.source);
     }
     for (const auto& f : s.fields)
         if (f.kind == "radix" && f.radix > capacity)
-            throw Failure("Field exceeds payload capacity; opt in to !carrier(30bit) for the 30-bit transport", f.source);
+            throw Failure("Field exceeds the 32-bit slot capacity", f.source);
     struct Group {
         uint64_t product;
         std::string collection, scope, condition;

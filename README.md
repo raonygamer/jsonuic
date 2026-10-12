@@ -55,16 +55,16 @@ editor's source pack to avoid loading both definitions.
 ```
 
 Bounds are inclusive. The fields above use bases 16, 6076, 65 and fit in one
-24-bit item-color payload. `click` reserves the next slot. It does not create
+32-bit slot payload. `click` reserves the next slot. It does not create
 a visible item renderer; presentation remains authored JSONUI.
 
 Adjacent compatible radix fields pack by default. `ItemSlot` breaks the group;
 `!aggressive` (also spelled `!pack_aggressive`) uses deterministic first-fit packing across those boundaries
 and places item slots afterward. Collection, scope and condition must match to
 share storage. Incompatible fields start a new slot. A member can override the
-default with `collection("name")`. Source scopes are `collection` and `global`;
-conditions use Bedrock's binding-condition names. Global providers depend on the
-active screen, just like ordinary JSONUI global bindings.
+default with `collection("name")`. Radix sources require `scope(collection)` because the fixed bus reads one
+physical item. Conditions use Bedrock's binding-condition names. Global property
+references remain available through ordinary JSONUI bindings.
 
 ```jsonui
 !import { ReservoirLiquid } from "@shared/reservoir.jsonui";
@@ -153,7 +153,7 @@ the last valid preview or generated artifact.
 The layout manifest's `structures` contain relative layouts; `instances` contain
 concrete indices and collections, keyed by `definition/instance`. Encoding is
 `sum((value - min) * multiplier)` per packed slot. Validate member ranges before
-writing. `payload.encoding` identifies RGB24 item-color transport, not arbitrary
+writing. The standard slot bus carries 32 bits; layout metadata describes allocation, not arbitrary
 inventory data. Metadata slots must contain an item for their readers to be valid.
 `layout_hash` is a deterministic FNV-1a compatibility fingerprint of that layout;
 it is not a security hash.
@@ -314,58 +314,32 @@ other instances sharing it. A layout hash changes when packing changes; stored
 payloads must be re-encoded using the old and new manifests rather than copied
 by old numeric slot positions.
 
-### 30-bit color/count carriers
+### Fixed 32-bit slot bus
 
-Opt in with `!carrier(30bit)` on a structure or a pack group:
-
-```jsonui
-!structure Data {
-    value: radix<0, 1073741823>;
-} !carrier(30bit);
-
-"controls": [
-    !packgroup data !carrier(30bit) !aggressive [
-        !use Header as header,
-        !use in range(54) Cell as items[]
-    ]
-]
-```
-
-The group modifier applies to all its members regardless of their standalone
-structure layouts. Without an explicit group modifier, a group inherits the
-widest carrier requested by its members, so structures marked `!carrier(30bit)`
-also use 30-bit packing inside groups. Unmarked structures default to RGB24;
-`!carrier(24bit)` selects it explicitly. The 30-bit carrier item needs `minecraft:dyeable` and
-`minecraft:max_stack_size: 64`. It does not need durability.
+Every data slot uses RGB24, stack count 1..64 and durability damage 0..3.
+There is no transport selection directive. `!carrier` is removed and is a
+syntax error; remove it from old structure/group declarations.
 
 ```text
-payload = RGB24 + (stack_count - 1) * 16777216
-RGB24   = payload % 16777216
-count   = floor(payload / 16777216) + 1
+unsigned word = RGB24 + (count - 1) * 16777216 + damage * 1073741824
 ```
 
-The payload range is `0..1073741823`; physical counts are always `1..64`.
-Payload zero means a black item of count one, not an empty slot. The native
-count binding returns an empty string for count one. The generated expression
-`(0 + #jx_count_text + (#jx_count_text = '') * 1)` reparses decimal counts and
-normalizes that blank to integer one. Each slot has one shared count conversion
-and one color/count combination binding; radix fields use integer division and
-subtraction. No float-to-integer decoder is generated.
+The item must be dyeable, stackable to 64 and have maximum durability 4. Damage
+3 remains below the breaking limit. Zero is an occupied black item of count 1
+and damage 0. An empty count string means count 1; item identity distinguishes
+an empty slot. The JSONUI payload is signed int32, so all bits set reads -1.
+A single source expression reconstructs the payload from the native inputs;
+field extraction reads it directly and compensates for signed division without
+floating arithmetic or a runtime 4294967296 literal.
 
-Manifests using this transport have `schema_version: 2`, payload encoding
-`item_custom_color_rgb24_stack_count`, capacity `1073741824`, color capacity
-`16777216`, and the count bounds/default. Each extended radix field records
-`channel: "color_count"`. A missing channel remains RGB24, allowing both modes
-in one document. Writers must understand version 2 before enabling the mode.
-All words fit signed 32-bit integer arithmetic. Native numeric comparisons can
-round large integers through float32; compare decoded small fields or their
-integer difference rather than relying on whole-word equality.
+Field bounds may span the full signed int32 interval. Mixed-radix products up
+to 4294967296 share a slot. The runtime writer keeps unsigned words in exact
+JavaScript numbers and splits them into the three item channels.
 
-RGB24 decoding relies on the native **integer** `#item_custom_color` provider.
-Each field uses one view expression with integer division/multiplication and
-subtraction; there are no bit-by-bit comparison controls. Preview overrides for
-this source must also be integers. Floating-point consumer math belongs after
-decoding (for example a property-bag `#one: 1.0` for clip ratios).
+Layout schema version 3 contains allocation, bounds and multipliers. Neither
+`!emitlayout` nor the full manifest emits `payload`, `carrier` or `channel`.
+Old layout hashes change; container migration preserves genuine ItemSlots and
+recreates technical bus items from application state.
 
 ### Released rgl filter
 

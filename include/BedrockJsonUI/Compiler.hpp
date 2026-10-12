@@ -7,7 +7,7 @@
 namespace bedrock::jsonui {
 using Json = nlohmann::ordered_json;
 inline constexpr int LanguageVersion = 5;
-inline constexpr const char* CompilerVersion = "0.1.0-alpha.18";
+inline constexpr const char* CompilerVersion = "0.1.0-alpha.19";
 struct SourceSpan {
     std::string file;
     size_t begin = 0, end = 0; // UTF-8 byte offsets; end is exclusive.
@@ -55,7 +55,6 @@ struct Source {
 struct Options {
     // The host resolves relative paths, aliases and unsaved buffers. The core performs no IO.
     std::function<Source(const std::string& importer, const std::string& specifier)> resolveImport;
-    uint64_t payloadCapacity = 1u << 24;
 };
 class Compiler {
 public:

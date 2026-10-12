@@ -4,6 +4,7 @@
 #include <set>
 #include <stdexcept>
 namespace bedrock::jsonui::detail {
+inline constexpr uint64_t SlotCapacity = uint64_t{1} << 32;
 struct Failure : std::runtime_error {
     SourceSpan span;
     Failure(std::string message, SourceSpan source) : std::runtime_error(message), span(std::move(source)) {}
@@ -13,7 +14,7 @@ struct Token {
     SourceSpan span;
 };
 struct Field {
-    std::string name, kind, collection, scope = "collection", condition = "always", channel = "color";
+    std::string name, kind, collection, scope = "collection", condition = "always";
     int64_t min = 0, max = 0;
     uint64_t radix = 1, multiplier = 1, slot = 0;
     SourceSpan source;
@@ -23,7 +24,7 @@ struct Structure {
     std::string name, collection = "container_items";
     std::vector<Field> fields;
     SourceSpan source;
-    bool exported = false, aggressive = false, countCarrier = false;
+    bool exported = false, aggressive = false;
     bool explicitCollection = false;
     std::map<std::string, std::pair<std::string, SourceSpan>> nestedTypes;
     uint64_t slots = 0;
@@ -74,9 +75,8 @@ std::string nativeMember(const std::string& name);
 Json spanJson(const SourceSpan& span);
 SourceSpan getSpan(const Json& value);
 std::vector<Token> lex(const std::string& file, const std::string& text);
-void pack(Structure& structure, uint64_t capacity);
-void packFree(Structure& structure, uint64_t capacity);
-uint64_t channelCapacity(const Field& field, uint64_t colorCapacity);
+void pack(Structure& structure);
+void packFree(Structure& structure);
 void lower(Context& context, Module& module);
 void emitLayouts(Context& context, const Module& module);
 void fingerprint(Json& layout);

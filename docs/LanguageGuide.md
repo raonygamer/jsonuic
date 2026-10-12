@@ -80,7 +80,7 @@ the same rules. Reference metadata permits navigation from a bound to its
 constant declaration.
 
 `radix<A,B>` has **inclusive** bounds and base `B - A + 1`. Bounds must be ordered
-and within `[-1073741824,1073741823]`; the base must fit the selected carrier.
+and within `[-2147483648,2147483647]`; the base must fit the fixed 32-bit slot bus.
 Adjacent fields can share storage only when their base product fits and their
 collection, scope and condition match. Slot offsets and multipliers in the
 layout are authoritative; do not derive physical indices from field ordinals.
@@ -146,7 +146,6 @@ Defaults and modifiers follow these rules:
 | Explicit child `!collection` or leaf `collection(...)` | Preserved |
 | Embedding field `collection(...)` | Overrides every descendant collection |
 | Embedding field `scope(...)` or `condition(...)` | Overrides every descendant scope or condition |
-| Child `!carrier(30bit)` | Parent inherits the wider carrier unless explicitly overridden |
 
 Example: `stats: Stats, collection("other_items"), condition(once);` changes all
 transport leaves under `stats`. Scope supports `collection` and `global`.
@@ -154,7 +153,7 @@ Conditions support `always`, `once`, `visible`, `always_when_visible`,
 `visibility_changed` and `none`. They govern provider reads; derived views still
 react to their source dependencies. `once` consumes the first eligible attempt,
 which need not find a provider value. A screen must actually provide the chosen
-native producer. Thirty-bit transport and pack groups require collection scope.
+native producer. The fixed slot bus and pack groups require collection scope.
 
 ## Item slots, offsets and metadata
 
@@ -280,12 +279,12 @@ opportunistic in declaration order. Group `!aggressive` enables a deterministic
 bounded free-order search, not a guarantee of an optimal layout. Shared readers
 relay decoded values through the owner control for native ancestor references.
 
-`!carrier(24bit)` is RGB24. `!carrier(30bit)` combines that color and a stack
-count of 1..64: `payload = RGB24 + (count - 1) * 16777216`. Blank count text
-means one item. Use a dyeable carrier with a 64-item stack cap; durability is
-not required. Thirty-bit contracts carry version-2 channel metadata. A nested
-type's widest carrier is inherited unless the parent explicitly selects a
-carrier, which is then checked against the leaf requirements.
+Each slot is a fixed 32-bit bus: RGB24 + count6 + damage2. Use a dyeable item
+with maximum stack size 64 and maximum durability 4. Zero still occupies a slot
+(count 1, black RGB, damage 0). JSONUI reconstructs one signed int32 payload in
+one expression; field extraction accounts for the sign bit without float
+arithmetic. Runtime scripts store the equivalent unsigned word. Schema version
+3 emits no transport choice metadata. `!carrier` is removed, not deprecated.
 
 ## Layout artifacts, aliases and editor support
 

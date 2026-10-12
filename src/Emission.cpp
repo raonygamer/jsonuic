@@ -52,7 +52,6 @@ void emitLayouts(Context& context, const Module& module) {
         if (!destinations.insert(emission.destination).second)
             throw Failure("Duplicate layout destination '" + emission.destination + "'", emission.source);
         Json layout = {{"schema_version", context.result.layout.at("schema_version")},
-                       {"payload", context.result.layout.at("payload")},
                        {"constants", context.result.layout.at("constants")},
                        {"structures", Json::object()},
                        {"instances", Json::object()}};

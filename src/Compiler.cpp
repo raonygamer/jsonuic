@@ -28,10 +28,7 @@ SourceSpan getSpan(const Json& value) {
 } // namespace bedrock::jsonui::detail
 namespace bedrock::jsonui {
 using namespace detail;
-Compiler::Compiler(Options options) : mOptions(std::move(options)) {
-    if (mOptions.payloadCapacity < 2 || mOptions.payloadCapacity > (1u << 24))
-        throw std::invalid_argument("Payload capacity must be 2..16777216");
-}
+Compiler::Compiler(Options options) : mOptions(std::move(options)) {}
 Result Compiler::compileText(const std::string& file, const std::string& text) const {
     Context context;
     context.options = mOptions;

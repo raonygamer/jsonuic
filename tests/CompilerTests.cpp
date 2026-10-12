@@ -113,65 +113,54 @@ int main() {
                 "Metadata rejects invalid references, presence expressions and numeric arguments");
         }
 
-        auto carrier = compiler.compileText("carrier", R"jx(!language 5;
-            !structure Data { color: radix<0,16777215>; count: radix<0,63>; item: ItemSlot; } !carrier(30bit);
-            {"namespace":"carrier","main":{"controls":[!use Data as data]}}
+        auto bus = compiler.compileText("bus", R"jx(!language 5;
+            !structure Data { color: radix<0,16777215>; count: radix<0,63>; damage: radix<0,3>; item: ItemSlot; }
+            {"namespace":"bus","main":{"controls":[!use Data as data]}}
             !emitlayout(main/data) to "layout.json";
         )jx");
-        if (!carrier.ok()) throw std::runtime_error(carrier.diagnostics.front().message);
-        require(carrier.layout["structures"]["Data"]["slot_count"] == 2, "30 bits share one carrier plus the item slot");
-        require(carrier.layout["instances"]["main/data"]["fields"]["count"]["multiplier"] == 16777216,
-                "Count extends the RGB24 payload using an integer multiplier");
-        require(carrier.layout["schema_version"] == 2 && carrier.artifacts[0].content["schema_version"] == 2,
-                "Extended transport versions both the full and emitted contracts");
-        require(carrier.layout["payload"]["count_min"] == 1 && carrier.layout["payload"]["count_max"] == 64 &&
-                carrier.layout["payload"]["capacity"] == 1073741824, "Physical count excludes zero");
-        require(carrier.document.dump().find("item_durability") == std::string::npos,
-                "30-bit carriers need no durability bindings");
-        require(!compiler.compileText("too-wide", "!language 5; !structure D { n: radix<0,1073741823>; }").ok(),
-                "Large fields require an explicit 30-bit carrier");
-        require(compiler.compileText("wide", "!language 5; !structure D { n: radix<0,1073741823>; } !carrier(30bit);").ok(),
-                "A whole 30-bit field is allowed");
-        require(!compiler.compileText("overflow", "!language 5; !structure D { n: radix<0,1073741824>; } !carrier(30bit);").ok(),
-                "Carrier arithmetic never exceeds its 30-bit capacity");
-        require(!compiler.compileText("unknown-carrier", "!language 5; !structure D { n: radix<0,1>; } !carrier(31bit);").ok(),
-                "Unknown carrier widths produce diagnostics");
-        require(!compiler.compileText("duplicate-carrier", "!language 5; !structure D { n: radix<0,1>; } !carrier(24bit) !carrier(30bit);").ok(),
-                "Duplicate carrier modifiers produce diagnostics");
-        require(!compiler.compileText("global-carrier", "!language 5; !structure D { n: radix<0,1>, scope(global); } !carrier(30bit);").ok(),
-                "Stack-count carriers require a collection provider");
-        auto carrierGroup = compiler.compileText("carrier-group", R"jx(!language 5;
-            !structure D { n: radix<0,1023>; }
-            {"namespace":"g","main":{"controls":[
-                !packgroup data !pack_aggressive !carrier(30bit) [!use in range(3) D as records[]]
-            ]}}
-        )jx");
-        require(carrierGroup.ok() && carrierGroup.layout["pack_groups"]["main/data"]["data_slot_count"] == 1,
-                "Free-order packing uses all 30 bits across instances");
-        require(carrierGroup.layout["instances"]["main/data/records_2"]["fields"]["n"]["channel"] == "color_count",
-                "Group channel assignments override the standalone structure layout");
-        for (const auto& modifier : {"", "!carrier(24bit)", "!carrier(30bit)"}) {
-            auto inheritedCarrier = compiler.compileText("inherited-carrier", std::string(R"jx(!language 5;
-                !structure D { n: radix<0,1023>; } !carrier(30bit);
-                {"namespace":"g","main":{"controls":[!packgroup data )jx") + modifier + R"jx( !pack_aggressive [
-                    !use in range(3) D as records[]
-                ]]}})jx");
-            if (!inheritedCarrier.ok()) throw std::runtime_error(inheritedCarrier.diagnostics.front().message);
-            const bool legacy = std::string(modifier) == "!carrier(24bit)";
-            require(inheritedCarrier.layout["pack_groups"]["main/data"]["data_slot_count"] == (legacy ? 2 : 1),
-                    "Group inherits a 30-bit member unless its carrier is explicitly overridden");
-            const auto& field = inheritedCarrier.layout["instances"]["main/data/records_0"]["fields"]["n"];
-            require(field.value("channel", "color") == (legacy ? "color" : "color_count"),
-                    "Inherited and overridden carrier match the emitted instance channel");
+        if (!bus.ok()) throw std::runtime_error(bus.diagnostics.front().message);
+        require(bus.layout["structures"]["Data"]["slot_count"] == 2, "All 32 bits share one bus slot plus an item slot");
+        const auto& busFields = bus.layout["instances"]["main/data"]["fields"];
+        require(busFields["count"]["multiplier"] == 16777216 && busFields["damage"]["multiplier"] == 1073741824,
+                "Fixed RGB24/count6/damage2 multipliers");
+        require(bus.layout["schema_version"] == 3 && bus.artifacts[0].content["schema_version"] == 3,
+                "The fixed bus contract versions full and emitted layouts");
+        for (const auto& layout : {bus.layout, bus.artifacts[0].content}) {
+            require(!layout.contains("payload") && !layout["structures"]["Data"].contains("carrier"),
+                    "Layouts do not emit transport configuration");
+            require(!layout["instances"]["main/data"]["fields"]["color"].contains("channel"),
+                    "Field contracts do not emit transport channels");
         }
-        auto explicitLegacy = compiler.compileText("legacy", "!language 5; !structure D { n: radix<0,1>; } !carrier(24bit);");
-        require(explicitLegacy.ok() && explicitLegacy.layout["schema_version"] == 1,
-                "Explicit and default 24-bit carriers keep the existing manifest contract");
+        const auto& reader = bus.document["main"]["controls"][0]["data"]["controls"][0].begin().value();
+        int payloadBindings = 0;
+        for (const auto& binding : reader["bindings"])
+            if (binding.value("target_property_name", "") == "#jx_payload") ++payloadBindings;
+        require(payloadBindings == 1 && bus.document.dump().find("item_durability") != std::string::npos,
+                "One payload expression reads color, count and durability");
+        require(compiler.compileText("wide", "!language 5; !structure D { n: radix<-2147483648,2147483647>; }").ok(),
+                "A full signed int32 field uses the entire slot");
+        require(!compiler.compileText("overflow", "!language 5; !structure D { n: radix<0,2147483648>; }").ok(),
+                "Field values must fit signed int32");
+        for (const auto* modifier : {"!carrier(24bit)", "!carrier(30bit)", "!carrier(32bit)"}) {
+            require(!compiler.compileText("removed-carrier", std::string("!language 5; !structure D { n: radix<0,1>; } ") + modifier + ";").ok(),
+                    "Carrier modifiers are hard removed from structures");
+            require(!compiler.compileText("removed-group-carrier", std::string("!language 5; !structure D { n: radix<0,1>; } {\"root\":{\"controls\":[!packgroup data ") + modifier + " [!use D as data]]}}").ok(),
+                    "Carrier modifiers are hard removed from groups");
+        }
+        require(!compiler.compileText("global-bus", "!language 5; !structure D { n: radix<0,1>, scope(global); }").ok(),
+                "The slot bus requires collection providers");
+        auto busGroup = compiler.compileText("bus-group", R"jx(!language 5;
+            !structure D { n: radix<0,1023>; }
+            {"namespace":"g","main":{"controls":[!packgroup data !aggressive [!use in range(3) D as records[]]]}}
+        )jx");
+        require(busGroup.ok() && busGroup.layout["pack_groups"]["main/data"]["data_slot_count"] == 1,
+                "Groups pack 30 bits without a carrier selection");
+        require(!busGroup.layout["pack_groups"]["main/data"].contains("carrier"), "No group transport metadata");
         const std::string packingFixture = R"jx(!language 5;
             !structure D {
                 a: radix<0,4095>; b: radix<0,4095>; item: ItemSlot;
                 c: radix<0,262143>; d: radix<0,262143>;
-            } !carrier(30bit);
+            }
             {"namespace":"packing","main":{"controls":[!packgroup data )jx";
         const auto opportunistic = compiler.compileText("packing", packingFixture + "[!use D as record]]}}");
         require(opportunistic.ok(), "Pack groups need no packing modifier");
@@ -371,7 +360,7 @@ int main() {
         require(incompatible.ok() && incompatible.layout["structures"]["A"]["slot_count"] == 2,
                 "Incompatible sources do not share slots");
         auto overflow =
-            compiler.compileText("capacity", "!language 5; !structure A { a: radix<0,16777215>; b: radix<0,1>; }");
+            compiler.compileText("capacity", "!language 5; !structure A { a: radix<-2147483648,2147483647>; b: radix<0,1>; }");
         require(overflow.ok() && overflow.layout["structures"]["A"]["slot_count"] == 2,
                 "Payload capacity starts another slot");
         auto overlap = compiler.compileText(
@@ -683,21 +672,19 @@ int main() {
                 {"value":{"text":!ref(data.inner.amount)}}]}}
         )jx");
         require(nestedGroup.ok(), "Pack groups expose nested leaves through their existing owner relays");
-        auto nestedCarrier = compiler.compileText("nested-carrier", R"jx(!language 5;
-            !const LIMIT = 1073741823;
-            !structure Wide { n: radix<0,LIMIT>; } !carrier(30bit);
-            !structure Parent { wide: Wide; }
+        auto nestedBus = compiler.compileText("nested-bus", R"jx(!language 5;
+            !const LIMIT = 2147483647;
+            !structure Wide { n: radix<0,LIMIT>; }
+            !structure Parent { wide: Wide; flag: radix<0,1>; }
             {"root":{"controls":[!use Parent as data; {"v":{"text":!ref(data.wide.n)}}]}}
         )jx");
-        require(nestedCarrier.ok() && nestedCarrier.layout["structures"]["Parent"]["carrier"] == "30bit" &&
-            nestedCarrier.layout["structures"]["Parent"]["fields"]["wide.n"]["channel"] == "color_count",
-            "Nested structures inherit the wider carrier and emit its channel contract");
+        require(nestedBus.ok() && nestedBus.layout["structures"]["Parent"]["slot_count"] == 1,
+                "Nested leaves use the standard 32-bit bus");
         for (const auto* code : {
-            "!language 5; !structure Wide { n: radix<0,1073741823>; } !carrier(30bit); !structure P { w: Wide; } !carrier(24bit);",
-            "!language 5; !structure Wide { n: radix<0,1073741823>; } !carrier(30bit); !structure P { w: Wide, scope(global); }",
+            "!language 5; !structure Wide { n: radix<0,1073741823>; } !structure P { w: Wide, scope(global); }",
             "!language 5; !structure I { n: radix<0,3>; } !structure P { i: I; __jx_member_1_i_1_n: radix<0,3>; }"})
             require(!compiler.compileText("bad-nested-contract", code).ok(),
-                "Nested capacity overrides, incompatible scopes and generated-name collisions are rejected");
+                "Incompatible nested scopes and generated-name collisions are rejected");
         Options nestedImport;
         nestedImport.resolveImport = [](const std::string&, const std::string&) {
             return Source{"nested-library", "!language 5; !export const LIMIT = 16; !structure Inner { n: radix<0,LIMIT - 1>; } !export structure Outer { inner: Inner; }"};

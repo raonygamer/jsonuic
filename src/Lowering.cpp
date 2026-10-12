@@ -72,12 +72,6 @@ public:
     std::string definition, currentPath;
     size_t bindingId = 0;
     Lowerer(Context& context, Module& m) : c(context), module(m) {}
-    void enableCountCarrier() {
-        c.result.layout["schema_version"] = 2;
-        c.result.layout["payload"] = {
-            {"encoding", "item_custom_color_rgb24_stack_count"}, {"capacity", 1u << 30},
-            {"color_capacity", 1u << 24}, {"count_min", 1}, {"count_max", 64}, {"blank_count", 1}};
-    }
     int64_t allocation(const Json& value) {
         if (value.is_number_integer())
             return value.get<int64_t>();
@@ -131,7 +125,6 @@ public:
             Structure combined;
             combined.name = name;
             combined.source = span;
-            combined.countCarrier = node.value("count_carrier", false);
             std::vector<Instance> members;
             std::set<std::string> fieldNames;
             for (size_t k = 0; k < node["members"].size(); ++k) {
@@ -146,7 +139,6 @@ public:
                 if (groupedInstances.contains(instanceName) || std::any_of(members.begin(), members.end(), [&](const auto& i) { return i.name == instanceName; }))
                     throw Failure("Duplicate pack group instance '" + instanceName + "'", memberSpan);
                 Instance i{module.structures.at(type), instanceName, 0, memberSpan, name, owner};
-                if (!node.contains("count_carrier")) combined.countCarrier |= i.structure.countCarrier;
                 if (i.structure.fields.empty()) throw Failure("Pack group member structure has no fields", memberSpan);
                 if (members.empty()) combined.collection = i.structure.collection;
                 for (auto f : i.structure.fields) {
@@ -158,13 +150,12 @@ public:
                 }
                 members.push_back(std::move(i));
             }
-            if (combined.countCarrier) enableCountCarrier();
             const bool aggressive = node.value("aggressive", false);
-            if (aggressive) packFree(combined, c.options.payloadCapacity);
+            if (aggressive) packFree(combined);
             else {
                 // First-fit in declaration order; keep ItemSlot allocation after data.
                 combined.aggressive = true;
-                pack(combined, c.options.payloadCapacity);
+                pack(combined);
             }
             auto startValue = node.contains("start") ? allocation(node["start"]) : static_cast<int64_t>(next[combined.collection]);
             if (startValue < 0 || startValue + static_cast<int64_t>(combined.slots) > 1000000)
@@ -190,13 +181,12 @@ public:
                 Json fields = Json::object();
                 for (auto& f : i.structure.fields) {
                     const auto& packedField = combined.fields[fieldIndex++];
-                    f.slot = packedField.slot; f.multiplier = packedField.multiplier; f.channel = packedField.channel;
+                    f.slot = packedField.slot; f.multiplier = packedField.multiplier;
                     fields[f.name] = {{"kind", f.kind}, {"collection_name", f.collection}, {"index", start + f.slot},
                         {"slot_offset", f.slot}, {"scope", f.scope}, {"condition", f.condition}};
                     if (f.kind == "radix") {
                         payloadSlots.insert(f.slot);
                         fields[f.name].update({{"min", f.min}, {"max", f.max}, {"radix", f.radix}, {"multiplier", f.multiplier}});
-                        if (f.channel == "color_count") fields[f.name]["channel"] = f.channel;
                     }
                     const bool item = f.kind == "ItemSlot";
                     if (item) continue;
@@ -222,7 +212,6 @@ public:
             dataSlots = payloadSlots.size();
             c.result.layout["pack_groups"][controlPath(groupPath)] = {{"start_index", start}, {"slot_count", combined.slots},
                 {"data_slot_count", dataSlots}, {"packing", aggressive ? "aggressive_free_order" : "opportunistic"}, {"members", manifestMembers}, {"owner", ownerPath}};
-            if (combined.countCarrier) c.result.layout["pack_groups"][controlPath(groupPath)]["carrier"] = "30bit";
             c.result.symbols.push_back({name, "packgroup", std::to_string(combined.slots) +
                 (aggressive ? " slots; free-order packing" : " slots; opportunistic packing"), span});
             node = {{name, std::move(generated)}};
@@ -268,7 +257,6 @@ public:
                     fields[f.name]["max"] = f.max;
                     fields[f.name]["radix"] = f.radix;
                     fields[f.name]["multiplier"] = f.multiplier;
-                    if (f.channel == "color_count") fields[f.name]["channel"] = f.channel;
                 }
                 next[f.collection] = std::max(next[f.collection], index + 1);
             }
@@ -298,6 +286,38 @@ public:
     std::string readerName(const Instance& i, const Field& f) const {
         return "__jx_" + i.name + "_slot_" + std::to_string(f.slot);
     }
+    std::string fieldExpression(const Field& f) const {
+        const std::string payload = "#jx_payload";
+        const auto minimum = f.min == -2147483648LL ? "#jx_int_min" : std::to_string(f.min);
+        if (f.radix == 1) return "(" + minimum + " + 0)";
+        if (f.radix == SlotCapacity) return "(" + payload + " + " + minimum + ")";
+        if (f.radix > (uint64_t{1} << 31)) {
+            // Such a radix owns the entire slot. Its signed threshold is
+            // representable; subtract before comparing to preserve exactness.
+            const auto base = std::to_string(static_cast<int64_t>(f.radix) - static_cast<int64_t>(SlotCapacity));
+            return "(" + payload + " + " + minimum + " - (" + payload + " < 0) * "
+                "(1 - (" + payload + " - " + base + " < 0) * 1) * " + base + ")";
+        }
+        if (f.multiplier == (uint64_t{1} << 31))
+            return "((" + payload + " < 0) * 1 + " + minimum + ")";
+        if (f.radix == (uint64_t{1} << 31)) {
+            const std::string digit = f.multiplier == 1
+                ? payload + " - (" + payload + " < 0) * #jx_int_min"
+                : "(" + payload + " / 2) + (" + payload + " < 0) * #jx_int_min - "
+                  "(" + payload + " - (" + payload + " / 2) * 2 < 0) * 1";
+            return "(" + digit + " + " + minimum + ")";
+        }
+        const auto multiplier = std::to_string(f.multiplier), radix = std::to_string(f.radix);
+        const std::string quotient = f.multiplier == 1 ? payload : "(" + payload + " / " + multiplier + ")";
+        std::string digit = quotient + " - (" + quotient + " / " + radix + ") * " + radix;
+        const auto correction = (SlotCapacity / f.multiplier) % f.radix;
+        if (correction) digit += " + (" + payload + " < 0) * " + std::to_string(correction);
+        const auto remainder = SlotCapacity % f.multiplier;
+        if (f.multiplier > 1)
+            digit += " - (" + payload + " < 0) * (" + payload + " - " + quotient + " * " + multiplier +
+                " + " + std::to_string(remainder) + " < 0) * 1";
+        return "((" + digit + ") + ((" + digit + ") < 0) * " + radix + " + " + minimum + ")";
+    }
     Json generate(const Instance& i, const std::string& path) {
         Json control = {{"type", "collection_panel"},
                         {"collection_name", i.structure.collection},
@@ -308,57 +328,42 @@ public:
             if (f.kind == "ItemSlot")
                 continue;
             if (!readers.contains(f.slot)) {
-                Json reader = {{"type", "panel"},
-                               {"size", {0, 0}},
+                Json reader = {{"type", "panel"}, {"size", {0, 0}},
                                {"collection_index", i.start + f.slot},
-                               {"property_bag", {{"#jx_color", -16777216}, {"#jx_item", -1}, {"#jx_white", 2147483648.0}}},
+                               {"property_bag", {{"#jx_color", -16777216}, {"#jx_item", -1},
+                                   {"#jx_count_text", ""}, {"#jx_total", 0.0}, {"#jx_current", 0.0},
+                                   {"#jx_int_min", -2147483648LL}}},
                                {"bindings", Json::array()}};
-                if (f.scope == "collection")
-                    reader["bindings"].push_back(
-                        {{"binding_type", "collection_details"}, {"binding_collection_name", f.collection}});
-                std::vector<std::pair<std::string, std::string>> sources{
-                    {"#item_custom_color", "#jx_color"}, {"#item_id_aux", "#jx_item"}};
-                if (f.channel == "color_count") {
-                    sources.emplace_back("#inventory_stack_count", "#jx_count_text");
-                    reader["property_bag"]["#jx_count_text"] = "";
-                }
-                for (const auto& [source, target] : sources) {
-                    Json b = {{"binding_type", f.scope},
-                              {"binding_name", source},
-                              {"binding_name_override", target},
-                              {"binding_condition", f.condition}};
-                    if (f.scope == "collection")
-                        b["binding_collection_name"] = f.collection;
-                    reader["bindings"].push_back(b);
-                }
+                reader["bindings"].push_back(
+                    {{"binding_type", "collection_details"}, {"binding_collection_name", f.collection}});
+                const std::vector<std::pair<std::string, std::string>> sources{
+                    {"#item_custom_color", "#jx_color"}, {"#item_id_aux", "#jx_item"},
+                    {"#inventory_stack_count", "#jx_count_text"},
+                    {"#item_durability_total_amount", "#jx_total"},
+                    {"#item_durability_current_amount", "#jx_current"}};
+                for (const auto& [source, target] : sources)
+                    reader["bindings"].push_back({{"binding_type", "collection"},
+                        {"binding_collection_name", f.collection}, {"binding_name", source},
+                        {"binding_name_override", target}, {"binding_condition", f.condition}});
+                // One integer expression reconstructs RGB24 + count6 + damage2.
+                // Durability floats enter only comparisons. Integer string
+                // reparsing prevents positive white float variants promoting the sum.
                 view(reader,
-                     "(((not (#jx_color < -16777216)) and (#jx_color < 0)) or (#jx_color = 2147483647) or (#jx_color = #jx_white))",
-                     "#jx_color_valid");
-                view(reader,
-                     "(#jx_color_valid * (not (#jx_item = -1)) * ((#jx_color < 0) * (#jx_color + 16777216) + (not (#jx_color < "
-                     "0)) * 16777215))",
-                     "#jx_payload");
-                if (f.channel == "color_count") {
-                    // '+' reparses the concatenated text: blank becomes 0,
-                    // then the integer boolean contribution normalizes it to 1.
-                    view(reader, "(0 + #jx_count_text + (#jx_count_text = '') * 1)", "#jx_count");
-                    view(reader,
-                         "((not (#jx_item = -1)) * (#jx_count > 0) * (#jx_count < 65) * "
-                         "(#jx_payload + (#jx_count - 1) * 16777216))", "#jx_color_count");
-                }
+                    "((1 - (#jx_item = -1) * 1) * ("
+                    "(('' + #jx_color) * 1 + 16777216) * (#jx_color < 0) + "
+                    "(1 - (#jx_color < 0) * 1) * 16777215 + "
+                    "((#jx_count_text - '') * 1 + (#jx_count_text = '') * 1 - 1) * 16777216 + "
+                    "(#jx_total - #jx_current > 0) * 1073741824 - "
+                    "(#jx_total - #jx_current > 1) * 1073741824 + "
+                    "(#jx_total - #jx_current > 2) * 1073741824 + "
+                    "(#jx_total - #jx_current > 1) * #jx_int_min))", "#jx_payload");
                 readers[f.slot] = reader;
             }
             auto& reader = readers[f.slot];
             const auto firstBinding = reader["bindings"].size();
-            // The native item_custom_color provider is bindIntForAnyCollection.
-            // Keep this transport integer-valued: positive integer division
-            // truncates, so q - (payload / (multiplier * radix)) * radix is exact.
-            const auto range = f.radix * f.multiplier;
-            const std::string payload = f.channel == "color_count" ? "#jx_color_count" : "#jx_payload";
-            std::string digit = f.multiplier == 1 ? payload : "(" + payload + " / " + std::to_string(f.multiplier) + ")";
-            if (range < channelCapacity(f, c.options.payloadCapacity))
-                digit += " - (" + payload + " / " + std::to_string(range) + ") * " + std::to_string(f.radix);
-            view(reader, "(" + digit + " + " + std::to_string(f.min) + ")", "#" + nativeMember(f.name));
+            // The slot payload is signed int32. Decode unsigned mixed-radix
+            // digits without a 2^32 literal or float arithmetic at runtime.
+            view(reader, fieldExpression(f), "#" + nativeMember(f.name));
             auto readerIndex = static_cast<size_t>(std::distance(readers.begin(), readers.find(f.slot)));
             for (auto binding = firstBinding; binding < reader["bindings"].size(); ++binding)
                 c.result.mappings.push_back({path + "/controls/" + std::to_string(readerIndex) + "/" +
@@ -791,15 +796,13 @@ public:
     }
     void run() {
         c.result.layout = {
-            {"schema_version", 1},
-            {"payload", {{"encoding", "item_custom_color_rgb24"}, {"capacity", c.options.payloadCapacity}}},
+            {"schema_version", 3},
             {"structures", Json::object()},
             {"instances", Json::object()}};
         c.result.layout["constants"] = Json::object();
         for (auto& [name, constant] : module.constants)
             c.result.layout["constants"][name] = constant.value;
         for (auto& [name, s] : module.structures) {
-            if (s.countCarrier) enableCountCarrier();
             Json fields = Json::object();
             for (auto& f : s.fields) {
                 fields[f.name] = {{"kind", f.kind},
@@ -811,7 +814,6 @@ public:
                                   {"collection_name", f.collection},
                                   {"scope", f.scope},
                                   {"condition", f.condition}};
-                if (f.kind == "radix" && f.channel == "color_count") fields[f.name]["channel"] = f.channel;
             }
             c.result.layout["structures"][name] = {{"slot_count", s.slots},
                                                    {"packing", s.aggressive ? "aggressive" : "sequential"},
@@ -821,7 +823,6 @@ public:
                 nested = Json::object();
                 for (const auto& [path, info] : s.nestedTypes) nested[path] = info.first;
             }
-            if (s.countCarrier) c.result.layout["structures"][name]["carrier"] = "30bit";
         }
         // Groups have document-wide logical names so consumers in reusable
         // definitions can target the owning ancestor in the instantiated tree.
