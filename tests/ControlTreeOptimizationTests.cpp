@@ -176,9 +176,44 @@ int main() {
             {"namespace":"test","root":{"controls":[!packgroup Bus [!use in range(12) Data as Records[]];]}}
             !emitlayout(root) to "layout.json";)jx";
         const auto packedOn = compile(packed), packedOff = compile(packed, false);
-        require(packedOn.document == packedOff.document && packedOn.layout == packedOff.layout &&
+        require(packedOn.layout == packedOff.layout &&
                     packedOn.artifacts[0].content == packedOff.artifacts[0].content,
-                "Slot decoder, allocation and emitted layout remain byte-identical");
+                "Reader sharing preserves allocation and emitted layout bytes");
+        const auto& oldReaders = packedOff.document["root"]["controls"][0]["Bus"]["controls"];
+        const auto& sharedReaders = packedOn.document["root"]["controls"][0]["Bus"]["controls"];
+        require(sharedReaders.size() == oldReaders.size() && sharedReaders.size() == 3,
+                "All physical reader instances remain present");
+        std::set<std::string> readerBases;
+        for (size_t i = 0; i < sharedReaders.size(); ++i) {
+            const auto& entry = sharedReaders[i];
+            const auto key = entry.begin().key();
+            const auto at = key.find('@');
+            require(at != std::string::npos && key.substr(0, at) == oldReaders[i].begin().key(),
+                    "Reader instance name stays stable for source_control_name lookup");
+            const auto base = key.substr(at + 1 + std::string("test.").size());
+            readerBases.insert(base);
+            auto resolved = packedOn.document.at(base);
+            const auto parameter = resolved.at("collection_index").get<std::string>();
+            require(resolved.contains(parameter + "|default"), "Reader index declares a native default");
+            resolved["collection_index"] = entry.begin().value().at(parameter);
+            resolved.erase(parameter + "|default");
+            require(resolved.dump() == oldReaders[i].begin().value().dump(),
+                    "Expanded reader preserves exact bindings, channel conditions, float defaults and index");
+        }
+        require(readerBases.size() == 1 && packedOn.document.dump().size() < packedOff.document.dump().size(),
+                "Identical physical readers share one smaller declaration");
+        require(packedOn.document["root"]["controls"][0]["Bus"]["bindings"] ==
+                    packedOff.document["root"]["controls"][0]["Bus"]["bindings"],
+                "Group relays still address independent reader instances");
+        require(compile(packed).document == packedOn.document, "Reader sharing is deterministic");
+        const auto differentChannels = compile(R"jx(
+            !structure A { V: Radix<2147483648>; } !collection("first_items");
+            !structure B { V: Radix<2147483648>; } !collection("second_items");
+            {"root":{"controls":[!packgroup First [!use A as A1];
+                                  !packgroup Second [!use B as B1];]}}
+        )jx");
+        require(bases(differentChannels) == 0, "Readers with different collection contracts cannot share");
+
         std::vector<std::string> stages;
         Options options;
         options.onStage = [&](const std::string& stage) { stages.push_back(stage); };

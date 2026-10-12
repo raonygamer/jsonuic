@@ -107,7 +107,8 @@ struct PayloadTransportGroup {
 };
 void optimizePayloadTransport(Context& context, Module& module,
                               const std::vector<PayloadTransportGroup>& groups);
-void deduplicateControlTrees(Context& context, Module& module, const std::set<std::string>& ownedNames);
+void deduplicateControlTrees(Context& context, Module& module, const std::set<std::string>& ownedNames,
+                             const std::vector<PayloadTransportGroup>& groups);
 void emitLayouts(Context& context, const Module& module);
 void fingerprint(Json& layout);
 std::string controlPath(const std::string& pointer);

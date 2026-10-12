@@ -373,6 +373,37 @@ class Optimizer {
         }
         instances += candidates.size();
     }
+    void factorReaders(const std::vector<PayloadTransportGroup>& groups) {
+        // Run last: ancestors remain protected while the ordinary tree pass runs.
+        // Only compiler-proven pack-group readers participate. Exact bodies,
+        // excluding collection_index, preserve channel contracts and arithmetic.
+        std::map<std::string, std::vector<Candidate>> cohorts;
+        for (const auto& group : groups) {
+            const auto pointer = Json::json_pointer(group.groupPath);
+            if (!module.document.contains(pointer))
+                continue;
+            const auto& body = module.document[pointer];
+            if (!body.contains("controls") || !body["controls"].is_array())
+                continue;
+            for (size_t i = 0; i < body["controls"].size(); ++i) {
+                const auto& entry = body["controls"][i];
+                if (!entry.is_object() || entry.size() != 1)
+                    continue;
+                const auto& key = entry.begin().key();
+                const auto& reader = entry.begin().value();
+                if (!key.starts_with("__jx_" + group.name + "_slot_") ||
+                    !reader.contains("collection_index") || !reader["collection_index"].is_number_integer() ||
+                    reader.contains("variables") || reader.contains("modifications"))
+                    continue;
+                auto signature = reader;
+                signature.erase("collection_index");
+                const auto path = group.groupPath + "/controls/" + std::to_string(i) + "/" + pointerKey(key);
+                cohorts[signature.dump()].push_back(normalize(reader, path, key, {}, reserved));
+            }
+        }
+        for (auto& [signature, cohort] : cohorts)
+            factor(std::move(cohort));
+    }
     void groups(const std::vector<std::pair<std::string, std::string>>& entries, bool families) {
         std::map<std::string, std::vector<Candidate>> cohorts;
         for (const auto& [path, key] : entries) {
@@ -483,7 +514,7 @@ public:
         : context(context), module(module), owned(owned) {
         reserve(module.document);
     }
-    void run() {
+    void run(const std::vector<PayloadTransportGroup>& readerGroups) {
         const auto before = module.document.dump().size();
         inlineTemplates();
         std::vector<std::pair<std::string, std::string>> templates;
@@ -497,6 +528,7 @@ public:
                 roots.push_back("/" + pointerKey(it.key()));
         for (const auto& root : roots)
             visit(root);
+        factorReaders(readerGroups);
         for (const auto& [key, body] : bases)
             module.document[key] = body;
         const auto after = module.document.dump().size();
@@ -508,7 +540,8 @@ public:
     }
 };
 } // namespace
-void deduplicateControlTrees(Context& context, Module& module, const std::set<std::string>& ownedNames) {
-    Optimizer(context, module, ownedNames).run();
+void deduplicateControlTrees(Context& context, Module& module, const std::set<std::string>& ownedNames,
+                             const std::vector<PayloadTransportGroup>& groups) {
+    Optimizer(context, module, ownedNames).run(groups);
 }
 } // namespace bedrock::jsonui::detail

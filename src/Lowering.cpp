@@ -1103,7 +1103,7 @@ public:
         if (module.optimization.trees) {
             if (c.options.onStage)
                 c.options.onStage("Optimize control trees: anti-unification");
-            deduplicateControlTrees(c, module, ownedNames);
+            deduplicateControlTrees(c, module, ownedNames, payloadGroups);
         }
         c.result.document = module.document;
         fingerprint(c.result.layout);

@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **7**, compiler **0.1.0-alpha.27**. The compiler produces ordinary
+Language version **7**, compiler **0.1.0-alpha.28**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -544,15 +544,22 @@ quoted literal contents remain untouched. Source mappings follow the shared
 body or the corresponding instance parameter.
 
 The pass requires matching dictionary shape, array arity, control type and base.
-It excludes physical slot readers, modifications, existing root `variables`
+Its general tree matching excludes physical slot readers, modifications, existing root `variables`
 blocks and varying `$alias` values whose construction scope cannot safely move.
 Groups with negligible byte savings stay inline. Slot decoders, layout artifacts
 and compatibility hashes remain unchanged.
 
-For the Forge fixture, three shared bodies replace 64 repeated trees (54 item
-cells, eight complete liquid trees and two fuel controls). Sixteen single-use
+A final, separate step shares compiler-generated pack-group readers only when
+their bodies are identical except for `collection_index`. Each slot retains its
+instance name, native collection bindings and payload reconstruction. The shared
+body declares an index parameter with `|default`; instances override that index.
+Containing groups remain protected from general tree matching.
+
+For the Forge fixture, four shared bodies replace 81 repeated trees (54 item
+cells, eight complete liquid trees, two fuel controls and 17 physical readers). Sixteen single-use
 liquid specialization definitions are inlined. Combined with payload transport,
-356 binding declarations remain, versus 612 before these changes. Inherited
+244 binding declarations remain, versus 356 before physical reader sharing
+and 612 before these changes. Inherited
 instances still create their own runtime bindings; tree sharing alone does not
 establish native parsing time or FPS.
 
