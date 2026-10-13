@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **7**, compiler **0.1.0-alpha.32**. The compiler produces ordinary
+Language version **7**, compiler **0.1.0-alpha.33**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -666,3 +666,20 @@ file; `!compiler verbose disable;` is the default. Later directives override ear
 ones. Imported files do not change the entry file's logging preference. `--verbose`
 (or the filter's `verbose: true`) explicitly enables detailed logs regardless of the
 source directive. Logging settings do not affect generated JSON or layouts.
+
+### Incremental Regolith builds
+
+The filter caches successful compilation plans in the project's
+`.regolith/cache/bedrock_ui` directory. Unchanged files log `unchanged (cached)`
+and do not launch the compiler, even when Regolith recreates the temporary pack.
+Generated JSON, layout manifests and declarations are restored from the plan;
+registration and output collision checks still run on every build.
+
+Cache validity uses content hashes of the source, transitive imports, import-scope
+configuration (including newly created ancestor configurations), the compiler
+binary and filter implementation. Output formatting changes also invalidate the
+cache. Verbosity and registration settings do not require recompilation. Unrelated
+files and timestamp-only changes do not invalidate a plan. Missing dependencies
+recompile and report normal diagnostics; a missing or corrupt cache falls back to
+compilation. Virtual archive dependencies currently bypass caching. Delete this
+directory to force a full rebuild. The cache is never exported into either pack.

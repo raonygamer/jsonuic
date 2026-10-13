@@ -1,0 +1,91 @@
+// Cache successful compiler plans, never build-workspace files. Every hit still
+// passes through the host's collision, source protection and output validation.
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const hash = value => crypto.createHash('sha256').update(value).digest('hex');
+const inside = (root, file) => {
+    const rel = path.relative(root, file);
+    return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+};
+module.exports = function planCache({ project, workspace, scratch, shared, sharedSource, compiler, compact }) {
+    const directory = path.join(project, '.regolith', 'cache', 'bedrock_ui');
+    const roots = { shared, scratch, workspace };
+    const encode = file => {
+        file = path.resolve(file);
+        for (const [root, directory] of Object.entries(roots))
+            if (inside(directory, file)) return { root, path: path.relative(directory, file) };
+        return { root: 'absolute', path: file };
+    };
+    const decode = file => {
+        if (!file || typeof file.path !== 'string') throw new Error('Invalid cache path');
+        if (file.root === 'absolute' && path.isAbsolute(file.path)) return file.path;
+        const root = roots[file.root];
+        if (!root) throw new Error('Invalid cache root');
+        const resolved = path.resolve(root, file.path);
+        if (!inside(root, resolved)) throw new Error('Cache path escapes root');
+        return resolved;
+    };
+    const digest = file => {
+        try { return hash(fs.readFileSync(file)); }
+        catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+    };
+    // Content hashes cover rebuilt/replaced executables even if their version and
+    // timestamp did not change. Cache logic and host changes invalidate old plans.
+    const identity = hash(JSON.stringify({ schema: 1, compiler, binary: digest(compiler),
+        host: digest(path.join(__dirname, 'index.cjs')), cache: digest(__filename),
+        workspace, sharedSource, compact }));
+    const cachePath = file => path.join(directory, hash(identity + JSON.stringify(encode(file))) + '.json');
+    const checks = dependencies => {
+        const paths = new Set(dependencies.map(file => path.resolve(file)));
+        // Watch missing configs too: adding a nearer scope config changes import
+        // resolution even when the formerly selected config did not change.
+        for (const file of [...paths]) {
+            let parent = path.dirname(file);
+            for (;;) {
+                paths.add(path.join(parent, 'jsonui.config.json'));
+                const next = path.dirname(parent);
+                if (next === parent) break;
+                parent = next;
+            }
+        }
+        return [...paths].sort().map(file => ({ file: encode(file), hash: digest(file) }));
+    };
+    return {
+        get(file) {
+            try {
+                const entry = JSON.parse(fs.readFileSync(cachePath(file), 'utf8'));
+                if (entry.identity !== identity || !Array.isArray(entry.checks) || !entry.checks.length) return null;
+                if (!entry.checks.every(check => digest(decode(check.file)) === check.hash)) return null;
+                const bundle = entry.bundle;
+                if (typeof bundle.document !== 'string' || !Array.isArray(bundle.artifacts) || !Array.isArray(bundle.dependencies)) return null;
+                JSON.parse(bundle.document);
+                bundle.dependencies = bundle.dependencies.map(decode);
+                for (const artifact of bundle.artifacts) {
+                    if (typeof artifact.path !== 'string' || typeof artifact.content !== 'string') return null;
+                    artifact.source = decode(artifact.source);
+                }
+                return bundle;
+            } catch { return null; } // Missing/corrupt/unreadable cache is a normal miss.
+        },
+        put(file, bundle, started) {
+            let temporary;
+            try {
+                const dependencies = [...new Set([file, ...bundle.dependencies])];
+                // Virtual archive entries need archive-aware fingerprints. Until
+                // then, compile them normally rather than caching incomplete input.
+                if (dependencies.some(file => digest(file) === null || fs.statSync(file).mtimeMs > started)) return;
+                const entry = { identity, checks: checks(dependencies), bundle: {
+                    ...bundle,
+                    dependencies: bundle.dependencies.map(encode),
+                    artifacts: bundle.artifacts.map(artifact => ({ ...artifact, source: encode(artifact.source) }))
+                } };
+                fs.mkdirSync(directory, { recursive: true });
+                temporary = cachePath(file) + '.' + process.pid + '.' + crypto.randomBytes(6).toString('hex') + '.tmp';
+                fs.writeFileSync(temporary, JSON.stringify(entry));
+                fs.renameSync(temporary, cachePath(file));
+            } catch { /* Cache availability must not prevent a valid build. */ }
+            finally { if (temporary) { try { fs.unlinkSync(temporary); } catch {} } }
+        }
+    };
+};

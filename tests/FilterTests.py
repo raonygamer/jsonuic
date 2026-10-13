@@ -27,7 +27,7 @@ class FilterTests(unittest.TestCase):
 
     def run_filter(self, **settings):
         return subprocess.run(['node', str(FILTER), json.dumps({'compiler': COMPILER, **settings})],
-            cwd=self.work, env={**os.environ, 'ROOT_DIR': str(self.project)}, capture_output=True, text=True)
+            cwd=self.work, env={**os.environ, 'ROOT_DIR': str(self.project), **getattr(self, 'extra_env', {})}, capture_output=True, text=True)
 
     def test_compile_stage_register_and_preserve_sources(self):
         result = self.run_filter()
@@ -55,9 +55,8 @@ class FilterTests(unittest.TestCase):
         result = self.run_filter(verbose=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(document, self.output.read_bytes())
-        self.assertIn('Parse and allocate', result.stdout)
-        self.assertIn('shared trees', result.stdout)
-        self.assertEqual(result.stdout.count('RP/ui/reservoir.jsonui:'), 22)
+        self.assertIn('RP/ui/reservoir.jsonui: unchanged (cached)', result.stdout)
+        self.assertNotIn('RP/ui/reservoir.jsonui: Parse and allocate', result.stdout)
 
     def test_source_verbose_directive(self):
         original = self.source.read_text()
@@ -76,6 +75,146 @@ class FilterTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn('Parse and allocate', result.stdout)
         self.assertEqual(document, self.output.read_bytes())
+
+    def track_compiles(self):
+        self.calls = self.project / 'compiler-calls.jsonl'
+        spy = self.project / 'spawn-spy.cjs'
+        spy.write_text("const fs=require('node:fs'), cp=require('node:child_process'); "
+                       "const original=cp.spawnSync; cp.spawnSync=function(file,args,options){ "
+                       "fs.appendFileSync(" + json.dumps(str(self.calls)) + ",JSON.stringify(args)+'\\n'); "
+                       "return original.call(this,file,args,options); }; ")
+        self.extra_env = {'NODE_OPTIONS': '--require ' + json.dumps(str(spy))}
+
+    def fresh_workspace(self):
+        shutil.rmtree(self.work)
+        shutil.copytree(self.project / 'packs/RP', self.work / 'RP')
+
+    def call_count(self):
+        return len(self.calls.read_text().splitlines()) if self.calls.exists() else 0
+
+    def test_cache_reuses_plans_in_fresh_workspace(self):
+        self.track_compiles()
+        result = self.run_filter()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.call_count()
+        self.assertGreater(calls, 0)
+        outputs = {str(p.relative_to(self.work)): p.read_bytes() for p in self.work.rglob('*') if p.is_file()}
+        self.fresh_workspace()
+        os.utime(self.source, None)  # Content, not timestamp, decides freshness.
+        result = self.run_filter(verbose=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.call_count(), calls)
+        self.assertIn('unchanged (cached)', result.stdout)
+        self.assertEqual(outputs, {str(p.relative_to(self.work)): p.read_bytes() for p in self.work.rglob('*') if p.is_file()})
+        self.assertTrue(self.manifest.with_suffix('.json.d.ts').exists())
+        self.assertFalse(list(self.work.glob('.bedrock-ui-filter-*')))
+
+    def test_cache_invalidates_source_import_and_options(self):
+        self.track_compiles()
+        self.assertEqual(self.run_filter().returncode, 0)
+        for change in ['source', 'import', 'compact']:
+            before = self.call_count()
+            self.fresh_workspace()
+            if change == 'source':
+                changed = self.source.read_text() + '\n// edited source\n'
+                self.source.write_text(changed)
+                (self.project / 'packs/RP/ui/reservoir.jsonui').write_text(changed)
+            if change == 'import':
+                imported = next((self.project / 'shared').glob('*.jsonui'))
+                imported.write_text(imported.read_text() + '\n// edited dependency\n')
+            result = self.run_filter(compact=change != 'compact')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertGreater(self.call_count(), before)
+
+    def test_cache_skips_unrelated_changes_and_rejects_deleted_import(self):
+        self.track_compiles()
+        self.assertEqual(self.run_filter().returncode, 0)
+        before = self.call_count()
+        self.fresh_workspace()
+        (self.project / 'shared/unrelated.jsonui').write_text('!language latest;')
+        result = self.run_filter()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.call_count(), before)
+        self.fresh_workspace()
+        imported = next(p for p in (self.project / 'shared').glob('*.jsonui') if p.name != 'unrelated.jsonui')
+        imported.unlink()
+        result = self.run_filter()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertGreater(self.call_count(), before)
+        self.assertFalse(self.output.exists())
+        self.assertTrue(self.source.exists())
+
+    def test_cache_recompiles_only_changed_document(self):
+        self.track_compiles()
+        second = self.project / 'packs/RP/ui/second.jsonui'
+        second.write_text('!language latest; {"namespace":"second","main":{"type":"panel"}}')
+        self.fresh_workspace()
+        self.assertEqual(self.run_filter().returncode, 0)
+        before = self.call_count()
+        self.fresh_workspace()
+        self.source.write_text(self.source.read_text() + '\n// changed\n')
+        result = self.run_filter()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.call_count(), before + 1)
+        self.assertIn('RP/ui/second.jsonui: unchanged (cached)', result.stdout)
+
+    def test_cache_fingerprints_compiler_contents(self):
+        self.track_compiles()
+        compiler = self.project / ('compiler' + Path(COMPILER).suffix)
+        shutil.copy2(COMPILER, compiler)
+        result = self.run_filter(compiler=str(compiler))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        before = self.call_count()
+        self.fresh_workspace()
+        # ELF and PE permit overlay bytes: same version/path, changed binary hash.
+        with compiler.open('ab') as stream: stream.write(b'cache fingerprint test')
+        result = self.run_filter(compiler=str(compiler))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertGreater(self.call_count(), before)
+
+    def test_cache_corruption_and_output_collision(self):
+        self.track_compiles()
+        self.assertEqual(self.run_filter().returncode, 0)
+        before = self.call_count()
+        self.fresh_workspace()
+        self.output.write_text('{"keep":true}')
+        result = self.run_filter()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('collision', result.stderr)
+        self.assertEqual(self.call_count(), before)
+        self.assertEqual(self.output.read_text(), '{"keep":true}')
+        self.fresh_workspace()
+        for entry in (self.project / '.regolith/cache/bedrock_ui').glob('*.json'):
+            entry.write_text('{ corrupt')
+        result = self.run_filter()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertGreater(self.call_count(), before)
+
+    def test_cache_scope_config_creation_and_changes(self):
+        self.track_compiles()
+        catalog = self.project / 'catalog'
+        catalog.mkdir()
+        (catalog / 'types.jsonui').write_text('!language 7; !export const VALUE = 1;')
+        config = self.project / 'jsonui.config.json'
+        config.write_text(json.dumps({'imports': {'@types': str(catalog)}}))
+        authored = self.project / 'packs/RP/ui/reservoir.jsonui'
+        authored.write_text('!language 7; !import { VALUE } from "@types/types.jsonui"; {"namespace":"test","main":{"type":"label","text":VALUE}}')
+        self.fresh_workspace()
+        self.assertEqual(self.run_filter().returncode, 0)
+        before = self.call_count()
+        self.fresh_workspace()
+        # Newly created nearer config must invalidate even though old deps match.
+        nearer = self.work / 'RP/jsonui.config.json'
+        nearer.write_text(json.dumps({'imports': {'@types': str(catalog)}}))
+        result = self.run_filter()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertGreater(self.call_count(), before)
+        before = self.call_count()
+        self.fresh_workspace()
+        config.write_text(json.dumps({'imports': {'@types': 'missing'}}))
+        result = self.run_filter()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertGreater(self.call_count(), before)
 
     def test_invalid_verbose_setting_is_rejected(self):
         self.assertNotEqual(self.run_filter(verbose='true').returncode, 0)
@@ -175,5 +314,8 @@ class FilterTests(unittest.TestCase):
         self.assertTrue(exported, result.stdout)
         self.assertFalse(list(self.project.glob('build/**/*.jsonui')))
         self.assertFalse((self.project / 'shared/instanceddata.json').exists())
+        again = subprocess.run(['rgl', 'run', 'test', '--compat'], cwd=self.project, capture_output=True, text=True)
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+        self.assertIn('unchanged (cached)', again.stdout)
 
 unittest.main()

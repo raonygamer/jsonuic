@@ -56,15 +56,26 @@ async function run() {
         files(sharedSource); // Reject links before copying.
         if (fs.existsSync(sharedSource)) fs.cpSync(sharedSource, shared, { recursive: true });
         else fs.mkdirSync(shared);
+        const cache = require('./cache.cjs')({ project, workspace, scratch, shared, sharedSource, compiler, compact });
+        let compiledFiles = 0, cachedFiles = 0;
         const compile = file => {
-            const result = spawnSync(compiler, [file, '--shared', shared, '--plan', ...(compact ? ['--compact'] : []), ...(verbose ? ['--verbose'] : [])], {
+            const name = path.relative(workspace, file).split(path.sep).join('/');
+            const cached = cache.get(file);
+            if (cached) {
+                ++cachedFiles;
+                console.info(`[BedrockUICompiler] ${name}: unchanged (cached)`);
+                return cached;
+            }
+            const started = Date.now();
+            const result = spawnSync(compiler, [file, '--shared', shared, '--plan', ...(compact ? ['--compact'] : [])], {
                 encoding: 'utf8', maxBuffer: 128 * 1024 * 1024
             });
             if (result.error) throw result.error;
             if (result.status !== 0) throw new Error(result.stderr.trim() || `Compilation failed: ${file}`);
             const bundle = JSON.parse(result.stdout);
+            ++compiledFiles;
+            cache.put(file, bundle, started);
             const fileVerbose = verbose || bundle.verbose === true;
-            const name = path.relative(workspace, file).split(path.sep).join('/');
             for (const stage of fileVerbose ? bundle.stages ?? [] : [])
                 console.info(`[BedrockUICompiler] ${name}: ${stage.name} (${stage.milliseconds.toFixed(2)} ms)`);
             if (bundle.statistics) {
@@ -169,7 +180,7 @@ async function run() {
         fs.cpSync(shared, sharedOutput, { recursive: true });
         if (definitions) write(defsPath, JSON.stringify(definitions, null, compact ? undefined : 4) + '\n');
         for (const file of inputs) fs.unlinkSync(file);
-        console.log(`Compiled ${registered.length} UI document(s); shared files staged in data/bedrock_ui/shared.`);
+        console.log(`${registered.length} UI document(s); ${compiledFiles} file(s) compiled, ${cachedFiles} cached; shared files staged in data/bedrock_ui/shared.`);
     } finally {
         fs.rmSync(scratch, { recursive: true, force: true });
     }
