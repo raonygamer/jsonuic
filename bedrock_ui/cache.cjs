@@ -10,11 +10,14 @@ const inside = (root, file) => {
 };
 module.exports = function planCache({ project, workspace, scratch, shared, sharedSource, compiler, compact, verbose }) {
     const directory = path.join(project, '.regolith', 'cache', 'bedrock_ui');
-    const roots = { shared, scratch, workspace };
+    // Native realpath expands Windows 8.3 aliases; the JS realpath implementation
+    // can retain RUNNER~1 while the C++ compiler reports the long user directory.
+    const roots = Object.fromEntries(Object.entries({ shared, scratch, workspace })
+        .map(([key, root]) => [key, fs.realpathSync.native(root)]));
     const trace = message => { if (verbose) console.info(`[BedrockUICompiler] Cache: ${message}`); };
     const encode = file => {
         file = path.resolve(file);
-        try { file = fs.realpathSync(file); } catch {}
+        try { file = fs.realpathSync.native(file); } catch {}
         for (const [root, directory] of Object.entries(roots))
             if (inside(directory, file)) return { root, path: path.relative(directory, file) };
         return { root: 'absolute', path: file };
@@ -39,7 +42,7 @@ module.exports = function planCache({ project, workspace, scratch, shared, share
         workspace, sharedSource, compact }));
     const cachePath = file => path.join(directory, hash(identity + JSON.stringify(encode(file))) + '.json');
     const checks = dependencies => {
-        const paths = new Set(dependencies.map(file => path.resolve(file)));
+        const paths = new Set(dependencies.map(file => decode(encode(file))));
         // Watch missing configs too: adding a nearer scope config changes import
         // resolution even when the formerly selected config did not change.
         for (const file of [...paths]) {
@@ -58,7 +61,8 @@ module.exports = function planCache({ project, workspace, scratch, shared, share
             try {
                 const entry = JSON.parse(fs.readFileSync(cachePath(file), 'utf8'));
                 if (entry.identity !== identity || !Array.isArray(entry.checks) || !entry.checks.length) return null;
-                if (!entry.checks.every(check => digest(decode(check.file)) === check.hash)) { trace(`inputs changed: ${file}`); return null; }
+                const changed = entry.checks.find(check => digest(decode(check.file)) !== check.hash);
+                if (changed) { trace(`input changed: ${decode(changed.file)}`); return null; }
                 const bundle = entry.bundle;
                 if (typeof bundle.document !== 'string' || !Array.isArray(bundle.artifacts) || !Array.isArray(bundle.dependencies)) return null;
                 JSON.parse(bundle.document);
