@@ -8,11 +8,13 @@ const inside = (root, file) => {
     const rel = path.relative(root, file);
     return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 };
-module.exports = function planCache({ project, workspace, scratch, shared, sharedSource, compiler, compact }) {
+module.exports = function planCache({ project, workspace, scratch, shared, sharedSource, compiler, compact, verbose }) {
     const directory = path.join(project, '.regolith', 'cache', 'bedrock_ui');
     const roots = { shared, scratch, workspace };
+    const trace = message => { if (verbose) console.info(`[BedrockUICompiler] Cache: ${message}`); };
     const encode = file => {
         file = path.resolve(file);
+        try { file = fs.realpathSync(file); } catch {}
         for (const [root, directory] of Object.entries(roots))
             if (inside(directory, file)) return { root, path: path.relative(directory, file) };
         return { root: 'absolute', path: file };
@@ -56,7 +58,7 @@ module.exports = function planCache({ project, workspace, scratch, shared, share
             try {
                 const entry = JSON.parse(fs.readFileSync(cachePath(file), 'utf8'));
                 if (entry.identity !== identity || !Array.isArray(entry.checks) || !entry.checks.length) return null;
-                if (!entry.checks.every(check => digest(decode(check.file)) === check.hash)) return null;
+                if (!entry.checks.every(check => digest(decode(check.file)) === check.hash)) { trace(`inputs changed: ${file}`); return null; }
                 const bundle = entry.bundle;
                 if (typeof bundle.document !== 'string' || !Array.isArray(bundle.artifacts) || !Array.isArray(bundle.dependencies)) return null;
                 JSON.parse(bundle.document);
@@ -66,7 +68,7 @@ module.exports = function planCache({ project, workspace, scratch, shared, share
                     artifact.source = decode(artifact.source);
                 }
                 return bundle;
-            } catch { return null; } // Missing/corrupt/unreadable cache is a normal miss.
+            } catch (error) { trace(`miss for ${file}: ${error.message}`); return null; }
         },
         put(file, bundle, started) {
             let temporary;
@@ -74,7 +76,10 @@ module.exports = function planCache({ project, workspace, scratch, shared, share
                 const dependencies = [...new Set([file, ...bundle.dependencies])];
                 // Virtual archive entries need archive-aware fingerprints. Until
                 // then, compile them normally rather than caching incomplete input.
-                if (dependencies.some(file => digest(file) === null || fs.statSync(file).mtimeMs > started)) return;
+                if (dependencies.some(file => digest(file) === null || Math.floor(fs.statSync(file).mtimeMs) > started)) {
+                    trace(`not saved: an input was missing or modified during compilation of ${file}`);
+                    return;
+                }
                 const entry = { identity, checks: checks(dependencies), bundle: {
                     ...bundle,
                     dependencies: bundle.dependencies.map(encode),
@@ -84,7 +89,7 @@ module.exports = function planCache({ project, workspace, scratch, shared, share
                 temporary = cachePath(file) + '.' + process.pid + '.' + crypto.randomBytes(6).toString('hex') + '.tmp';
                 fs.writeFileSync(temporary, JSON.stringify(entry));
                 fs.renameSync(temporary, cachePath(file));
-            } catch { /* Cache availability must not prevent a valid build. */ }
+            } catch (error) { trace(`not saved for ${file}: ${error.message}`); }
             finally { if (temporary) { try { fs.unlinkSync(temporary); } catch {} } }
         }
     };

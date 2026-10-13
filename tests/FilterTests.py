@@ -103,7 +103,7 @@ class FilterTests(unittest.TestCase):
         os.utime(self.source, None)  # Content, not timestamp, decides freshness.
         result = self.run_filter(verbose=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.call_count(), calls)
+        self.assertEqual(self.call_count(), calls, result.stdout + result.stderr)
         self.assertIn('unchanged (cached)', result.stdout)
         self.assertEqual(outputs, {str(p.relative_to(self.work)): p.read_bytes() for p in self.work.rglob('*') if p.is_file()})
         self.assertTrue(self.manifest.with_suffix('.json.d.ts').exists())

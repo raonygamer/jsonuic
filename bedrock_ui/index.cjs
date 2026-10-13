@@ -56,7 +56,7 @@ async function run() {
         files(sharedSource); // Reject links before copying.
         if (fs.existsSync(sharedSource)) fs.cpSync(sharedSource, shared, { recursive: true });
         else fs.mkdirSync(shared);
-        const cache = require('./cache.cjs')({ project, workspace, scratch, shared, sharedSource, compiler, compact });
+        const cache = require('./cache.cjs')({ project, workspace, scratch, shared, sharedSource, compiler, compact, verbose });
         let compiledFiles = 0, cachedFiles = 0;
         const compile = file => {
             const name = path.relative(workspace, file).split(path.sep).join('/');
