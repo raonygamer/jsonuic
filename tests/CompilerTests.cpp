@@ -232,6 +232,85 @@ int main() {
         require(!compiler.compileText("recursive", R"jx(!language 5; {"namespace":"t",
             !template<Integer I> "base":{"controls":[{"c@base<I>":{}}]},
             "main":{"controls":[{"c@base<0>":{}}]}})jx").ok(), "Recursive specialization is bounded");
+        auto typedTemplates = compiler.compileText("typed-templates", R"jx(!language 8;
+            !compiler optimize disable;
+            !enum Mode : Radix<4> { Idle=0; Active=2; }
+            !structure Record { value: Radix<16>; }
+            {"namespace":"t",
+            !template<Control C, String S, Boolean B, Radix<16> N, Mode M, Type T, Type A>
+            "wrapper@C":{"type":"panel", "$text":S,"$description":"prefix ${S}","$flag":B,
+                "$number":N,"$mode":M,"$slots":!sizeof<A>,
+                "controls":[!use T as data; {"child@C":{"text":S,"visible":!expr(B),"alpha":!ref(data.value)}}]},
+            !template<Control C, String S, Boolean B, Radix<16> N, Mode M, Type T, Type A>
+            "forward@wrapper<C,S,B,N,M,T,A>":{},
+            "main":{"controls":[
+                {"one@forward<common.button,\"Hello, <world>\\n\\\"quoted\\\"\",true,15,Mode.Active,Record,Array<Radix<16>,4>>":{}},
+                {"two@forward<common.button,\"Hello, <world>\\n\\\"quoted\\\"\",true,15,Mode.Active,Record,Array<Radix<16>,4>>":{}}]}})jx");
+        if (!typedTemplates.ok()) throw std::runtime_error(typedTemplates.diagnostics.front().message);
+        size_t wrappers = 0, forwards = 0;
+        for (auto it = typedTemplates.document.begin(); it != typedTemplates.document.end(); ++it) {
+            if (it.key().starts_with("wrapper__jx_template_")) {
+                ++wrappers;
+                require(it.key().ends_with("@common.button"), "Control parameters substitute template inheritance");
+                require(it.value()["$text"] == "Hello, <world>\n\"quoted\"", "String preserves commas, angles, newline and quotes");
+                require(it.value()["$description"] == "prefix Hello, <world>\n\"quoted\"", "String interpolation preserves decoded data");
+                require(it.value()["$flag"] == true && it.value()["$flag"].is_boolean(), "Boolean remains a JSON boolean");
+                require(it.value()["$number"] == 15 && it.value()["$mode"] == 2, "Radix and enum retain numeric values");
+                require(it.value()["$slots"] == 1, "Nested Array/Radix Type supports sizeof");
+            }
+            if (it.key().starts_with("forward__jx_template_")) ++forwards;
+        }
+        require(wrappers == 1 && forwards == 1, "Typed forwarding reuses identical specializations");
+        auto controlArgument = compiler.compileText("control-argument", R"jx(!language 8; !compiler optimize disable;
+            {"namespace":"t",!template<Integer N> "base":{"type":"panel","$number":N},
+             !template<Control C> "wrapper":{"controls":[{"child@C":{}}],"$control":C},
+             "main@wrapper<base<3>>":{}})jx");
+        require(controlArgument.ok(), "Control argument can be a nested specialization");
+        auto types = compiler.compileText("type-arguments", R"jx(!language 8; !compiler optimize disable;
+            !using Text = String; !using Flag = Boolean; !using Digit = Radix;
+            !structure T { value: Radix<4>; }
+            {"namespace":"t",!template<Type T> "storage":{"$slots":!sizeof<T>},
+             !template<Text S, Flag B> "label":{"text":S,"visible":B},
+             "a@storage<Array<Boolean,4>>":{},"b@storage<ItemSlot>":{},
+             "c@storage<Digit<16>>":{},"d@storage<T>":{},"e@label<\"\",false>":{}})jx");
+        if (!types.ok()) throw std::runtime_error(types.diagnostics.front().message);
+        for (const auto& [kind, argument] : std::vector<std::pair<std::string,std::string>>{
+            {"String","true"},{"String","unquoted"},{"Boolean","1"},{"Boolean","\"true\""},
+            {"Radix<16>","16"},{"Radix<16>","-1"},{"Mode","1"},{"Mode","Other.Active"},
+            {"Control","true"},{"Type","String"},{"Type","Array<Boolean,0>"},{"Type","Unknown"}}) {
+            const auto key = Json("main@base<" + argument + ">").dump();
+            auto result = compiler.compileText("invalid-template-argument", "!language 8; !enum Mode : Radix<4> { Idle=0; Active=2; } !enum Other : Radix<4> { Active=2; } {\"namespace\":\"t\",!template<" + kind + " P> \"base\":{}," + key + ":{}}");
+            require(!result.ok(), ("Reject invalid " + kind + " argument " + argument).c_str());
+        }
+        require(!compiler.compileText("invalid-forward", R"jx(!language 8; {"namespace":"t",
+            !template<String S> "outer@inner<S>":{},!template<Control C> "inner":{},
+            "main@outer<\"common.button\">":{}})jx").ok(), "Forwarding does not erase argument kinds");
+        require(!compiler.compileText("type-value", R"jx(!language 8; {"namespace":"t",
+            !template<Type T> "base":{"text":T},"main@base<Boolean>":{}})jx").ok(), "Types cannot leak into JSON values");
+        require(!compiler.compileText("generic-use", R"jx(!language 8; {"namespace":"t",
+            !template<Type T> "base":{"controls":[!use T as data]},"main@base<Boolean>":{}})jx").ok(), "Use requires a structure type");
+
+        auto stringExpressions = compiler.compileText("string-expressions", R"jx(!language 8; !compiler optimize disable;
+            !enum Mode : Radix<2> { Idle; Active; }
+            {"namespace":"t",!template<String Mode, String B> "label":{
+                "$literal":"${Mode}","text":!expr(Mode + "!")},
+             "main@label<\"${B}\",\"should not replace inserted data\">":{}})jx");
+        if (!stringExpressions.ok()) throw std::runtime_error(stringExpressions.diagnostics.front().message);
+        for (auto it = stringExpressions.document.begin(); it != stringExpressions.document.end(); ++it)
+            if (it.key().starts_with("label__jx_template_"))
+                require(it.value()["$literal"] == "${B}", "Interpolation treats inserted String arguments as data");
+        require(!compiler.compileText("radix-forward", R"jx(!language 8; {"namespace":"t",
+            !template<Radix<16> N> "outer@inner<N>":{},!template<Radix<4> N> "inner":{},
+            "main@outer<15>":{}})jx").ok(), "Forwarded values are validated against the destination radix");
+        require(!compiler.compileText("overflow-template", R"jx(!language 8; !const MIN = -9223372036854775808;
+            {"namespace":"t",!template<Integer N> "base":{},"main@base<-MIN>":{}})jx").ok(),
+            "Negating the minimum integer fails without overflow");
+        std::string deepControl = "common.button";
+        for (int i = 0; i < 130; ++i) deepControl = "base<" + deepControl + ">";
+        auto boundedControl = compiler.compileText("deep-control", "!language 8; {\"namespace\":\"t\", !template<Control C> \"base@C\":{}," +
+            Json("main@" + deepControl).dump() + ":{}}");
+        require(!boundedControl.ok() && boundedControl.diagnostics.front().message.find("depth") != std::string::npos,
+                "Deeply nested Control arguments are bounded before recursive parsing");
         auto ranged = compiler.compileText("ranged-use", R"jx(!language 5; !structure S { value: Radix<4>; }
             {"namespace":"t","main":{"controls":[!use in range(2,6,2) S as slots[] at(10);
                 {"read":{"alpha":!ref(slots[4].value)}},

@@ -36,7 +36,7 @@ int main() {
         }
         for (const auto& body : {"", "{}", "!structure Data { x: ItemSlot; }", "// comment\n{}"})
             error(compiler.compileText("missing", body), "Missing language version");
-        for (const auto& header : {"!language 0;", "!language 8;", "!language 999999999999999999999999999999;"})
+        for (const auto& header : {"!language 0;", "!language 9;", "!language 999999999999999999999999999999;"})
             error(compiler.compileText("invalid", std::string(header) + "{}"), "Unsupported language version");
         for (const auto& header : {"!language -1;", "!language 1.0;", "!language 1e0;", "!language VERSION;", "!language \"5\";", "!language \"latest\";", "!language Latest;"})
             error(compiler.compileText("invalid", std::string(header) + "{}"), "integer version literal");
@@ -49,6 +49,9 @@ int main() {
 
         struct Feature { int minimum; const char* body; };
         const Feature features[] = {
+            {8, R"({"namespace":"t",!template<String S> "unused":{}})"},
+            {8, R"({"namespace":"t",!template<Control C> "unused":{}})"},
+            {8, R"({"namespace":"t",!template<Type T, Boolean B, Radix<4> N> "unused":{}})"},
             {2, "!const N = 2 * 3; {}"},
             {2, "!const N = !expr(2); {}"},
             {2, "!compiler optimize disable; {}"},
@@ -86,7 +89,7 @@ int main() {
         error(compiler.compileText("empty-loop", source(1,
             R"({"root":{"controls":[!for i in range(0) {"v":{"text":!ref(this.property.x)}}]}})")), "requires !language 2");
 
-        const auto rangedBody = std::string(features[7].body);
+        const auto rangedBody = std::string(features[10].body);
         auto canonical = compiler.compileText("hint", source(3, rangedBody));
         check(canonical.ok() && canonical.hints.size() == 1 && canonical.diagnostics.empty(), "Hints never fail compilation");
         const auto hint = canonical.hints.front();

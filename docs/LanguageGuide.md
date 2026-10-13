@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **7**, compiler **0.1.0-alpha.34**. The compiler produces ordinary
+Language version **8**, compiler **0.1.0-alpha.35**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -8,9 +8,9 @@ generated output outside source packs loaded by the editor.
 ## Language version declaration
 
 Every source file, including imported declaration-only modules, must begin with
-`!language N;`. Comments and whitespace may precede it. `N` can be a literal integer from **1 through 7**, or **`latest`**;
+`!language N;`. Comments and whitespace may precede it. `N` can be a literal integer from **1 through 8**, or **`latest`**;
 the semicolon is required. `!language latest;` selects the compiler's highest
-supported version (currently 7), including future versions after upgrades. Numeric
+supported version (currently 8), including future versions after upgrades. Numeric
 declarations stay pinned. Metadata records the resolved numeric version. There is
 no implicit latest version. Missing, repeated, misplaced and unsupported versions are errors.
 Ordinary native `.json` files loaded directly by the editor do not use this header.
@@ -33,8 +33,9 @@ Each feature requires its introduction version or newer:
 | 5 | Nested structures/field paths and arithmetic, parentheses or `!expr` in type parameters |
 | 6 | Enums, Boolean, fixed structure arrays, inline transforms, token macros and aliases |
 | 7 | Lexical structure self references in transforms, including nested/indexed leaves |
+| 8 | String, Control, Boolean, Radix, enum and Type template parameters; sizeof of storage types |
 
-Builtin types use PascalCase: `Radix`, `Boolean`, `Array`, `ItemSlot` and `Integer`.
+Builtin types use PascalCase: `Radix`, `Boolean`, `Array`, `ItemSlot` `Integer`, `String`, `Control` and `Type`.
 `Radix<B>` has a zero origin and B possible values. The old lowercase/two-bound
 syntax is removed; pinning an older language version does not restore it.
 Arithmetic type parameters require v5; a literal or single constant works at v1.
@@ -313,10 +314,38 @@ unsaved buffers and its dependency list lets the host invalidate cached output.
 
 `!template<Integer N>` declares a root-level reusable **control** definition.
 An `@base<N>` reference specializes only its base, not the instance name.
-Template arguments are compile-time integers; identical specializations are
-reused. Empty parameter/argument lists are supported. Arity mismatches, unknown
+Integer arguments are compile-time literals/constants; identical specializations are
+reused. Language 8 adds typed value and storage-type parameters. Empty parameter/argument lists are supported. Arity mismatches, unknown
 parameter types and recursive specialization fail. Structures are separate
 storage types and do not acquire template parameters from this syntax.
+
+| Parameter | Argument | Use in the template |
+| --- | --- | --- |
+| `Integer N` | `3`, `COUNT` | Numeric JSON values, expressions and offsets |
+| `String Text` | `\"Hello\"` inside the JSON control key | `"text": Text`, `${Text}`, `!expr(Text + "!")` |
+| `Boolean Enabled` | `true`, `false` | Boolean JSON values and expressions |
+| `Radix<16> Level` | An integer from 0 through 15 | Numeric values and expressions |
+| `Mode State` | `Mode.Active` or a declared member's numeric value | Numeric enum values |
+| `Control C` | `common.button`, `local_template<3>` | `"child@C"`, `"wrapper@C"`, or a control-reference JSON value |
+| `Type T` | `Radix<16>`, `Array<Boolean,4>`, `ItemSlot`, enums or structures | `!sizeof<T>`; `!use T as data` for structures |
+
+```jsonui
+!language 8;
+{
+    "namespace": "example",
+    !template<Control C, String Text, Boolean Enabled> "wrapper@C": {
+        "text": Text,
+        "visible": Enabled
+    },
+    "main@wrapper<common.button,\"Hello, world\",true>": {}
+}
+```
+
+Forward parameters by name (`"child@wrapper<C,Text,Enabled>"`). String literals
+use JSON escaping inside the quoted control key; their decoded text is preserved.
+String and Boolean parameters do not implicitly become integers or control references.
+Storage-type arguments are compile-time types, never emitted as JSON values.
+Specializations retain argument kinds and values when deduplicating.
 
 ```jsonui
 !const COUNT = 3;
