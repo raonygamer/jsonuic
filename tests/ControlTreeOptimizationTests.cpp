@@ -9,7 +9,7 @@ void require(bool value, const std::string& message) {
         throw std::runtime_error(message);
 }
 Result compile(const std::string& source, bool trees = true) {
-    auto result = Compiler{}.compileText("trees", "!language latest; !compiler optimize trees " +
+    auto result = Compiler{}.compileText("trees", "!language latest; !compiler optimize names disable; !compiler optimize trees " +
                                                       std::string(trees ? "enable; " : "disable; ") + source);
     if (!result.ok())
         throw std::runtime_error(result.diagnostics.front().message);
@@ -262,7 +262,7 @@ int main() {
                                              "Optimize payload transport: relay whole slots",
                                              "Share decoder subexpressions", "Collapse payload relay hops",
                                              "Place decoders near consumers",
-                                             "Optimize control trees: anti-unification", "Emit layouts"},
+                                             "Optimize control trees: anti-unification", "Compact internal binding names", "Emit layouts"},
                 "Host progress reports real passes in order");
         std::cout << "Tree anti-unification, declared parameters, statistics and stable layout passed\n";
     } catch (const std::exception& error) {

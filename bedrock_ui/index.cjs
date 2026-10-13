@@ -63,14 +63,15 @@ async function run() {
             if (result.error) throw result.error;
             if (result.status !== 0) throw new Error(result.stderr.trim() || `Compilation failed: ${file}`);
             const bundle = JSON.parse(result.stdout);
+            const fileVerbose = verbose || bundle.verbose === true;
             const name = path.relative(workspace, file).split(path.sep).join('/');
-            for (const stage of verbose ? bundle.stages ?? [] : [])
+            for (const stage of fileVerbose ? bundle.stages ?? [] : [])
                 console.info(`[BedrockUICompiler] ${name}: ${stage.name} (${stage.milliseconds.toFixed(2)} ms)`);
             if (bundle.statistics) {
                 const s = bundle.statistics;
                 const t = s.optimization?.control_trees;
                 const log = message => console.info(`[BedrockUICompiler] ${name}: ${message}`);
-                if (!verbose) {
+                if (!fileVerbose) {
                     log(`${s.bindings} declared bindings, ${s.output_bytes} bytes, ${s.compile_ms.toFixed(2)} ms`);
                 } else {
                     log(`${s.bindings} declared bindings (${s.binding_types.view ?? 0} view)`);

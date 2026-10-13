@@ -464,6 +464,8 @@ are errors. Imported constants keep their source navigation.
 Compiler directives belong before the document, optionally ending with `;`:
 
 ```jsonui
+!compiler verbose disable
+!compiler verbose enable
 !compiler optimize disable
 !compiler optimize max
 !compiler optimize fold enable
@@ -471,7 +473,9 @@ Compiler directives belong before the document, optionally ending with `;`:
 !compiler optimize constexpr disable
 ```
 
-Both passes are enabled by default. `disable` disables both; `max` enables both.
+All optimization passes are enabled by default (`max`). `disable` disables all optional passes.
+Verbose logging is disabled by default; `!compiler verbose enable;` enables detailed logs
+for the entry module. `--verbose` overrides the source logging preference.
 `fold` folds integer arithmetic subtrees inside runtime expressions without
 reassociation. `constexpr` evaluates wholly constant integer `!expr` values into
 JSON numbers. Later options override earlier ones. Options apply to the current

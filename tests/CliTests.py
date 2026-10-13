@@ -6,7 +6,7 @@ import tempfile
 
 compiler = pathlib.Path(sys.argv[1]).resolve()
 version = subprocess.run([str(compiler), "--version"], check=True, capture_output=True, text=True)
-assert "0.1.0-alpha.31" in version.stdout and "language 7" in version.stdout
+assert "0.1.0-alpha.32" in version.stdout and "language 7" in version.stdout
 with tempfile.TemporaryDirectory(prefix="bedrock-ui-compiler-cli-") as directory:
     root = pathlib.Path(directory)
     shared = root / "shared"
@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory(prefix="bedrock-ui-compiler-cli-") as directory
     plan = subprocess.run([str(compiler), str(source), "--shared", str(shared), "--plan"],
                           check=True, capture_output=True, text=True)
     bundle = json.loads(plan.stdout)
-    assert bundle["language_version"] == 5 and bundle["compiler_version"] == "0.1.0-alpha.31"
+    assert bundle["language_version"] == 5 and bundle["compiler_version"] == "0.1.0-alpha.32"
     assert json.loads(bundle["document"])["namespace"] == "test"
     assert bundle["artifacts"][0]["path"] == "@shared/instanceddata.json"
     statistics = bundle['statistics']
@@ -38,7 +38,7 @@ with tempfile.TemporaryDirectory(prefix="bedrock-ui-compiler-cli-") as directory
         'Optimize bindings: CSE, fusion and hoisting',
         'Optimize payload transport: relay whole slots',
         'Share decoder subexpressions', 'Collapse payload relay hops', 'Place decoders near consumers',
-        'Optimize control trees: anti-unification', 'Emit layouts']
+        'Optimize control trees: anti-unification', 'Compact internal binding names', 'Emit layouts']
     assert all(s['milliseconds'] >= 0 for s in bundle['stages'])
     assert 'declared bindings' in plan.stderr and 'shared trees' not in plan.stderr
     assert plan.stderr.count('[BedrockUICompiler]') == 1
@@ -48,6 +48,35 @@ with tempfile.TemporaryDirectory(prefix="bedrock-ui-compiler-cli-") as directory
     assert detailed['document'] == bundle['document'] and detailed['artifacts'] == bundle['artifacts']
     assert 'Parse and allocate' in verbose.stderr and 'shared trees' in verbose.stderr
     assert [s['name'] for s in detailed['stages']] == [s['name'] for s in bundle['stages']]
+    assert bundle['verbose'] is False
+    for directives, extra, expected in [
+        ('!compiler verbose enable;', [], True),
+        ('!compiler verbose enable; !compiler verbose disable;', [], False),
+        ('!compiler verbose disable; !compiler verbose enable;', [], True),
+        ('!compiler verbose disable;', ['--verbose'], True),
+        ('!compiler optimize max;', [], False),
+    ]:
+        source.write_text(text.replace('!language 5;', '!language 5; ' + directives, 1))
+        run = subprocess.run([str(compiler), str(source), '--shared', str(shared), '--plan', *extra],
+                             check=True, capture_output=True, text=True)
+        configured = json.loads(run.stdout)
+        assert configured['verbose'] == expected
+        assert ('Parse and allocate' in run.stderr) == expected
+        assert configured['document'] == bundle['document']
+        assert configured['artifacts'] == bundle['artifacts']
+    source.write_text(text)
+    original_import = definitions.read_text()
+    definitions.write_text(original_import.replace('!language 5;', '!language 5; !compiler verbose enable;'))
+    imported = subprocess.run([str(compiler), str(source), '--shared', str(shared), '--plan'],
+                              check=True, capture_output=True, text=True)
+    assert json.loads(imported.stdout)['verbose'] is False
+    assert 'Parse and allocate' not in imported.stderr
+    definitions.write_text(original_import)
+    source.write_text(text.replace('!language 5;', '!language 5; !compiler verbose yes;'))
+    invalid = subprocess.run([str(compiler), str(source), '--shared', str(shared), '--plan'],
+                             capture_output=True, text=True)
+    assert invalid.returncode != 0 and 'Expected enable or disable' in invalid.stderr
+    source.write_text(text)
     assert not output.exists() and not (shared / "instanceddata.json").exists()
     subprocess.run(command, check=True, capture_output=True, text=True)
     layout = json.loads((shared / "instanceddata.json").read_text())

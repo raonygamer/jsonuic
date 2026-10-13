@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **7**, compiler **0.1.0-alpha.31**. The compiler produces ordinary
+Language version **7**, compiler **0.1.0-alpha.32**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -567,8 +567,7 @@ establish native parsing time or FPS.
 
 `!compiler optimize names enable;` compacts proven compiler-owned pack-group
 properties, including raw fields, transported payloads and decoder helpers.
-It is enabled by `optimize max`; ordinary compilation retains descriptive names
-by default. Authored properties and quoted expression literals are preserved;
+It is enabled by default (`optimize max`); `!compiler optimize names disable;` retains descriptive names. Authored properties and quoted expression literals are preserved;
 short names avoid existing symbols. Public layouts and field paths stay stable,
 and source mappings follow renamed property-bag keys. Private generated names
 are not a cross-file binding API when this option is enabled.
@@ -656,3 +655,14 @@ compares complete compact documents before and after factoring.
 Library hosts can call `Result::statistics()` and set `Options::onStage` to
 observe progress. The compiler library itself performs no console output, so
 embedding it in an LSP cannot corrupt the protocol stream.
+
+### Compiler logging defaults
+
+All optimization passes are enabled by default, equivalent to `!compiler optimize max;`.
+Use individual `disable` directives or `!compiler optimize disable;` to opt out.
+
+`!compiler verbose enable;` enables detailed stage and optimization logs for the entry
+file; `!compiler verbose disable;` is the default. Later directives override earlier
+ones. Imported files do not change the entry file's logging preference. `--verbose`
+(or the filter's `verbose: true`) explicitly enables detailed logs regardless of the
+source directive. Logging settings do not affect generated JSON or layouts.

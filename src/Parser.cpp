@@ -453,6 +453,14 @@ void Parser::constant(bool exported) {
 }
 void Parser::compilerOptions() {
     expect("!compiler");
+    if (accept("verbose")) {
+        auto setting = identifier();
+        if (setting.text != "enable" && setting.text != "disable")
+            throw Failure("Expected enable or disable", setting.span);
+        module.verbose = setting.text == "enable";
+        accept(";");
+        return;
+    }
     expect("optimize");
     auto option = identifier();
     if (option.text == "disable" || option.text == "max") {

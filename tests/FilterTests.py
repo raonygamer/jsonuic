@@ -57,7 +57,25 @@ class FilterTests(unittest.TestCase):
         self.assertEqual(document, self.output.read_bytes())
         self.assertIn('Parse and allocate', result.stdout)
         self.assertIn('shared trees', result.stdout)
-        self.assertEqual(result.stdout.count('RP/ui/reservoir.jsonui:'), 20)
+        self.assertEqual(result.stdout.count('RP/ui/reservoir.jsonui:'), 22)
+
+    def test_source_verbose_directive(self):
+        original = self.source.read_text()
+        result = self.run_filter()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        document = self.output.read_bytes()
+        self.output.unlink()
+        self.source.write_text(original.replace(';', '; !compiler verbose enable;', 1))
+        result = self.run_filter()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Parse and allocate', result.stdout)
+        self.assertEqual(document, self.output.read_bytes())
+        self.output.unlink()
+        self.source.write_text(original.replace(';', '; !compiler verbose enable; !compiler verbose disable;', 1))
+        result = self.run_filter()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('Parse and allocate', result.stdout)
+        self.assertEqual(document, self.output.read_bytes())
 
     def test_invalid_verbose_setting_is_rejected(self):
         self.assertNotEqual(self.run_filter(verbose='true').returncode, 0)

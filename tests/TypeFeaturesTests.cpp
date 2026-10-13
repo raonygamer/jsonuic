@@ -93,6 +93,7 @@ int main() {
         check(!sameSlot.document["root"]["controls"][0]["box"].contains("bindings"),
               "Same-slot self fields need no transport relays");
         const auto nestedSelf = compile(R"(
+!compiler optimize names disable;
 !const INDEX = 1;
 !structure Box { value: Radix<16> !transform(X -> !expr(X * this.other)); other: Radix<4> !transform(+1); }
 !structure Pair { a: Box; b: Box; boxes: Array<Box,2>; value: Radix<16> !transform(X -> !expr(X + this.a.value + this.boxes[INDEX].value)); }

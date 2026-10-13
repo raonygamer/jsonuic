@@ -9,7 +9,7 @@ void require(bool value, const std::string& message) {
 }
 Result compile(const std::string& body, bool optimize) {
     auto result =
-        Compiler{}.compileText("payloads", "!language latest; !compiler optimize trees disable; !compiler "
+        Compiler{}.compileText("payloads", "!language latest; !compiler optimize names disable; !compiler optimize trees disable; !compiler "
                                            "optimize decoders disable; !compiler optimize relays disable; "
                                            "!compiler optimize payloads " +
                                                std::string(optimize ? "enable; " : "disable; ") + body);
@@ -30,6 +30,12 @@ int main() {
                     {"text":{"text":!expr(!ref(Entries[1].Value) + !ref(Extra.Value))}}]}}
             !emitlayout(root) to "layout.json";
         )jx";
+        const auto defaults = Compiler{}.compileText("defaults", "!language latest; " + fixture);
+        const auto maximum = Compiler{}.compileText("defaults", "!language latest; !compiler optimize max; " + fixture);
+        require(defaults.ok() && maximum.ok() && defaults.document == maximum.document &&
+                    defaults.layout == maximum.layout &&
+                    defaults.optimizationStatistics["names"]["renamed"].get<size_t>() > 0,
+                "Default optimization equals max, including private name compaction");
         const auto optimized = compile(fixture, true), baseline = compile(fixture, false);
         const auto& stats = optimized.optimizationStatistics["payload_transport"];
         require(stats["moved_decoders"] == 12 && stats["relayed_slots"] == 2 &&

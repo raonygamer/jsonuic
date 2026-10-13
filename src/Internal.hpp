@@ -62,7 +62,7 @@ struct Constant {
 struct Optimization {
     bool fold = true, constexprExpressions = true, bindings = true, trees = true, payloads = true;
     bool decoders = true, relays = true, placement = true;
-    bool names = false; // Opt in with max/names: changes internal binding identifiers.
+    bool names = true; // All optimization passes are enabled by default.
 };
 struct BuiltinAlias {
     std::string target;
@@ -72,6 +72,7 @@ struct BuiltinAlias {
 struct Module {
     int languageVersion = 0;
     Optimization optimization;
+    bool verbose = false;
     std::set<std::string> privateProperties, privateVariables;
     std::map<std::string, Constant> constants;
     std::map<std::string, Structure> structures;

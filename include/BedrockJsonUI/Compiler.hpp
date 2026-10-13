@@ -7,7 +7,7 @@
 namespace bedrock::jsonui {
 using Json = nlohmann::ordered_json;
 inline constexpr int LanguageVersion = 7;
-inline constexpr const char* CompilerVersion = "0.1.0-alpha.31";
+inline constexpr const char* CompilerVersion = "0.1.0-alpha.32";
 struct SourceSpan {
     std::string file;
     size_t begin = 0, end = 0; // UTF-8 byte offsets; end is exclusive.
@@ -34,6 +34,7 @@ struct Artifact {
     SourceSpan source;
 };
 struct Result {
+    bool verbose = false; // Entry-module logging preference; hosts may explicitly enable verbose output.
     int languageVersion = 0; // Declared entry-module version; zero until a valid header is parsed.
     Json document = Json::object();
     Json layout = Json::object();

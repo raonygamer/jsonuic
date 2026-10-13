@@ -96,8 +96,6 @@ int main(int argc, char** argv) {
             finishStage();
             stageStarted = Clock::now();
             stages.push_back({{"name", stage}, {"milliseconds", 0.0}});
-            if (verbose)
-                std::cerr << "[BedrockUICompiler] " << input.filename().string() << ": " << stage << '\n';
         };
         options.resolveImport = [&](const std::string& importer, const std::string& specifier) {
             const auto path = resolvePath(importer, specifier);
@@ -106,6 +104,11 @@ int main(int argc, char** argv) {
         auto result = Compiler(options).compileText(input.string(), read(input));
         finishStage();
         const auto elapsed = std::chrono::duration<double, std::milli>(Clock::now() - started).count();
+        verbose = verbose || result.verbose;
+        if (verbose)
+            for (const auto& stage : stages)
+                std::cerr << "[BedrockUICompiler] " << input.filename().string() << ": "
+                          << stage["name"].get<std::string>() << '\n';
         for (const auto& configuration : importConfigurations)
             result.dependencies.push_back(configuration);
         for (auto& d : result.diagnostics)
@@ -173,6 +176,7 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("--plan cannot be combined with output options");
             Json bundle = {{"language_version", result.languageVersion},
                            {"compiler_version", CompilerVersion},
+                           {"verbose", verbose},
                            {"document", document},
                            {"statistics", statistics},
                            {"stages", stages},

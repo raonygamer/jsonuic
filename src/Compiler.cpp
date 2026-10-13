@@ -41,6 +41,7 @@ Result Compiler::compileText(const std::string& file, const std::string& text) c
         if (mOptions.onStage)
             mOptions.onStage("Parse and allocate");
         auto module = context.load(file, text);
+        context.result.verbose = module.verbose;
         if (mOptions.onStage)
             mOptions.onStage("Lower transport and bindings");
         lower(context, module);
