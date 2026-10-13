@@ -255,7 +255,8 @@ std::string delimiters(const std::string& expression) {
 } // namespace
 std::vector<std::pair<std::string, std::string>>
 extractNativeCommonExpressions(std::vector<std::string>& expressions,
-                               const std::function<std::string()>& fresh, size_t limit) {
+                               const std::function<std::string()>& fresh, size_t limit,
+                               size_t compactTokenBytes, size_t maxDepth) {
     std::vector<std::unique_ptr<Node>> trees;
     const NativeExpressionTypes types;
     try {
@@ -265,6 +266,7 @@ extractNativeCommonExpressions(std::vector<std::string>& expressions,
         return {};
     }
     std::vector<std::pair<std::string, std::string>> helpers;
+    std::map<std::string, size_t> depths;
     for (size_t iteration = 0; iteration < limit; ++iteration) {
         struct Candidate {
             size_t count = 0, cost = 0;
@@ -273,7 +275,8 @@ extractNativeCommonExpressions(std::vector<std::string>& expressions,
         std::function<size_t(const Node&)> collect = [&](const Node& node) -> size_t {
             if (!node.right)
                 return 0;
-            const auto cost = 1 + collect(*node.right) + (node.left ? collect(*node.left) : 0);
+            const auto cost =
+                (node.token == "/" ? 4 : 1) + collect(*node.right) + (node.left ? collect(*node.left) : 0);
             auto& candidate = candidates[emit(node)];
             ++candidate.count;
             candidate.cost = cost;
@@ -282,22 +285,39 @@ extractNativeCommonExpressions(std::vector<std::string>& expressions,
         for (const auto& tree : trees)
             collect(*tree);
         std::string best;
-        size_t benefit = 0;
+        size_t benefit = 0, bestBytes = 0, bestDepth = 0;
         for (const auto& [expression, candidate] : candidates) {
-            if (candidate.count < 2 || expression.size() < 16)
+            if (candidate.count < 2)
                 continue;
-            // Budget a compact helper declaration and a short identifier. Prefer
-            // the greatest reduction in repeated operations; cap added bindings.
-            const auto bytes = (expression.size() - 12) * (candidate.count - 1);
+            size_t depth = 1;
+            const auto priced = rewriteNativeTokens(expression, [&](const auto& token) {
+                if (depths.contains(token))
+                    depth = std::max(depth, depths.at(token) + 1);
+                return compactTokenBytes && token.starts_with('#') ? std::string(compactTokenBytes, 'x')
+                                                                   : token;
+            });
+            if (depth > maxDepth)
+                continue;
+            // Charge for the emitted helper binding and every reference. Divisions
+            // have a higher static weight; this is not a frame-time prediction.
+            const auto referenceBytes = compactTokenBytes ? compactTokenBytes : size_t{16};
+            const auto oldBytes = priced.size() * candidate.count;
+            const auto newBytes = priced.size() + referenceBytes * (candidate.count + 1) + 96;
             const auto saved = candidate.cost * (candidate.count - 1);
-            if (bytes > 128 && saved >= 4 && saved > benefit) {
+            if (oldBytes <= newBytes || saved < 4)
+                continue;
+            const auto bytes = oldBytes - newBytes;
+            if (saved > benefit || (saved == benefit && bytes > bestBytes)) {
                 best = expression;
                 benefit = saved;
+                bestBytes = bytes;
+                bestDepth = depth;
             }
         }
         if (best.empty())
             break;
         const auto name = fresh();
+        depths[name] = bestDepth;
         helpers.emplace_back(name, nativeExpression("(" + best + ")"));
         std::function<void(std::unique_ptr<Node>&)> replace = [&](auto& node) {
             if (!node->right)

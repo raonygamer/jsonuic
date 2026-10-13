@@ -1,6 +1,7 @@
 #include "BindingOptimization.hpp"
 #include "NativeExpression.hpp"
 #include <algorithm>
+#include <limits>
 
 namespace bedrock::jsonui::detail {
 namespace {
@@ -167,6 +168,66 @@ public:
             locations[i][paths[i]] = {"/" + pointerKey(name), true};
         return name;
     }
+    size_t deriveOffsets(Json& common) {
+        if (overrides.size() < 3)
+            return 0;
+        std::vector<std::string> columns;
+        for (const auto& [signature, name] : parameters) {
+            bool integers = true;
+            for (const auto& args : overrides) {
+                const auto& value = args.at(name);
+                if (!value.is_number_integer() ||
+                    (value.is_number_unsigned() && value.get<uint64_t>() > INT32_MAX) ||
+                    value.get<int64_t>() < INT32_MIN || value.get<int64_t>() > INT32_MAX)
+                    integers = false;
+            }
+            if (integers)
+                columns.push_back(name);
+        }
+        std::sort(columns.begin(), columns.end());
+        size_t removed = 0;
+        for (size_t i = 0; i < columns.size(); ++i) {
+            const auto& target = columns[i];
+            for (size_t j = 0; j < i; ++j) {
+                const auto& source = columns[j];
+                if (!overrides.front().contains(source))
+                    continue;
+                const auto delta =
+                    overrides.front()[target].get<int64_t>() - overrides.front()[source].get<int64_t>();
+                if (delta <= INT32_MIN || delta > INT32_MAX)
+                    continue;
+                bool matches = true;
+                for (const auto& args : overrides)
+                    matches &= args[target].get<int64_t>() - args[source].get<int64_t>() == delta;
+                if (!matches)
+                    continue;
+                const auto expression = "(" + source + (delta < 0 ? " - " : " + ") +
+                                        std::to_string(delta < 0 ? -delta : delta) + ")";
+                std::function<void(Json&)> replace = [&](Json& value) {
+                    if (value.is_object() || value.is_array()) {
+                        for (auto& child : value)
+                            replace(child);
+                    } else if (value.is_string()) {
+                        auto text = rewriteNativeTokens(value.get<std::string>(), [&](const auto& token) {
+                            return token == target ? expression : token;
+                        });
+                        value = text.starts_with('(') ? nativeExpression(text) : text;
+                    }
+                };
+                replace(common);
+                defaults.erase(target + "|default");
+                for (auto& args : overrides)
+                    args.erase(target);
+                for (auto& mapping : locations)
+                    for (auto& [path, location] : mapping)
+                        if (location.parameter && location.path == "/" + pointerKey(target))
+                            location.path = "/" + pointerKey(source);
+                ++removed;
+                break;
+            }
+        }
+        return removed;
+    }
     Json build(const std::vector<Json>& values, const std::vector<std::string>& paths,
                const std::string& output = "", bool namedControl = false, const std::string& field = {}) {
         for (size_t i = 0; i < paths.size(); ++i)
@@ -263,7 +324,7 @@ class Optimizer {
     const std::set<std::string>& owned;
     std::set<std::string> reserved;
     std::map<std::string, Json> bases;
-    size_t sequence = 0, instances = 0, inlined = 0;
+    size_t sequence = 0, instances = 0, inlined = 0, derived = 0;
     std::string qualify(const std::string& name) const {
         const auto space = module.document.value("namespace", "");
         return space.empty() ? name : space + "." + name;
@@ -304,6 +365,7 @@ class Optimizer {
         auto common = unifier.build(values, paths);
         if (!unifier.valid)
             return;
+        const auto derivedHere = unifier.deriveOffsets(common);
         common.update(unifier.defaults);
         // A derived definition initializes its parameters before inherited locals
         // exist. Carry compiler-owned literals into that same construction scope;
@@ -353,6 +415,10 @@ class Optimizer {
         }
         if (oldBytes <= newBytes + 128)
             return;
+        derived += derivedHere;
+        for (const auto& [signature, parameter] : unifier.parameters)
+            if (unifier.defaults.contains(parameter + "|default"))
+                module.privateVariables.insert(parameter);
         bases[baseKey] = common;
         for (size_t i = 0; i < candidates.size(); ++i) {
             const auto& candidate = candidates[i];
@@ -550,6 +616,7 @@ public:
             {"shared_bases", bases.size()},
             {"factored_instances", instances},
             {"inlined_specializations", inlined},
+            {"derived_parameters", derived},
             {"saved_bytes", before > after ? before - after : 0}};
     }
 };

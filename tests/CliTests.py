@@ -6,7 +6,7 @@ import tempfile
 
 compiler = pathlib.Path(sys.argv[1]).resolve()
 version = subprocess.run([str(compiler), "--version"], check=True, capture_output=True, text=True)
-assert "0.1.0-alpha.30" in version.stdout and "language 7" in version.stdout
+assert "0.1.0-alpha.31" in version.stdout and "language 7" in version.stdout
 with tempfile.TemporaryDirectory(prefix="bedrock-ui-compiler-cli-") as directory:
     root = pathlib.Path(directory)
     shared = root / "shared"
@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory(prefix="bedrock-ui-compiler-cli-") as directory
     plan = subprocess.run([str(compiler), str(source), "--shared", str(shared), "--plan"],
                           check=True, capture_output=True, text=True)
     bundle = json.loads(plan.stdout)
-    assert bundle["language_version"] == 5 and bundle["compiler_version"] == "0.1.0-alpha.30"
+    assert bundle["language_version"] == 5 and bundle["compiler_version"] == "0.1.0-alpha.31"
     assert json.loads(bundle["document"])["namespace"] == "test"
     assert bundle["artifacts"][0]["path"] == "@shared/instanceddata.json"
     statistics = bundle['statistics']
@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory(prefix="bedrock-ui-compiler-cli-") as directory
         'Analyze and simplify generated expressions',
         'Optimize bindings: CSE, fusion and hoisting',
         'Optimize payload transport: relay whole slots',
-        'Share decoder subexpressions', 'Collapse payload relay hops',
+        'Share decoder subexpressions', 'Collapse payload relay hops', 'Place decoders near consumers',
         'Optimize control trees: anti-unification', 'Emit layouts']
     assert all(s['milliseconds'] >= 0 for s in bundle['stages'])
     assert 'declared bindings' in plan.stderr and 'shared trees' not in plan.stderr

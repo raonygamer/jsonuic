@@ -89,6 +89,21 @@ int main() {
                         simplifyNativeExpression(original[i], {{"#payload", NativeType::Integer}}),
                     "Expanding CSE helpers recovers the original arithmetic tree");
         }
+        auto noDepth = original;
+        require(extractNativeCommonExpressions(noDepth, [] { return "#unused"; }, 128, 5, 0).empty() &&
+                    noDepth == original,
+                "Decoder sharing respects the dependency-depth budget without changing expressions");
+        std::map<std::string, size_t> helperDepths;
+        for (const auto& [name, expression] : helpers) {
+            size_t depth = 1;
+            rewriteNativeTokens(expression, [&](const auto& token) {
+                if (helperDepths.contains(token))
+                    depth = std::max(depth, helperDepths.at(token) + 1);
+                return token;
+            });
+            require(depth <= 3, "Shared helper dependency chains stay bounded");
+            helperDepths[name] = depth;
+        }
         std::cout << "Typed native expression analysis, precedence, casts and delimiter emission passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

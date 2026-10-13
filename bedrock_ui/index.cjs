@@ -86,6 +86,8 @@ async function run() {
                     if (d) log(`Decoders: ${d.shared_expressions} shared expressions, ${d.saved_bytes} bytes saved`);
                     const r = s.optimization?.relays;
                     if (r) log(`Relays: ${r.removed_bindings} fewer bindings`);
+                    const placement = s.optimization?.placement;
+                    if (placement) log(`Placement: ${placement.moved_decoders} moved decoders, ${placement.fused_decoders} direct decodes`);
                     const n = s.optimization?.names;
                     if (n) log(`Names: ${n.renamed} compacted, ${n.saved_bytes} bytes saved`);
                     const e = s.optimization?.expressions;

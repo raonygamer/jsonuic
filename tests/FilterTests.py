@@ -57,7 +57,7 @@ class FilterTests(unittest.TestCase):
         self.assertEqual(document, self.output.read_bytes())
         self.assertIn('Parse and allocate', result.stdout)
         self.assertIn('shared trees', result.stdout)
-        self.assertEqual(result.stdout.count('RP/ui/reservoir.jsonui:'), 18)
+        self.assertEqual(result.stdout.count('RP/ui/reservoir.jsonui:'), 20)
 
     def test_invalid_verbose_setting_is_rejected(self):
         self.assertNotEqual(self.run_filter(verbose='true').returncode, 0)

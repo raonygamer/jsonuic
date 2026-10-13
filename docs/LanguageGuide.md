@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **7**, compiler **0.1.0-alpha.30**. The compiler produces ordinary
+Language version **7**, compiler **0.1.0-alpha.31**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -418,7 +418,7 @@ instances. Source metadata supports declaration navigation, references and
 diagnostics through imports and unsaved documents. Those are source tools;
 runtime server transactions remain outside the compiler.
 
-`!compiler optimize disable/max` or `!compiler optimize fold/constexpr/bindings/trees/payloads/decoders/relays/names
+`!compiler optimize disable/max` or `!compiler optimize fold/constexpr/bindings/trees/payloads/decoders/relays/placement/names
 enable/disable` configures optional optimizations before the document.
 Required type bounds, constants, repetition and allocation always evaluate.
 These settings do not change packing or native float/string/comparison rules.
@@ -586,7 +586,7 @@ mask; floating-point operations are not reassociated or treated as integer casts
 
 `!compiler optimize decoders disable;` disables common-subexpression extraction
 from relocated raw decoders. It compares exact arithmetic subtrees, introduces
-at most 32 ordered helper bindings per owner, and requires estimated byte and
+an adaptive budget of at most 128 ordered helpers per owner, and requires estimated byte and
 operation savings. Helpers follow payload imports and precede their consumers.
 This shares existing integer arithmetic without assuming carriers are valid.
 
@@ -596,10 +596,37 @@ relays. Owners read the same named readers directly. Readers remain in their
 original collection panels and retain indices, paths and channel bindings.
 Authored/scoped/conditional relay contracts are left intact.
 
-The Forge fixture now emits 90,262 compact bytes and 257 declared bindings.
+The alpha.29 Forge fixture emitted 90,262 compact bytes and 257 declared bindings.
 Relative to alpha.28, fusion removes 108 instantiated bindings, direct relays
 remove 17 and decoder CSE adds 32: a net reduction of 93. Declaration counts
 alone do not measure instantiated binding counts or native frame time.
+
+### Consumer placement and parameter reduction
+
+`!compiler optimize placement enable/disable;` controls decoder placement (enabled
+by default). The declaration owner is an allocation boundary, not a mandatory
+computation location. The pass follows field uses and decoder dependencies,
+placing computations at the nearest proven common consumer ancestor. Fields
+read together share a source scope. A component with one binding consumer and
+one upstream scope can be substituted directly into that consumer's expression.
+
+Physical readers and layout paths stay fixed. The analysis follows explicit
+control children and single empty local inheritance instances. Reused or dynamic
+definitions, opaque binding arrays, authored reads and scheduled bindings retain
+conservative placement. No external factory hierarchy is assumed. Initial
+property values move with their decoder; arithmetic grouping is preserved.
+
+Tree anti-unification removes redundant integer parameters when all known
+instances prove a constant offset from another parameter. Floats and raw array
+axes are excluded. Generated parameter names can also be compacted by `names`;
+default declarations, references, source mappings and initialization order are
+preserved.
+
+Decoder CSE now prices emitted references and binding overhead, weights repeated
+division more heavily and stops when no profitable candidate remains. The
+helper budget scales with the decoder count up to 128 per owner, with at most
+three helper dependency levels. These are static cost heuristics, not measured
+frame-time savings.
 
 ### Compilation stages and statistics
 

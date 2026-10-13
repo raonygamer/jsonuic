@@ -1111,10 +1111,17 @@ public:
                 c.options.onStage("Collapse payload relay hops");
             collapsePayloadRelays(c, module, payloadGroups);
         }
+        if (module.optimization.placement) {
+            if (c.options.onStage)
+                c.options.onStage("Place decoders near consumers");
+            placeDecoders(c, module, payloadGroups);
+        }
         if (module.optimization.trees) {
             if (c.options.onStage)
                 c.options.onStage("Optimize control trees: anti-unification");
-            deduplicateControlTrees(c, module, ownedNames, payloadGroups);
+            auto treeNames = ownedNames;
+            treeNames.insert(module.privateProperties.begin(), module.privateProperties.end());
+            deduplicateControlTrees(c, module, treeNames, payloadGroups);
         }
         if (module.optimization.names) {
             if (c.options.onStage)

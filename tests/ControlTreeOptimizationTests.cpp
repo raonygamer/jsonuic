@@ -86,6 +86,26 @@ int main() {
                 "Statistics count declarations, without counting inherited runtime copies");
         validMappings(optimized);
         require(compile(document.dump()).document == optimized.document, "Factoring is deterministic");
+        auto compactFixture = fixture();
+        compactFixture["root"]["$t00|default"] = 123;
+        const auto compactTree = compile("!compiler optimize names enable; " + compactFixture.dump());
+        require(compactTree.document["root"]["$t00|default"] == 123 &&
+                    compactTree.document.dump().find("$__jx_tree_0_p") == std::string::npos,
+                "Generated parameters compact without colliding with authored defaults");
+        validMappings(compactTree);
+        auto offsets = fixture();
+        for (size_t i = 0; i < 12; ++i)
+            offsets["root"]["controls"][i].begin().value()["layer"] = i + 21;
+        const auto derived = compile(offsets.dump());
+        require(derived.optimizationStatistics["control_trees"]["derived_parameters"].get<size_t>() > 0,
+                "Proven integer offsets eliminate redundant instance parameters");
+        validMappings(derived);
+        for (size_t i = 0; i < 12; ++i)
+            offsets["root"]["controls"][i].begin().value()["layer"] = double(i) + 21.0;
+        const auto floats = compile(offsets.dump());
+        require(floats.optimizationStatistics["control_trees"]["derived_parameters"] <
+                    derived.optimizationStatistics["control_trees"]["derived_parameters"],
+                "Float columns are never treated as exact integer offsets");
         document["root"]["$__jx_tree_0_p0"] = 77;
         require(compile(document.dump()).document["__jx_tree_0"].dump().find("$__jx_tree_0_p0\"") ==
                     std::string::npos,
@@ -241,6 +261,7 @@ int main() {
                                              "Optimize bindings: CSE, fusion and hoisting",
                                              "Optimize payload transport: relay whole slots",
                                              "Share decoder subexpressions", "Collapse payload relay hops",
+                                             "Place decoders near consumers",
                                              "Optimize control trees: anti-unification", "Emit layouts"},
                 "Host progress reports real passes in order");
         std::cout << "Tree anti-unification, declared parameters, statistics and stable layout passed\n";

@@ -465,9 +465,10 @@ void Parser::compilerOptions() {
         module.optimization.names = enabled;
         module.optimization.decoders = enabled;
         module.optimization.relays = enabled;
+        module.optimization.placement = enabled;
     } else if (option.text == "fold" || option.text == "constexpr" || option.text == "bindings" ||
                option.text == "trees" || option.text == "payloads" || option.text == "names" ||
-               option.text == "decoders" || option.text == "relays") {
+               option.text == "decoders" || option.text == "relays" || option.text == "placement") {
         auto setting = identifier();
         if (setting.text != "enable" && setting.text != "disable")
             throw Failure("Expected enable or disable", setting.span);
@@ -483,6 +484,8 @@ void Parser::compilerOptions() {
             module.optimization.names = setting.text == "enable";
         else if (option.text == "decoders")
             module.optimization.decoders = setting.text == "enable";
+        else if (option.text == "placement")
+            module.optimization.placement = setting.text == "enable";
         else if (option.text == "relays")
             module.optimization.relays = setting.text == "enable";
         else

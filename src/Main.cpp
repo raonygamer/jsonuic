@@ -153,6 +153,10 @@ int main(int argc, char** argv) {
             const auto relays = result.optimizationStatistics.value("relays", Json::object());
             if (!relays.empty())
                 std::cerr << prefix << "Relays: " << relays["removed_bindings"] << " fewer bindings\n";
+            const auto placement = result.optimizationStatistics.value("placement", Json::object());
+            if (!placement.empty())
+                std::cerr << prefix << "Placement: " << placement["moved_decoders"]
+                          << " moved decoders, " << placement["fused_decoders"] << " direct decodes\n";
             const auto names = result.optimizationStatistics.value("names", Json::object());
             if (!names.empty())
                 std::cerr << prefix << "Names: " << names["renamed"] << " compacted, " << names["saved_bytes"]

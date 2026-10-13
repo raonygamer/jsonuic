@@ -13,7 +13,8 @@ NativeType nativeExpressionType(const std::string& expression, const NativeExpre
 std::string nativeExpression(const std::string& expression);
 std::vector<std::pair<std::string, std::string>>
 extractNativeCommonExpressions(std::vector<std::string>& expressions,
-                               const std::function<std::string()>& fresh, size_t limit);
+                               const std::function<std::string()>& fresh, size_t limit,
+                               size_t compactTokenBytes = 0, size_t maxDepth = 3);
 std::optional<size_t> nativeExpressionCost(const std::string& expression);
 std::optional<std::string>
 parameterizeNativeExpressions(const std::vector<std::string>& expressions,

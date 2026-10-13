@@ -285,7 +285,10 @@ void optimizeDecoderExpressions(Context& context, Module& module,
                 module.privateProperties.insert(name);
                 return name;
             },
-            32);
+            std::min(size_t{128}, expressions.size()),
+            module.optimization.names
+                ? 2 + std::to_string(module.privateProperties.size() + expressions.size()).size()
+                : 0);
         if (helpers.empty())
             continue;
         for (size_t i = 0; i < indices.size(); ++i)

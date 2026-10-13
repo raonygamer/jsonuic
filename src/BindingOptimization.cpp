@@ -47,7 +47,7 @@ void compactBindingNames(Context& context, Module& module) {
     std::function<void(const Json&)> collect = [&](const Json& value) {
         if (value.is_object())
             for (const auto& [key, child] : value.items()) {
-                reserved.insert(key);
+                reserved.insert(key.substr(0, key.find("|default")));
                 collect(child);
             }
         else if (value.is_array())
@@ -70,6 +70,28 @@ void compactBindingNames(Context& context, Module& module) {
         names[property] = name;
         reserved.insert(name);
     }
+    // Preserve lexicographic initialization order among generated parameters.
+    // Compiler literal locals retain their earlier names and initialization scope.
+    size_t variableNext = 0, width = 1, capacity = 62;
+    while (capacity < module.privateVariables.size() + reserved.size()) {
+        ++width;
+        capacity *= 62;
+    }
+    const std::string digits = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    for (const auto& variable : module.privateVariables) {
+        std::string name;
+        do {
+            auto number = variableNext++;
+            name.assign(width, '0');
+            for (size_t i = width; i-- > 0;) {
+                name[i] = digits[number % digits.size()];
+                number /= digits.size();
+            }
+            name = "$t" + name;
+        } while (reserved.contains(name));
+        names[variable] = name;
+        reserved.insert(name);
+    }
     const auto rename = [&](const std::string& token) {
         return names.contains(token) ? names.at(token) : token;
     };
@@ -77,7 +99,7 @@ void compactBindingNames(Context& context, Module& module) {
         if (value.is_object()) {
             Json result = Json::object();
             for (const auto& [key, child] : value.items())
-                result[rename(key)] = rewrite(child);
+                result[rewriteNativeTokens(key, rename)] = rewrite(child);
             return result;
         }
         if (value.is_array()) {
@@ -93,11 +115,11 @@ void compactBindingNames(Context& context, Module& module) {
     module.document = rewrite(module.document);
     for (auto& mapping : context.result.mappings) {
         std::string pointer;
-        // Only property-bag keys can contain these generated # identifiers.
+        // Property bags, parameter defaults and parameterized control names.
         for (size_t i = 0; i < mapping.pointer.size();) {
             const auto end = mapping.pointer.find('/', i + 1);
             const auto part = mapping.pointer.substr(i + 1, end == std::string::npos ? end : end - i - 1);
-            pointer += "/" + rename(part);
+            pointer += "/" + rewriteNativeTokens(part, rename);
             if (end == std::string::npos)
                 break;
             i = end;
@@ -105,7 +127,9 @@ void compactBindingNames(Context& context, Module& module) {
         mapping.pointer = pointer;
     }
     context.result.optimizationStatistics["names"] = {
-        {"renamed", names.size()}, {"saved_bytes", before - module.document.dump().size()}};
+        {"renamed", names.size()},
+        {"variables", module.privateVariables.size()},
+        {"saved_bytes", before - module.document.dump().size()}};
 }
 namespace {
 std::set<std::string> tokens(const std::string& text) {
