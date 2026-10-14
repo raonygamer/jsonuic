@@ -394,17 +394,22 @@ void placeDecoders(Context& context, Module& module, const std::vector<PayloadTr
                 owner["property_bag"].erase(nodes[i].property);
             }
         ownerProfile.step("Remap source locations");
+        std::map<std::string, std::string> propertyMappings;
+        std::set<std::string> eliminatedBindings;
+        for (size_t i = 0; i < nodes.size(); ++i) {
+            const auto binding = ownerPath + "/bindings/" + std::to_string(nodes[i].index);
+            if (eliminated.contains(i))
+                eliminatedBindings.insert(binding);
+            if (destinations.at(root(i)) != ownerPath)
+                propertyMappings.emplace(ownerPath + "/property_bag/" + pointerKey(nodes[i].property),
+                                         eliminated.contains(i)
+                                             ? mapping.at(binding)
+                                             : destinations.at(root(i)) + "/property_bag/" +
+                                                   pointerKey(nodes[i].property));
+        }
         for (auto& source : context.result.mappings) {
-            for (size_t i = 0; i < nodes.size(); ++i) {
-                const auto property = ownerPath + "/property_bag/" + pointerKey(nodes[i].property);
-                if (source.pointer == property && destinations.at(root(i)) != ownerPath) {
-                    source.pointer =
-                        eliminated.contains(i)
-                            ? mapping.at(ownerPath + "/bindings/" + std::to_string(nodes[i].index))
-                            : destinations.at(root(i)) + "/property_bag/" + pointerKey(nodes[i].property);
-                    break;
-                }
-            }
+            if (const auto found = propertyMappings.find(source.pointer); found != propertyMappings.end())
+                source.pointer = found->second;
             const auto at = source.pointer.rfind("/bindings/");
             if (at == std::string::npos)
                 continue;
@@ -415,10 +420,7 @@ void placeDecoders(Context& context, Module& module, const std::vector<PayloadTr
                 // Fused mappings point through a consumer whose index may shift.
                 if (key.starts_with(ownerPath + "/bindings/") &&
                     !target.starts_with(ownerPath + "/bindings/") && mapping.contains(target) &&
-                    target != mapping.at(target) &&
-                    std::any_of(eliminated.begin(), eliminated.end(), [&](auto i) {
-                        return key == ownerPath + "/bindings/" + std::to_string(nodes[i].index);
-                    }))
+                    target != mapping.at(target) && eliminatedBindings.contains(key))
                     target = mapping.at(target);
                 source.pointer = target + (end == std::string::npos ? "" : source.pointer.substr(end));
             }

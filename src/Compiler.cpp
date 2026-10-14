@@ -19,9 +19,18 @@ std::string nativeMember(const std::string& name) {
     return result;
 }
 std::string pointerKey(std::string s) {
+    if (s.find_first_of("~/") == std::string::npos)
+        return s;
     std::string result;
-    for (char c : s)
-        result += c == '~' ? "~0" : c == '/' ? "~1" : std::string(1, c);
+    result.reserve(s.size() + 8);
+    for (char c : s) {
+        if (c == '~')
+            result += "~0";
+        else if (c == '/')
+            result += "~1";
+        else
+            result += c;
+    }
     return result;
 }
 Json spanJson(const SourceSpan& span) {

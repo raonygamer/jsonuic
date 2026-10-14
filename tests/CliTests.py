@@ -7,7 +7,7 @@ import tempfile
 
 compiler = pathlib.Path(sys.argv[1]).resolve()
 version = subprocess.run([str(compiler), "--version"], check=True, capture_output=True, text=True)
-assert "0.1.0-alpha.38" in version.stdout and "language 8" in version.stdout
+assert "0.1.0-alpha.39" in version.stdout and "language 8" in version.stdout
 with tempfile.TemporaryDirectory(prefix="jsonuic-cli-") as directory:
     root = pathlib.Path(directory)
     shared = root / "shared"
@@ -26,8 +26,19 @@ with tempfile.TemporaryDirectory(prefix="jsonuic-cli-") as directory:
     plan = subprocess.run([str(compiler), str(source), "--shared", str(shared), "--plan"],
                           check=True, capture_output=True, text=True)
     bundle = json.loads(plan.stdout)
-    assert bundle["language_version"] == 5 and bundle["compiler_version"] == "0.1.0-alpha.38"
+    assert bundle["language_version"] == 5 and bundle["compiler_version"] == "0.1.0-alpha.39"
     assert json.loads(bundle["document"])["namespace"] == "test"
+    for count in ("0", "1", "4"):
+        threaded = subprocess.run([str(compiler), str(source), "--shared", str(shared),
+                                   "--plan", "--threads", count], check=True, capture_output=True, text=True)
+        threaded_bundle = json.loads(threaded.stdout)
+        assert threaded_bundle["document"] == bundle["document"]
+        assert threaded_bundle["artifacts"] == bundle["artifacts"]
+    for count in ("-1", "257", "1.5", "oops"):
+        invalid = subprocess.run([str(compiler), str(source), "--threads", count],
+                                 capture_output=True, text=True)
+        assert invalid.returncode != 0 and "--threads must be" in invalid.stderr
+
     assert bundle["artifacts"][0]["path"] == "@shared/instanceddata.json"
     statistics = bundle['statistics']
     assert statistics['output_bytes'] == len(bundle['document'].encode('utf-8')) + 1
@@ -218,3 +229,36 @@ with tempfile.TemporaryDirectory(prefix="jsonui-version-cli-") as directory:
         assert failed.returncode == 1 and error in failed.stderr, failed.stderr
         assert output.read_text() == 'keep existing output'
         assert 'declared bindings' not in failed.stderr
+
+# Workspace jobs apply without imports, nearest config wins, and CLI overrides it.
+with tempfile.TemporaryDirectory(prefix="jsonuic-jobs-") as directory:
+    root = pathlib.Path(directory)
+    nested = root / "nested"
+    nested.mkdir()
+    source = nested / "main.jsonui"
+    source.write_text('!language latest; {"namespace":"jobs"}')
+    config = root / "jsonui.config.json"
+    config.write_text(json.dumps({"jobs": 3}))
+    command = [str(compiler), str(source), "--plan"]
+    def compile_jobs(*args):
+        return json.loads(subprocess.run(command + list(args), check=True, capture_output=True, text=True).stdout)
+    result = compile_jobs()
+    assert result["statistics"]["jobs"] == 3
+    assert str(config) in result["dependencies"]
+    assert compile_jobs("--threads", "1")["statistics"]["jobs"] == 1
+    assert compile_jobs("--threads", "0")["statistics"]["jobs"] == 0
+    local = nested / "jsonui.config.json"
+    local.write_text(json.dumps({"jobs": 2}))
+    assert compile_jobs()["statistics"]["jobs"] == 2
+    local.write_text('{}')
+    assert compile_jobs()["statistics"]["jobs"] == 0
+    for invalid in [-1, 257, 1.5, "4", True, None, 18446744073709551615]:
+        local.write_text(json.dumps({"jobs": invalid}))
+        failure = subprocess.run(command, capture_output=True, text=True)
+        assert failure.returncode != 0 and "jobs must be an integer" in failure.stderr
+    # A jobs-only child config must not hide parent import scopes.
+    config.write_text(json.dumps({"jobs": 3, "imports": {"@lib": "."}}))
+    (root / "library.jsonui").write_text('!language latest; !export const VALUE = 7; {}')
+    local.write_text('{"jobs":1}')
+    source.write_text('!language latest; !import { VALUE } from "@lib/library.jsonui"; {"value":VALUE}')
+    assert json.loads(compile_jobs()["document"])["value"] == 7

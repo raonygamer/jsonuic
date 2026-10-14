@@ -6,6 +6,16 @@
 #include <set>
 
 namespace jsonuic::detail {
+namespace {
+bool validIdentifier(const std::string& value) {
+    const auto letter = [](unsigned char ch) {
+        return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_';
+    };
+    return !value.empty() && letter(value.front()) &&
+           std::all_of(value.begin() + 1, value.end(),
+                       [&](unsigned char ch) { return letter(ch) || (ch >= '0' && ch <= '9'); });
+}
+} // namespace
 class Parser {
 public:
     Parser(Context& context, const std::string& file, const std::string& text);
@@ -250,7 +260,7 @@ void Parser::expandDefinitions() {
             requireVersion(6, "#definition", tokens[i].span);
             const auto lineEnd = sourceText.find_first_of("\r\n", tokens[i].span.end);
             if (++i >= tokens.size() - 1 || tokens[i].span.begin >= lineEnd ||
-                !std::regex_match(tokens[i].text, std::regex("[A-Za-z_][A-Za-z_0-9]*")))
+                !validIdentifier(tokens[i].text))
                 throw Failure("#definition requires a name on the same line", tokens[i - 1].span);
             const auto name = tokens[i];
             if (definitions.contains(name.text))
@@ -328,8 +338,7 @@ void Parser::usingAlias(bool exported) {
         throw Failure("Unknown alias target '" + target.text + "'", target.span);
 }
 Token Parser::identifier() {
-    static const std::regex pattern("[A-Za-z_][A-Za-z_0-9]*");
-    if (!std::regex_match(peek().text, pattern))
+    if (!validIdentifier(peek().text))
         fail("Expected identifier");
     return take();
 }
@@ -350,8 +359,7 @@ Token Parser::instanceName(bool indexed) {
     }
     if (token.text == "this" || token.text == "ancestor" || token.text == "sibling")
         throw Failure("Native reference contexts are reserved instance names", token.span);
-    static const std::regex valid("[A-Za-z_][A-Za-z_0-9]*");
-    if (!std::regex_match(token.text, valid))
+    if (!validIdentifier(token.text))
         throw Failure("Instance name must be an identifier after interpolation", token.span);
     return token;
 }
@@ -370,7 +378,12 @@ std::string Parser::string() {
         }
     }
     try {
-        auto value = Json::parse(token.text).get<std::string>();
+        auto value = std::all_of(token.text.begin(), token.text.end(),
+                                 [](unsigned char ch) { return ch >= 0x20 && ch < 0x80 && ch != '\\'; })
+                         ? token.text.substr(1, token.text.size() - 2)
+                         : Json::parse(token.text).get<std::string>();
+        if (value.find("${") == std::string::npos && value.find('<') == std::string::npos)
+            return value;
         // Replace authored interpolation markers once; inserted string data is not re-interpolated.
         std::string interpolated;
         size_t cursor = 0;
@@ -1106,8 +1119,7 @@ void Parser::controlTemplate() {
         throw Failure("Expected control declaration after !template", key.span);
     declaration.key = Json::parse(key.text).get<std::string>();
     const auto name = declaration.key.substr(0, declaration.key.find('@'));
-    static const std::regex valid("[A-Za-z_][A-Za-z_0-9]*");
-    if (!std::regex_match(name, valid))
+    if (!validIdentifier(name))
         throw Failure("Template control name must be an identifier", key.span);
     expect(":");
     if (peek().text != "{")
@@ -1197,8 +1209,12 @@ std::string Parser::specializeKey(std::string key, const SourceSpan& source) {
         reference = argument.value.get<std::string>();
         key = key.substr(0, at + 1) + reference;
     }
-    auto original = std::find_if(tokens.begin(), tokens.end(),
-                                 [&](const Token& token) { return token.span.begin == source.begin; });
+    // Lexing and definition expansion retain source order (expanded tokens may share a span).
+    auto original =
+        std::lower_bound(tokens.begin(), tokens.end(), source.begin,
+                         [](const Token& token, size_t begin) { return token.span.begin < begin; });
+    if (original != tokens.end() && original->span.begin != source.begin)
+        original = tokens.end();
     const auto rawAt = original == tokens.end() ? at + 1 : original->text.find('@');
     const auto referenceBegin = source.begin + rawAt + 1;
     const auto angle = reference.find('<');
@@ -1274,9 +1290,9 @@ std::string Parser::specialize(const std::string& name, const std::vector<Templa
     specializations[signature] = generatedName;
     specializing.insert(signature);
     const auto savedPosition = position;
-    const auto savedConstants = constants;
-    const auto savedParameters = parameterSources;
-    const auto savedArguments = templateArguments;
+    auto savedConstants = std::move(constants);
+    auto savedParameters = std::move(parameterSources);
+    auto savedArguments = std::move(templateArguments);
     templateArguments.clear();
     constants = declaration.constants;
     parameterSources.clear();
@@ -1295,9 +1311,9 @@ std::string Parser::specialize(const std::string& name, const std::vector<Templa
     position = declaration.body;
     generatedTemplates[outputKey] = value("/" + pointerKey(outputKey), 1);
     position = savedPosition;
-    constants = savedConstants;
-    parameterSources = savedParameters;
-    templateArguments = savedArguments;
+    constants = std::move(savedConstants);
+    parameterSources = std::move(savedParameters);
+    templateArguments = std::move(savedArguments);
     specializing.erase(signature);
     return generatedName;
 }
@@ -1328,7 +1344,7 @@ std::string Parser::alias(bool ranged, int64_t index) {
     } else
         name = string();
     expect(")");
-    if (!std::regex_match(name, std::regex("[A-Za-z_][A-Za-z_0-9]*")))
+    if (!validIdentifier(name))
         throw Failure("Alias must be an identifier after interpolation", begin.span);
     return name;
 }
@@ -1425,7 +1441,7 @@ Json Parser::localReference() {
     const char prefix = space.text == "property" ? '#' : '$';
     if (!name.empty() && name.front() == prefix)
         name.erase(0, 1);
-    if (!std::regex_match(name, std::regex("[A-Za-z_][A-Za-z_0-9]*")))
+    if (!validIdentifier(name))
         throw Failure("Local reference name must be an identifier with its optional matching prefix",
                       nameSource);
     begin.span.end = tokens.at(position - 1).span.end;

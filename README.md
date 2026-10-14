@@ -343,7 +343,7 @@ recreates technical bus items from application state.
 
 ### Released rgl filter
 
-Install with `rgl add github.com/raonygamer/jsonuic/jsonuic@v0.1.0-alpha.38`.
+Install with `rgl add github.com/raonygamer/jsonuic/jsonuic@v0.1.0-alpha.39`.
 Run this filter before script bundling. Node.js 18+ and an authenticated GitHub CLI (`gh auth login`) are required.
 The private repository must be accessible to that account. On Windows/Linux
 x64 the filter downloads the compiler from its pinned GitHub prerelease, verifies
@@ -676,3 +676,20 @@ decoder candidate collection/scoring/replacement, placement constraint solving,
 decoder fusion and source remapping, tree unification/benefit checks/factoring,
 and name allocation/document rewriting. Parsing also separates lexing,
 definition expansion, imports, and document/template processing.
+
+### Compiler worker threads
+
+Set `"jobs": 0` in `jsonui.config.json` to use automatic worker selection.
+`jobs` accepts integers from 0 to 256; 1 disables workers. The nearest config to
+the entry source applies in both CLI and editor, even without scoped imports.
+An explicit `--threads N` overrides the config (including `--threads 0`).
+
+`--threads N` controls parallel expression parsing and initial serialization in large
+optimization batches. `0` (the default) uses up to four hardware threads; `1` keeps
+compilation on the calling thread. Small batches stay serial to avoid thread startup
+cost (automatic mode requires at least 256 KiB of expression text; an explicit
+thread count lowers that threshold to 32 KiB). Pass ordering, helper selection, output ordering, and all host callbacks remain
+on the calling thread. The library exposes the same setting as `Options::workerCount`.
+
+Source-location remapping uses indexed lookups, and expression serialization is
+cached until a subtree changes. These optimizations also apply with `--threads 1`.

@@ -115,12 +115,14 @@ int main(int argc, char** argv) {
         }
         if (argc < 2) {
             std::cerr << "jsonuic INPUT.jsonui [-o OUTPUT.json] [--layout FILE] [--metadata FILE] "
-                         "[--shared DIRECTORY] [--plan] [--compact] [--verbose] [--profiler]\n";
+                         "[--shared DIRECTORY] [--plan] [--compact] [--verbose] [--profiler] [--threads N]\n";
             return 2;
         }
         fs::path input = fs::weakly_canonical(argv[1]), output, layout, metadata, shared;
         bool plan = false, verbose = false;
         int indent = 4;
+        unsigned workers = 0;
+        bool threadsSpecified = false;
         for (int i = 2; i < argc; ++i) {
             std::string flag = argv[i];
             if (flag == "--profiler") {
@@ -147,12 +149,24 @@ int main(int argc, char** argv) {
                 layout = argv[i];
             else if (flag == "--metadata")
                 metadata = argv[i];
-            else if (flag == "--shared")
+            else if (flag == "--threads") {
+                const std::string value = argv[i];
+                if (value.empty() || value.find_first_not_of("0123456789") != std::string::npos ||
+                    value.size() > 3 || std::stoul(value) > 256)
+                    throw std::runtime_error("--threads must be between 0 and 256 (0 = automatic)");
+                workers = static_cast<unsigned>(std::stoul(value));
+                threadsSpecified = true;
+            } else if (flag == "--shared")
                 shared = fs::weakly_canonical(argv[i]);
             else
                 throw std::runtime_error("Unknown option " + flag);
         }
         std::set<std::string> importConfigurations;
+        const auto config = workspaceJobs(input, [](const fs::path& path) { return read(path); });
+        if (!config.configuration.empty())
+            importConfigurations.insert(config.configuration.string());
+        if (!threadsSpecified)
+            workers = config.jobs;
         auto resolvePath = [&](const std::string& importer, const std::string& specifier) {
             fs::path p;
             if (specifier.starts_with("@shared/")) {
@@ -172,6 +186,7 @@ int main(int argc, char** argv) {
             return p;
         };
         Options options;
+        options.workerCount = workers;
         if (profiler.enabled)
             options.onProfile = [&](const char* name, bool entering) { profiler.detail(name, entering); };
         using Clock = std::chrono::steady_clock;
@@ -216,6 +231,7 @@ int main(int argc, char** argv) {
             return 1;
         profiler.stage("Collect statistics");
         auto statistics = result.statistics();
+        statistics["jobs"] = options.workerCount;
         profiler.stage("Serialize document");
         const auto document = result.document.dump(indent);
         statistics["output_bytes"] = document.size() + 1;

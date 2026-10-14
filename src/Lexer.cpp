@@ -1,24 +1,80 @@
 #include "Internal.hpp"
-#include <algorithm>
-#include <regex>
-#include <set>
+#include <cctype>
 
 namespace jsonuic::detail {
 std::vector<Token> lex(const std::string& file, const std::string& text) {
-    // Anchored token recognition only; nesting is handled by the parser.
-    static const std::regex token(
-        R"jx((\s+|//[^\r\n]*|/\*[\s\S]*?\*/)|("(?:[^"\\\r\n]|\\.)*")|([!#]?[A-Za-z_][A-Za-z_0-9]*)|((?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)|([{}\[\]():;,<>.+*/=\-]))jx");
+    const auto letter = [](unsigned char ch) {
+        return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_';
+    };
+    const auto digit = [](unsigned char ch) { return ch >= '0' && ch <= '9'; };
     std::vector<Token> result;
+    result.reserve(text.size() / 5);
     size_t offset = 0;
     while (offset < text.size()) {
-        std::match_results<std::string::const_iterator> match;
-        if (!std::regex_search(text.begin() + static_cast<ptrdiff_t>(offset), text.end(), match, token,
-                               std::regex_constants::match_continuous))
-            throw Failure("Unexpected character or unterminated string/comment", {file, offset, offset + 1});
-        const auto length = static_cast<size_t>(match.length());
-        if (!match[1].matched)
-            result.push_back({match.str(), {file, offset, offset + length}});
-        offset += length;
+        const auto begin = offset;
+        const auto ch = text[offset];
+        if (std::isspace(static_cast<unsigned char>(ch))) {
+            ++offset;
+            continue;
+        }
+        if (text.compare(offset, 2, "//") == 0) {
+            offset = text.find_first_of("\r\n", offset + 2);
+            if (offset == std::string::npos)
+                offset = text.size();
+            continue;
+        }
+        if (text.compare(offset, 2, "/*") == 0) {
+            const auto end = text.find("*/", offset + 2);
+            if (end != std::string::npos) {
+                offset = end + 2;
+                continue;
+            }
+        }
+        if (ch == '"') {
+            ++offset;
+            while (offset < text.size() && text[offset] != '"' && text[offset] != '\r' &&
+                   text[offset] != '\n') {
+                if (text[offset] == '\\') {
+                    ++offset;
+                    if (offset == text.size() || text[offset] == '\r' || text[offset] == '\n')
+                        break;
+                }
+                ++offset;
+            }
+            if (offset == text.size() || text[offset] != '"')
+                throw Failure("Unexpected character or unterminated string/comment",
+                              {file, begin, begin + 1});
+            ++offset;
+        } else if (letter(ch) ||
+                   ((ch == '!' || ch == '#') && offset + 1 < text.size() && letter(text[offset + 1]))) {
+            ++offset;
+            while (offset < text.size() && (letter(text[offset]) || digit(text[offset])))
+                ++offset;
+        } else if (digit(ch)) {
+            ++offset;
+            if (ch != '0')
+                while (offset < text.size() && digit(text[offset]))
+                    ++offset;
+            if (offset + 1 < text.size() && text[offset] == '.' && digit(text[offset + 1])) {
+                offset += 2;
+                while (offset < text.size() && digit(text[offset]))
+                    ++offset;
+            }
+            if (offset < text.size() && (text[offset] == 'e' || text[offset] == 'E')) {
+                auto end = offset + 1;
+                if (end < text.size() && (text[end] == '+' || text[end] == '-'))
+                    ++end;
+                if (end < text.size() && digit(text[end])) {
+                    offset = end + 1;
+                    while (offset < text.size() && digit(text[offset]))
+                        ++offset;
+                }
+            }
+        } else if (std::string_view("{}[]():;,<>.+*/=-").find(ch) != std::string_view::npos)
+            ++offset;
+        else
+            throw Failure("Unexpected character or unterminated string/comment", {file, begin, begin + 1});
+        result.push_back({text.substr(begin, offset - begin), {file, begin, offset}});
     }
     result.push_back({"", {file, offset, offset}});
     return result;

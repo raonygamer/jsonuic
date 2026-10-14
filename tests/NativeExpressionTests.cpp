@@ -1,6 +1,7 @@
 #include "../src/NativeExpression.hpp"
 #include <iostream>
 #include <stdexcept>
+#include <thread>
 using namespace jsonuic::detail;
 using jsonuic::Json;
 void require(bool value, const char* message) {
@@ -89,8 +90,46 @@ int main() {
                         simplifyNativeExpression(original[i], {{"#payload", NativeType::Integer}}),
                     "Expanding CSE helpers recovers the original arithmetic tree");
         }
+        std::vector<std::string> tied;
+        for (const auto* token : {"#zzzzzzz", "#aaaaaaa"})
+            for (size_t i = 0; i < 12; ++i)
+                tied.push_back(rewriteNativeTokens(original.front(), [&](const auto& name) {
+                    return name == "#payload" ? std::string(token) : name;
+                }));
+        const auto tiedHelpers = extractNativeCommonExpressions(tied, [] { return "#tie"; }, 1);
+        require(tiedHelpers.size() == 1 && tiedHelpers.front().second.find("#aaaaaaa") != std::string::npos &&
+                    tiedHelpers.front().second.find("#zzzzzzz") == std::string::npos,
+                "Equal-benefit candidates retain lexical tie breaking independent of hash order");
+        std::vector<std::string> overlapping;
+        for (size_t i = 0; i < 48; ++i) {
+            const auto common =
+                i % 2 ? "#payload / 13 - #payload / 13 / 17 * 17" : "#payload / 19 - #payload / 19 / 23 * 23";
+            overlapping.push_back("((" + std::string(common) + ") * " + std::to_string(i % 3 + 2) + " + (" +
+                                  common + ") / " + std::to_string(i % 5 + 2) + ")");
+        }
+        const auto overlappingOriginal = overlapping;
+        size_t overlapId = 0;
+        const auto overlappingHelpers = extractNativeCommonExpressions(
+            overlapping, [&] { return "#overlap" + std::to_string(overlapId++); }, 16, 5);
+        require(overlappingHelpers.size() > 1,
+                "Overlapping candidates exercise successive incremental updates");
+        std::map<std::string, std::string> overlappingExpanded;
+        for (const auto& [name, expression] : overlappingHelpers)
+            overlappingExpanded[name] = rewriteNativeTokens(expression, [&](const auto& token) {
+                return overlappingExpanded.contains(token) ? overlappingExpanded.at(token) : token;
+            });
+        for (size_t i = 0; i < overlapping.size(); ++i) {
+            const auto restored = rewriteNativeTokens(overlapping[i], [&](const auto& token) {
+                return overlappingExpanded.contains(token) ? overlappingExpanded.at(token) : token;
+            });
+            require(simplifyNativeExpression(restored, {{"#payload", NativeType::Integer}}) ==
+                        simplifyNativeExpression(overlappingOriginal[i], {{"#payload", NativeType::Integer}}),
+                    "Incremental updates preserve overlapping arithmetic trees");
+        }
         auto noDepth = original;
-        require(extractNativeCommonExpressions(noDepth, [] { return "#unused"; }, 128, 5, 0).empty() &&
+        require(extractNativeCommonExpressions(
+                    noDepth, [] { return "#unused"; }, 128, 5, 0)
+                        .empty() &&
                     noDepth == original,
                 "Decoder sharing respects the dependency-depth budget without changing expressions");
         std::map<std::string, size_t> helperDepths;
@@ -104,6 +143,33 @@ int main() {
             require(depth <= 3, "Shared helper dependency chains stay bounded");
             helperDepths[name] = depth;
         }
+        std::vector<std::string> batch;
+        while (batch.size() < 1024)
+            batch.insert(batch.end(), original.begin(), original.end());
+        auto serial = batch, parallel = batch;
+        jsonuic::Options serialOptions, parallelOptions;
+        serialOptions.workerCount = 1;
+        parallelOptions.workerCount = 4;
+        const auto caller = std::this_thread::get_id();
+        bool sawParallel = false;
+        parallelOptions.onProfile = [&](const char* name, bool entering) {
+            require(std::this_thread::get_id() == caller, "Profile callbacks stay on the calling thread");
+            sawParallel |= entering && std::string(name) == "Parallel batch";
+        };
+        size_t serialId = 0, parallelId = 0;
+        const auto serialHelpers = extractNativeCommonExpressions(
+            serial, [&] { return "#parallel_test" + std::to_string(serialId++); }, 8, 5, 3, serialOptions);
+        const auto parallelHelpers = extractNativeCommonExpressions(
+            parallel, [&] { return "#parallel_test" + std::to_string(parallelId++); }, 8, 5, 3,
+            parallelOptions);
+        require(serial == parallel && serialHelpers == parallelHelpers,
+                "Parallel expression batches preserve helper selection and output ordering");
+        require(sawParallel, "Large expression tests exercise worker threads");
+        batch[1] = "(invalid syntax";
+        require(extractNativeCommonExpressions(
+                    batch, [] { return "#unused"; }, 8, 5, 3, parallelOptions)
+                    .empty(),
+                "Worker parse failures are joined and handled without partial output");
         std::cout << "Typed native expression analysis, precedence, casts and delimiter emission passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

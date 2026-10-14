@@ -1,9 +1,12 @@
 #include "NativeExpression.hpp"
 #include <cctype>
 #include <charconv>
+#include <future>
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <thread>
+#include <unordered_map>
 
 namespace jsonuic::detail {
 NativeType nativeType(const Json& value) {
@@ -20,6 +23,8 @@ NativeType nativeType(const Json& value) {
 namespace {
 struct Node {
     std::string token;
+    mutable std::optional<std::string> serialized;
+    size_t cost = 0;
     std::unique_ptr<Node> left, right;
     NativeType type = NativeType::Unknown;
     std::optional<int32_t> integer;
@@ -204,11 +209,14 @@ std::string emit(const Node& node, int parent = 0, bool right = false) {
     if (!node.right)
         return node.token;
     const auto priority = precedence(node.token);
-    std::string result;
-    if (!node.left)
-        result = (node.token == "negate" ? "-" : "not ") + emit(*node.right, priority);
-    else
-        result = emit(*node.left, priority) + " " + node.token + " " + emit(*node.right, priority, true);
+    if (!node.serialized) {
+        if (!node.left)
+            node.serialized = (node.token == "negate" ? "-" : "not ") + emit(*node.right, priority);
+        else
+            node.serialized =
+                emit(*node.left, priority) + " " + node.token + " " + emit(*node.right, priority, true);
+    }
+    std::string result = *node.serialized;
     // Equal-precedence right subtrees remain grouped: no reassociation, including
     // integer division, overflow, overloaded strings and float32 rounding.
     if (priority < parent || (right && priority == parent))
@@ -261,57 +269,103 @@ extractNativeCommonExpressions(std::vector<std::string>& expressions,
     std::vector<std::unique_ptr<Node>> trees;
     const NativeExpressionTypes types;
     try {
+        trees.resize(expressions.size());
+        size_t bytes = 0;
         for (const auto& expression : expressions)
-            trees.push_back(Analyzer(expression, types).tree(false));
+            bytes += expression.size();
+        // Small batches stay on the calling thread. Workers own disjoint trees;
+        // all host callbacks and helper allocation remain on the calling thread.
+        const auto requested =
+            options.workerCount ? options.workerCount : std::min(4u, std::thread::hardware_concurrency());
+        const size_t threshold = options.workerCount ? 32768 : 262144;
+        const auto workers =
+            bytes >= threshold ? std::min<size_t>(std::max(1u, requested), expressions.size()) : 1;
+        ProfileScope batchProfile(options, workers > 1 ? "Parallel batch" : "Serial batch");
+        auto parse = [&](size_t worker) {
+            for (size_t i = worker; i < expressions.size(); i += workers) {
+                trees[i] = Analyzer(expressions[i], types).tree(false);
+                emit(*trees[i]);
+            }
+        };
+        std::vector<std::future<void>> tasks;
+        for (size_t worker = 1; worker < workers; ++worker)
+            tasks.push_back(std::async(std::launch::async, parse, worker));
+        parse(0);
+        for (auto& task : tasks)
+            task.get();
     } catch (const std::exception&) {
         return {};
     }
     std::vector<std::pair<std::string, std::string>> helpers;
     std::map<std::string, size_t> depths;
+    struct Price {
+        size_t bytes, depth;
+    };
+    std::unordered_map<std::string, Price> prices;
     profile.step("Search and extract helpers");
-    for (size_t iteration = 0; iteration < limit; ++iteration) {
-        ProfileScope iterationProfile(options, "Collect and serialize candidates");
-        struct Candidate {
-            size_t count = 0, cost = 0;
-        };
-        std::map<std::string, Candidate> candidates;
-        std::function<size_t(const Node&)> collect = [&](const Node& node) -> size_t {
-            if (!node.right)
-                return 0;
-            const auto cost =
-                (node.token == "/" ? 4 : 1) + collect(*node.right) + (node.left ? collect(*node.left) : 0);
-            auto& candidate = candidates[emit(node)];
-            ++candidate.count;
-            candidate.cost = cost;
-            return cost;
-        };
-        for (const auto& tree : trees)
+    struct Candidate {
+        size_t count = 0, cost = 0;
+    };
+    std::unordered_map<std::string, Candidate> candidates;
+    std::function<void(Node&)> collect = [&](Node& node) {
+        if (!node.right)
+            return;
+        collect(*node.right);
+        if (node.left)
+            collect(*node.left);
+        node.cost = (node.token == "/" ? 4 : 1) + node.right->cost + (node.left ? node.left->cost : 0);
+        if (!node.serialized)
+            emit(node);
+        auto& candidate = candidates[*node.serialized];
+        ++candidate.count;
+        candidate.cost = node.cost;
+    };
+    {
+        ProfileScope initial(options, "Collect and serialize candidates");
+        for (auto& tree : trees)
             collect(*tree);
-        iterationProfile.step("Score candidates");
+    }
+    std::function<void(const Node&)> remove = [&](const Node& node) {
+        if (!node.right)
+            return;
+        --candidates.at(*node.serialized).count;
+        remove(*node.right);
+        if (node.left)
+            remove(*node.left);
+    };
+    for (size_t iteration = 0; iteration < limit; ++iteration) {
+        ProfileScope iterationProfile(options, "Score candidates");
         std::string best;
         size_t benefit = 0, bestBytes = 0, bestDepth = 0;
         for (const auto& [expression, candidate] : candidates) {
             if (candidate.count < 2)
                 continue;
-            size_t depth = 1;
-            const auto priced = rewriteNativeTokens(expression, [&](const auto& token) {
-                if (depths.contains(token))
-                    depth = std::max(depth, depths.at(token) + 1);
-                return compactTokenBytes && token.starts_with('#') ? std::string(compactTokenBytes, 'x')
-                                                                   : token;
-            });
+            auto price = prices.find(expression);
+            if (price == prices.end()) {
+                size_t depth = 1;
+                const auto priced = rewriteNativeTokens(expression, [&](const auto& token) {
+                    if (depths.contains(token))
+                        depth = std::max(depth, depths.at(token) + 1);
+                    return compactTokenBytes && token.starts_with('#') ? std::string(compactTokenBytes, 'x')
+                                                                       : token;
+                });
+                price = prices.emplace(expression, Price{priced.size(), depth}).first;
+            }
+            const auto [pricedBytes, depth] = price->second;
             if (depth > maxDepth)
                 continue;
             // Charge for the emitted helper binding and every reference. Divisions
             // have a higher static weight; this is not a frame-time prediction.
             const auto referenceBytes = compactTokenBytes ? compactTokenBytes : size_t{16};
-            const auto oldBytes = priced.size() * candidate.count;
-            const auto newBytes = priced.size() + referenceBytes * (candidate.count + 1) + 96;
+            const auto oldBytes = pricedBytes * candidate.count;
+            const auto newBytes = pricedBytes + referenceBytes * (candidate.count + 1) + 96;
             const auto saved = candidate.cost * (candidate.count - 1);
             if (oldBytes <= newBytes || saved < 4)
                 continue;
             const auto bytes = oldBytes - newBytes;
-            if (saved > benefit || (saved == benefit && bytes > bestBytes)) {
+            // Preserve the former ordered-map tie break regardless of hash iteration order.
+            if (saved > benefit ||
+                (saved == benefit && (bytes > bestBytes || (bytes == bestBytes && expression < best)))) {
                 best = expression;
                 benefit = saved;
                 bestBytes = bytes;
@@ -324,17 +378,28 @@ extractNativeCommonExpressions(std::vector<std::string>& expressions,
         const auto name = fresh();
         depths[name] = bestDepth;
         helpers.emplace_back(name, nativeExpression("(" + best + ")"));
-        std::function<void(std::unique_ptr<Node>&)> replace = [&](auto& node) {
+        std::function<bool(std::unique_ptr<Node>&)> replace = [&](auto& node) {
             if (!node->right)
-                return;
-            if (emit(*node) == best) {
+                return false;
+            if (*node->serialized == best) {
+                remove(*node);
                 node = std::make_unique<Node>();
                 node->token = name;
-                return;
+                return true;
             }
-            if (node->left)
-                replace(node->left);
-            replace(node->right);
+            const bool leftChanged = node->left && replace(node->left);
+            const bool rightChanged = replace(node->right);
+            if (leftChanged || rightChanged) {
+                --candidates.at(*node->serialized).count;
+                node->serialized.reset();
+                emit(*node);
+                node->cost =
+                    (node->token == "/" ? 4 : 1) + node->right->cost + (node->left ? node->left->cost : 0);
+                auto& candidate = candidates[*node->serialized];
+                ++candidate.count;
+                candidate.cost = node->cost;
+            }
+            return leftChanged || rightChanged;
         };
         for (auto& tree : trees)
             replace(tree);

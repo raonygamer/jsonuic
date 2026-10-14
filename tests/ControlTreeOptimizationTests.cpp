@@ -9,8 +9,9 @@ void require(bool value, const std::string& message) {
         throw std::runtime_error(message);
 }
 Result compile(const std::string& source, bool trees = true) {
-    auto result = Compiler{}.compileText("trees", "!language latest; !compiler optimize names disable; !compiler optimize trees " +
-                                                      std::string(trees ? "enable; " : "disable; ") + source);
+    auto result = Compiler{}.compileText(
+        "trees", "!language latest; !compiler optimize names disable; !compiler optimize trees " +
+                     std::string(trees ? "enable; " : "disable; ") + source);
     if (!result.ok())
         throw std::runtime_error(result.diagnostics.front().message);
     return result;
@@ -153,6 +154,25 @@ int main() {
             "root":{"controls":[{"first@cell<0>":{}},{"second@cell<0>":{}}]}})jx");
         require(escaping.statistics()["template_specializations"] == 1,
                 "Multiply used specializations retain one definition");
+        const auto nestedTemplates = compile(R"jx({"namespace":"test",
+            !template<Integer I> "inner":{"type":"label","text":I},
+            !template<Integer I> "outer":{"type":"panel","controls":[{"leaf@inner<I>":{}}]},
+            "root":{"controls":[{"first@outer<0>":{}},{"second@outer<1>":{}}]}})jx");
+        require(nestedTemplates.statistics()["template_specializations"] == 0 &&
+                    nestedTemplates.optimizationStatistics["control_trees"]["inlined_specializations"] == 4,
+                "Reference index follows single-use templates as enclosing bodies move");
+        require(
+            nestedTemplates.document["root"]["controls"][0]["first"]["controls"][0]["leaf"]["text"] == 0 &&
+                nestedTemplates.document["root"]["controls"][1]["second"]["controls"][0]["leaf"]["text"] == 1,
+            "Nested inlining preserves instance-specific values");
+        validMappings(nestedTemplates);
+        const auto sharedInner = compile(R"jx({"namespace":"test",
+            !template<Integer I> "inner":{"type":"label","text":I},
+            !template<Integer I> "outer":{"type":"panel","controls":[{"leaf@inner<0>":{}}]},
+            "root":{"controls":[{"first@outer<0>":{}},{"second@outer<1>":{}}]}})jx");
+        require(sharedInner.statistics()["template_specializations"] == 1,
+                "Moving two enclosing definitions preserves a multiply used inner template");
+        validMappings(sharedInner);
         const auto literals = compile(R"jx(
             !structure Data { Value: Radix<16>; }
             {"namespace":"test","root":{"controls":[!packgroup Bus [!use in range(12) Data as Records[]];
@@ -256,14 +276,15 @@ int main() {
         options.onStage = [&](const std::string& stage) { stages.push_back(stage); };
         require(Compiler(options).compileText("stages", "!language latest; {}").ok(), "Observer compiles");
         require(stages ==
-                    std::vector<std::string>{"Parse and allocate", "Lower transport and bindings",
-                                             "Analyze and simplify generated expressions",
-                                             "Optimize bindings: CSE, fusion and hoisting",
-                                             "Simplify expressions after binding optimization",
-                                             "Optimize payload transport: relay whole slots",
-                                             "Share decoder subexpressions", "Collapse payload relay hops",
-                                             "Place decoders near consumers",
-                                             "Optimize control trees: anti-unification", "Compact internal binding names", "Finalize document and layout", "Emit layouts"},
+                    std::vector<std::string>{
+                        "Parse and allocate", "Lower transport and bindings",
+                        "Analyze and simplify generated expressions",
+                        "Optimize bindings: CSE, fusion and hoisting",
+                        "Simplify expressions after binding optimization",
+                        "Optimize payload transport: relay whole slots", "Share decoder subexpressions",
+                        "Collapse payload relay hops", "Place decoders near consumers",
+                        "Optimize control trees: anti-unification", "Compact internal binding names",
+                        "Finalize document and layout", "Emit layouts"},
                 "Host progress reports real passes in order");
         std::cout << "Tree anti-unification, declared parameters, statistics and stable layout passed\n";
     } catch (const std::exception& error) {

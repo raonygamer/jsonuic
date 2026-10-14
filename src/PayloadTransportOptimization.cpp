@@ -208,24 +208,30 @@ void optimizePayloadTransport(Context& context, Module& module,
             }
         }
         groupProfile.step("Rewrite readers and remap source locations");
+        std::map<std::string, std::string> readerMappings;
         for (const auto& [path, moved] : indices) {
             auto& reader = module.document[Json::json_pointer(path)];
             Json bindings = Json::array();
             const auto prefix = path + "/bindings/";
             for (size_t i = 0; i < reader["bindings"].size(); ++i) {
-                for (auto& mapping : context.result.mappings)
-                    if (mapping.pointer == prefix + std::to_string(i) ||
-                        mapping.pointer.starts_with(prefix + std::to_string(i) + "/")) {
-                        const auto suffix = mapping.pointer.substr((prefix + std::to_string(i)).size());
-                        mapping.pointer =
-                            moved.contains(i)
-                                ? info.ownerPath + "/bindings/" + std::to_string(moved.at(i)) + suffix
-                                : prefix + std::to_string(bindings.size()) + suffix;
-                    }
+                readerMappings.emplace(prefix + std::to_string(i),
+                                       moved.contains(i)
+                                           ? info.ownerPath + "/bindings/" + std::to_string(moved.at(i))
+                                           : prefix + std::to_string(bindings.size()));
                 if (!moved.contains(i))
                     bindings.push_back(reader["bindings"][i]);
             }
             reader["bindings"] = std::move(bindings);
+        }
+        for (auto& mapping : context.result.mappings) {
+            const auto at = mapping.pointer.rfind("/bindings/");
+            if (at == std::string::npos)
+                continue;
+            const auto end = mapping.pointer.find('/', at + 10);
+            const auto found = readerMappings.find(mapping.pointer.substr(0, end));
+            if (found != readerMappings.end())
+                mapping.pointer =
+                    found->second + (end == std::string::npos ? "" : mapping.pointer.substr(end));
         }
         owner["bindings"] = std::move(ownerBindings);
         group["bindings"] = std::move(groupBindings);
@@ -300,7 +306,8 @@ void optimizeDecoderExpressions(Context& context, Module& module,
             std::min(size_t{128}, expressions.size()),
             module.optimization.names
                 ? 2 + std::to_string(module.privateProperties.size() + expressions.size()).size()
-                : 0, 3, context.options);
+                : 0,
+            3, context.options);
         if (helpers.empty())
             continue;
         ownerProfile.step("Rebuild bindings");
