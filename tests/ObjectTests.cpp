@@ -46,6 +46,16 @@ int main() {
             equal(compiler.linkObject(decoded), build.result);
             previous = std::move(build.object);
         }
+        const std::string templated =
+            R"(!language latest; {"namespace":"template_test","plain":{"type":"label","text":"Original"}, !template<Integer N> "cell":{"type":"label","text":N},"screen":{"controls":[{"item@cell<3>":{}}]},"last":{"type":"label","text":"Tail"}})";
+        auto templateObject = compiler.compileObject("templates.jsonui", templated);
+        auto movedTemplate = templated;
+        movedTemplate.insert(movedTemplate.find("!template"), 10, ' ');
+        auto templateEdit = compiler.compileObject("templates.jsonui", movedTemplate, &templateObject.object);
+        require(templateEdit.object.data["incremental"]["reused"].get<size_t>() == 2,
+                "Moving a template invalidated independent controls");
+        equal(compiler.linkObject(templateEdit.object),
+              compiler.compileText("templates.jsonui", movedTemplate));
         std::string imported = "!language latest; !export const SIZE = 3; {}";
         Options options;
         options.resolveImport = [&](const std::string&, const std::string&) {

@@ -1690,13 +1690,22 @@ Json Parser::value(const std::string& path, size_t depth) {
     if (!environmentReady) {
         Json environment = {{"header", sourceText.substr(0, documentStart)}, {"constants", constants},
                             {"imports", Json::object()}, {"templates", Json::array()}};
-        for (const auto& [file, text] : c.sources)
-            if (file != begin.file) environment["imports"][file] = text;
-        for (const auto& [name, definition] : templates) {
-            const auto start = tokens.at(definition.body).span.begin;
-            const auto stop = tokens.at(definition.end - 1).span.end;
-            environment["templates"].push_back({name, start, sourceText.substr(start, stop - start)});
-        }
+        // Only semantic dependencies of this module affect its pieces. Importing
+        // parents and unrelated modules must not invalidate an unchanged child.
+        std::set<std::string> visited;
+        std::function<void(const std::string&)> dependencies = [&](const std::string& importer) {
+            for (const auto& edge : c.importEdges) {
+                if (edge.at("importer") != importer) continue;
+                const auto file = edge.at("resolved").get<std::string>();
+                if (!visited.insert(file).second) continue;
+                environment["imports"][file] = c.sources.at(file);
+                dependencies(file);
+            }
+        };
+        dependencies(begin.file);
+        // Eligible pieces cannot instantiate a template. Names still matter:
+        // using a template without explicit arguments must remain an error.
+        for (const auto& [name, definition] : templates) environment["templates"].push_back(name);
         c.parsedEnvironments[begin.file] = std::move(environment);
         environmentReady = true;
     }
