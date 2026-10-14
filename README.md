@@ -343,7 +343,7 @@ recreates technical bus items from application state.
 
 ### Released rgl filter
 
-Install with `rgl add github.com/raonygamer/jsonuic/jsonuic@v0.1.0-alpha.36`.
+Install with `rgl add github.com/raonygamer/jsonuic/jsonuic@v0.1.0-alpha.37`.
 Run this filter before script bundling. Node.js 18+ and an authenticated GitHub CLI (`gh auth login`) are required.
 The private repository must be accessible to that account. On Windows/Linux
 x64 the filter downloads the compiler from its pinned GitHub prerelease, verifies
@@ -645,3 +645,20 @@ source expressions. Use `!compiler optimize trees disable;` for comparisons.
 The CLI/filter print one line per file with binding count, bytes and compilation time.
 Use CLI `--verbose` or filter `settings.verbose: true` for stages and detailed statistics.
 See [tree anti-unification and statistics](docs/LanguageGuide.md#control-tree-anti-unification).
+
+## CLI profiler
+
+Run `jsonuic INPUT.jsonui --profiler` to print wall-clock milliseconds and
+percentages for every executed compiler stage, each optimization pass, input
+reading, serialization, output writing, and the total invocation. Import loading
+and parsing are included in **Parse and allocate**. Disabled optimization passes
+are omitted. Failed compilations report the stages completed or attempted.
+
+The profile goes to stderr; stdout remains JSON. `--plan --profiler` profiles
+without writing emitted artifacts. Plan JSON retains its machine-readable
+`stages` timings for compilation; CLI setup and output timings are printed on
+stderr. Profiling does not enable verbose diagnostics or change optimization.
+
+For a compile without the filter cache, invoke the executable directly in a new
+process. This avoids compiler/filter cache reuse; it does not flush the operating
+system's filesystem cache.

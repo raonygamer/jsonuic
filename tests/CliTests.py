@@ -1,4 +1,5 @@
 import json
+import re
 import pathlib
 import subprocess
 import sys
@@ -6,7 +7,7 @@ import tempfile
 
 compiler = pathlib.Path(sys.argv[1]).resolve()
 version = subprocess.run([str(compiler), "--version"], check=True, capture_output=True, text=True)
-assert "0.1.0-alpha.36" in version.stdout and "language 8" in version.stdout
+assert "0.1.0-alpha.37" in version.stdout and "language 8" in version.stdout
 with tempfile.TemporaryDirectory(prefix="jsonuic-cli-") as directory:
     root = pathlib.Path(directory)
     shared = root / "shared"
@@ -25,7 +26,7 @@ with tempfile.TemporaryDirectory(prefix="jsonuic-cli-") as directory:
     plan = subprocess.run([str(compiler), str(source), "--shared", str(shared), "--plan"],
                           check=True, capture_output=True, text=True)
     bundle = json.loads(plan.stdout)
-    assert bundle["language_version"] == 5 and bundle["compiler_version"] == "0.1.0-alpha.36"
+    assert bundle["language_version"] == 5 and bundle["compiler_version"] == "0.1.0-alpha.37"
     assert json.loads(bundle["document"])["namespace"] == "test"
     assert bundle["artifacts"][0]["path"] == "@shared/instanceddata.json"
     statistics = bundle['statistics']
@@ -35,10 +36,10 @@ with tempfile.TemporaryDirectory(prefix="jsonuic-cli-") as directory:
     assert [s['name'] for s in bundle['stages']] == [
         'Parse and allocate', 'Lower transport and bindings',
         'Analyze and simplify generated expressions',
-        'Optimize bindings: CSE, fusion and hoisting',
+        'Optimize bindings: CSE, fusion and hoisting', 'Simplify expressions after binding optimization',
         'Optimize payload transport: relay whole slots',
         'Share decoder subexpressions', 'Collapse payload relay hops', 'Place decoders near consumers',
-        'Optimize control trees: anti-unification', 'Compact internal binding names', 'Emit layouts']
+        'Optimize control trees: anti-unification', 'Compact internal binding names', 'Finalize document and layout', 'Emit layouts']
     assert all(s['milliseconds'] >= 0 for s in bundle['stages'])
     assert 'declared bindings' in plan.stderr and 'shared trees' not in plan.stderr
     assert plan.stderr.count('[jsonuic]') == 1
@@ -49,6 +50,36 @@ with tempfile.TemporaryDirectory(prefix="jsonuic-cli-") as directory:
     assert 'Parse and allocate' in verbose.stderr and 'shared trees' in verbose.stderr
     assert [s['name'] for s in detailed['stages']] == [s['name'] for s in bundle['stages']]
     assert bundle['verbose'] is False
+
+    profiled = subprocess.run([str(compiler), str(source), "--shared", str(shared), "--plan", "--profiler"],
+                              check=True, capture_output=True, text=True)
+    profiled_bundle = json.loads(profiled.stdout)
+    assert profiled_bundle["document"] == bundle["document"]
+    assert profiled_bundle["artifacts"] == bundle["artifacts"]
+    assert "[jsonuic profiler]" not in plan.stderr
+    timings = re.findall(r"\[jsonuic profiler\] (.+): ([0-9.]+) ms", profiled.stderr)
+    measured = dict((name, float(value)) for name, value in timings)
+    for name in ["Setup", "Read input", "Collect statistics", "Serialize document",
+                 "Prepare plan", "Serialize plan", "Write stdout", "Total",
+                 *[s["name"] for s in bundle["stages"]]]:
+        assert name in measured, (name, profiled.stderr)
+    assert all(value >= 0 for value in measured.values())
+    assert abs(sum(value for name, value in measured.items() if name != "Total") - measured["Total"]) < 0.1
+    profiled_file = subprocess.run([*command, "--profiler"], check=True, capture_output=True, text=True)
+    assert not profiled_file.stdout
+    assert "Serialize and write output files:" in profiled_file.stderr
+    output.unlink()
+    metadata.unlink()
+    (shared / "instanceddata.json").unlink()
+    source.write_text(text.replace("!language 5;", "!language 5; !compiler optimize disable;", 1))
+    disabled = subprocess.run([str(compiler), str(source), "--shared", str(shared), "--plan", "--profiler"],
+                              check=True, capture_output=True, text=True)
+    assert "Optimize bindings:" not in disabled.stderr
+    assert "Parse and allocate:" in disabled.stderr and "Total:" in disabled.stderr
+    source.write_text("!language 5; invalid")
+    failed_profile = subprocess.run([str(compiler), str(source), "--plan", "--profiler"], capture_output=True, text=True)
+    assert failed_profile.returncode != 0 and "Total:" in failed_profile.stderr
+    source.write_text(text)
     for directives, extra, expected in [
         ('!compiler verbose enable;', [], True),
         ('!compiler verbose enable; !compiler verbose disable;', [], False),

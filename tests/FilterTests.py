@@ -318,4 +318,4 @@ class FilterTests(unittest.TestCase):
         self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
         self.assertIn('unchanged (cached)', again.stdout)
 
-unittest.main()
+unittest.main(verbosity=2)

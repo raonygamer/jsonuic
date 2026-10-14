@@ -259,10 +259,11 @@ int main() {
                     std::vector<std::string>{"Parse and allocate", "Lower transport and bindings",
                                              "Analyze and simplify generated expressions",
                                              "Optimize bindings: CSE, fusion and hoisting",
+                                             "Simplify expressions after binding optimization",
                                              "Optimize payload transport: relay whole slots",
                                              "Share decoder subexpressions", "Collapse payload relay hops",
                                              "Place decoders near consumers",
-                                             "Optimize control trees: anti-unification", "Compact internal binding names", "Emit layouts"},
+                                             "Optimize control trees: anti-unification", "Compact internal binding names", "Finalize document and layout", "Emit layouts"},
                 "Host progress reports real passes in order");
         std::cout << "Tree anti-unification, declared parameters, statistics and stable layout passed\n";
     } catch (const std::exception& error) {

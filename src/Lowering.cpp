@@ -1093,6 +1093,8 @@ public:
                 c.options.onStage("Optimize bindings: CSE, fusion and hoisting");
             const auto created = optimizeBindings(module.document, generatedBindings, bindingSourceOwners);
             ownedNames.insert(created.begin(), created.end());
+            if (c.options.onStage)
+                c.options.onStage("Simplify expressions after binding optimization");
             optimizeGeneratedExpressions(c, module.document, generatedBindings, rawExpressionTypes,
                                          bindingSourceOwners);
         }
@@ -1128,6 +1130,8 @@ public:
                 c.options.onStage("Compact internal binding names");
             compactBindingNames(c, module);
         }
+        if (c.options.onStage)
+            c.options.onStage("Finalize document and layout");
         c.result.document = module.document;
         fingerprint(c.result.layout);
     }

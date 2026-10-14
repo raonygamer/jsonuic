@@ -20,17 +20,50 @@ void write(const fs::path& p, const Json& j, int indent) {
     if (!(f << j.dump(indent) << '\n'))
         throw std::runtime_error("Cannot write " + p.string());
 }
+// CLI-only wall-clock profiling. Stage boundaries partition the whole invocation;
+// imported source reads remain part of the parse/allocate stage.
+class Profiler {
+    using Clock = std::chrono::steady_clock;
+    const Clock::time_point started = Clock::now();
+    Clock::time_point stageStarted = started;
+    std::string current = "Setup";
+    std::vector<std::pair<std::string, double>> stages;
+
+public:
+    bool enabled = false;
+    void stage(const std::string& name) {
+        if (!enabled)
+            return;
+        const auto now = Clock::now();
+        stages.emplace_back(current, std::chrono::duration<double, std::milli>(now - stageStarted).count());
+        stageStarted = now;
+        current = name;
+    }
+    ~Profiler() {
+        if (!enabled)
+            return;
+        const auto finished = Clock::now();
+        stages.emplace_back(current,
+                            std::chrono::duration<double, std::milli>(finished - stageStarted).count());
+        const auto total = std::chrono::duration<double, std::milli>(finished - started).count();
+        std::cerr << "[jsonuic profiler] Wall-clock stages (imports included; no compiler cache)\n";
+        for (const auto& [name, milliseconds] : stages)
+            std::cerr << "[jsonuic profiler] " << name << ": " << std::fixed << std::setprecision(3)
+                      << milliseconds << " ms (" << std::setprecision(1)
+                      << (total > 0 ? milliseconds * 100 / total : 0) << "%)\n";
+        std::cerr << "[jsonuic profiler] Total: " << std::fixed << std::setprecision(3) << total << " ms\n";
+    }
+};
 int main(int argc, char** argv) {
+    Profiler profiler;
     try {
         if (argc == 2 && std::string(argv[1]) == "--version") {
-            std::cout << "jsonuic " << CompilerVersion << " (language " << LanguageVersion
-                      << ")\n";
+            std::cout << "jsonuic " << CompilerVersion << " (language " << LanguageVersion << ")\n";
             return 0;
         }
         if (argc < 2) {
-            std::cerr
-                << "jsonuic INPUT.jsonui [-o OUTPUT.json] [--layout FILE] [--metadata FILE] "
-                   "[--shared DIRECTORY] [--plan] [--compact] [--verbose]\n";
+            std::cerr << "jsonuic INPUT.jsonui [-o OUTPUT.json] [--layout FILE] [--metadata FILE] "
+                         "[--shared DIRECTORY] [--plan] [--compact] [--verbose] [--profiler]\n";
             return 2;
         }
         fs::path input = fs::weakly_canonical(argv[1]), output, layout, metadata, shared;
@@ -38,6 +71,10 @@ int main(int argc, char** argv) {
         int indent = 4;
         for (int i = 2; i < argc; ++i) {
             std::string flag = argv[i];
+            if (flag == "--profiler") {
+                profiler.enabled = true;
+                continue;
+            }
             if (flag == "--verbose") {
                 verbose = true;
                 continue;
@@ -93,6 +130,7 @@ int main(int argc, char** argv) {
                     std::chrono::duration<double, std::milli>(Clock::now() - stageStarted).count();
         };
         options.onStage = [&](const std::string& stage) {
+            profiler.stage(stage);
             finishStage();
             stageStarted = Clock::now();
             stages.push_back({{"name", stage}, {"milliseconds", 0.0}});
@@ -101,9 +139,12 @@ int main(int argc, char** argv) {
             const auto path = resolvePath(importer, specifier);
             return Source{path.string(), read(path)};
         };
-        auto result = Compiler(options).compileText(input.string(), read(input));
+        profiler.stage("Read input");
+        const auto source = read(input);
+        auto result = Compiler(options).compileText(input.string(), source);
         finishStage();
         const auto elapsed = std::chrono::duration<double, std::milli>(Clock::now() - started).count();
+        profiler.stage("Collect diagnostics");
         verbose = verbose || result.verbose;
         if (verbose)
             for (const auto& stage : stages)
@@ -119,7 +160,9 @@ int main(int argc, char** argv) {
                       << ": hint: " << hint.message << '\n';
         if (!result.ok())
             return 1;
+        profiler.stage("Collect statistics");
         auto statistics = result.statistics();
+        profiler.stage("Serialize document");
         const auto document = result.document.dump(indent);
         statistics["output_bytes"] = document.size() + 1;
         statistics["compile_ms"] = elapsed;
@@ -127,8 +170,8 @@ int main(int argc, char** argv) {
             const auto prefix = "[jsonuic] " + input.filename().string() + ": ";
             if (!verbose) {
                 std::cerr << prefix << statistics["bindings"] << " declared bindings, "
-                          << statistics["output_bytes"] << " bytes, " << std::fixed
-                          << std::setprecision(2) << elapsed << " ms\n";
+                          << statistics["output_bytes"] << " bytes, " << std::fixed << std::setprecision(2)
+                          << elapsed << " ms\n";
                 return;
             }
             std::cerr << prefix << statistics["bindings"] << " declared bindings ("
@@ -158,8 +201,8 @@ int main(int argc, char** argv) {
                 std::cerr << prefix << "Relays: " << relays["removed_bindings"] << " fewer bindings\n";
             const auto placement = result.optimizationStatistics.value("placement", Json::object());
             if (!placement.empty())
-                std::cerr << prefix << "Placement: " << placement["moved_decoders"]
-                          << " moved decoders, " << placement["fused_decoders"] << " direct decodes\n";
+                std::cerr << prefix << "Placement: " << placement["moved_decoders"] << " moved decoders, "
+                          << placement["fused_decoders"] << " direct decodes\n";
             const auto names = result.optimizationStatistics.value("names", Json::object());
             if (!names.empty())
                 std::cerr << prefix << "Names: " << names["renamed"] << " compacted, " << names["saved_bytes"]
@@ -172,6 +215,7 @@ int main(int argc, char** argv) {
         // Build hosts own output placement. Preserve serialized JSON (including 1.0)
         // so a JavaScript host cannot accidentally change native expression types.
         if (plan) {
+            profiler.stage("Prepare plan");
             if (!output.empty() || !layout.empty() || !metadata.empty())
                 throw std::runtime_error("--plan cannot be combined with output options");
             Json bundle = {{"language_version", result.languageVersion},
@@ -186,11 +230,17 @@ int main(int argc, char** argv) {
                 bundle["artifacts"].push_back({{"path", artifact.path},
                                                {"source", artifact.source.file},
                                                {"content", artifact.content.dump(indent)}});
-            std::cout << bundle.dump() << '\n';
+            profiler.stage("Serialize plan");
+            const auto serializedPlan = bundle.dump();
+            profiler.stage("Write stdout");
+            std::cout << serializedPlan << '\n';
+            std::cout.flush();
+            profiler.stage("Report statistics");
             report();
             return 0;
         }
         // Resolve and validate every destination before writing any output.
+        profiler.stage("Prepare outputs");
         std::vector<std::pair<fs::path, Json>> outputs;
         if (!output.empty())
             outputs.emplace_back(output, result.document);
@@ -200,6 +250,7 @@ int main(int argc, char** argv) {
             outputs.emplace_back(metadata, result.metadata());
         for (const auto& artifact : result.artifacts)
             outputs.emplace_back(resolvePath(artifact.source.file, artifact.path), artifact.content);
+        profiler.stage("Validate destinations");
         std::set<fs::path> destinations;
         for (const auto& [path, content] : outputs) {
             const auto canonical = fs::weakly_canonical(path);
@@ -212,10 +263,15 @@ int main(int argc, char** argv) {
                     canonical == PackFiles::backingFile(dependency))
                     throw std::runtime_error("Output must not overwrite source: " + canonical.string());
         }
+        profiler.stage("Serialize and write output files");
         for (const auto& [path, content] : outputs)
             write(path, content, indent);
-        if (output.empty())
+        if (output.empty()) {
+            profiler.stage("Write stdout");
             std::cout << document << '\n';
+            std::cout.flush();
+        }
+        profiler.stage("Report statistics");
         report();
         return 0;
     } catch (const std::exception& e) {
