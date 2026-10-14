@@ -22,9 +22,9 @@ def normalize(value, root, outputs):
     return value
 
 with tempfile.TemporaryDirectory() as directory:
-    root = pathlib.Path(directory) / 'fixtures'
+    root = (pathlib.Path(directory) / 'fixtures').resolve()
     shutil.copytree(fixtures, root)
-    outputs = pathlib.Path(directory) / 'outputs'
+    outputs = (pathlib.Path(directory) / 'outputs').resolve()
     outputs.mkdir()
     native = outputs / 'common.json'
     native.write_text('{"namespace":"common","button":{"type":"button"}}')
@@ -52,7 +52,11 @@ with tempfile.TemporaryDirectory() as directory:
     for source in sorted(root.glob('*.jsonui')):
         if source.name == 'shared.jsonui': continue
         expected = json.loads(source.with_suffix('.expected.json').read_text(encoding='utf-8'))
-        assert output(source) == expected, ('cold baseline', source)
+        actual = output(source)
+        if actual != expected:
+            import difflib
+            diff = '\n'.join(difflib.unified_diff(json.dumps(expected, indent=2, ensure_ascii=False).splitlines(), json.dumps(actual, indent=2, ensure_ascii=False).splitlines()))
+            raise AssertionError(('cold baseline', source, diff[:6000]))
         obj = source.with_suffix('.jxo')
         run('--compile', source, '--shared', outputs / 'shared')
         assert output(obj, True) == expected, ('linked baseline', source)
@@ -66,6 +70,23 @@ with tempfile.TemporaryDirectory() as directory:
         assert output(obj, True) == output(source), ('edited incremental', source)
         source.write_text(original, encoding='utf-8')
     print('36 frozen clean/link/reuse fixtures and 36 incremental edits passed')
+
+    # Repeated literal updates preserve encoded cache sections; later structural
+    # edits must reparse against the cache's original source snapshot.
+    literal_source = root / 'literal.jsonui'
+    literal_object = literal_source.with_suffix('.jxo')
+    literal_base = '!language latest; {"namespace":"literal","label":{"type":"label","text":"hello","size":[24,18]}}'
+    literal_source.write_text(literal_base, encoding='utf-8')
+    run('--compile', literal_source)
+    for text, width in [('longer text', 28), ('x', 20), ('hello', 24)]:
+        literal_source.write_text(literal_base.replace('hello', text).replace('[24,18]', f'[{width},18]'), encoding='utf-8')
+        result = run('--compile', literal_source)
+        assert 'optimization reused' in result.stderr, result.stderr
+        assert output(literal_object, True) == output(literal_source)
+    literal_source.write_text(literal_base[:-1] + ',"extra":{"type":"panel"}}', encoding='utf-8')
+    result = run('--compile', literal_source)
+    assert 'optimization reused' not in result.stderr
+    assert output(literal_object, True) == output(literal_source)
 
     # Multi-input compile and link, with mutual references and distinct namespaces.
     a, b = root / 'a.jsonui', root / 'b.jsonui'

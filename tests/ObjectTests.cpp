@@ -46,6 +46,67 @@ int main() {
             equal(compiler.linkObject(decoded), build.result);
             previous = std::move(build.object);
         }
+        // Literal changes can preserve all optimizer dependencies, including through
+        // encoded-cache updates, metadata relocation and a later structural edit.
+        std::string literalSource =
+            R"(!language latest; {"namespace":"literals","label":{"type":"label","text":"Hello","size":[24,18],"color":[1.0,0.5,0.25],"user_span":{"file":"literal.jsonui","begin":60,"end":70}}})";
+        auto literalBuild = compiler.compileObject("literal.jsonui", literalSource);
+        auto literalBytes = literalBuild.object.encode();
+        for (unsigned i = 0; i < 30; ++i) {
+            auto compactObject = ObjectFile::decode(
+                {reinterpret_cast<const char*>(literalBytes.data()), literalBytes.size()}, false, false);
+            auto changed = literalSource;
+            const auto start = changed.find("\"Hello\"");
+            changed.replace(start, 7, Json(std::string(i + 1, 'x')).dump());
+            changed.insert(changed.find("\"size\""), i + 1, ' ');
+            require(compactObject.tryUpdateLiterals("literal.jsonui", changed),
+                    "Independent literal edit reran optimization");
+            auto updatedBytes = compactObject.encode();
+            literalBytes = updatedBytes; // Repeated edits retain the original encoded cache and metadata.
+            auto updatedObject =
+                ObjectFile::decode({reinterpret_cast<const char*>(updatedBytes.data()), updatedBytes.size()});
+            equal(compiler.linkObject(updatedObject), compiler.compileText("literal.jsonui", changed));
+            auto structural = changed;
+            structural.insert(structural.rfind('}'), ",\"added\":{\"type\":\"panel\"}");
+            auto fallback = compiler.compileObject("literal.jsonui", structural, &updatedObject);
+            equal(compiler.linkObject(fallback.object), compiler.compileText("literal.jsonui", structural));
+        }
+        auto dependencyEdit = literalBuild.object;
+        auto dependent = literalSource;
+        dependent.replace(dependent.find("Hello"), 5, "#new_property");
+        require(!dependencyEdit.tryUpdateLiterals("literal.jsonui", dependent),
+                "Native-property dependency edit reused stale optimization");
+        require(dependencyEdit.data == literalBuild.object.data, "Rejected edit mutated the previous object");
+        auto checkGuard = [&](const std::string& source, const std::string& replacement, bool accepted) {
+            auto guardBuild = compiler.compileObject("guard.jsonui", source);
+            require(guardBuild.result.ok(), "Guard fixture failed to compile");
+            auto object = std::move(guardBuild.object);
+            auto changed = source;
+            changed.replace(changed.find("Hello"), 5, replacement);
+            const auto original = object.data;
+            const auto actual = object.tryUpdateLiterals("guard.jsonui", changed);
+            if (actual != accepted)
+                std::cerr << "guard " << replacement.substr(0, 20) << " expected " << accepted << " source "
+                          << source << "\n";
+            require(actual == accepted, "Unexpected optimization dependency guard result");
+            if (accepted)
+                equal(compiler.linkObject(object), compiler.compileText("guard.jsonui", changed));
+            else
+                require(object.data == original, "Rejected guard update mutated the object");
+        };
+        const std::string smallTree =
+            R"(!language latest; {"namespace":"guard","root":{"controls":[{"item":{"type":"label","text":"Hello"}}]}})";
+        checkGuard(smallTree, std::string(350, 'x'), false);
+        checkGuard(literalSource, "$variable", false);
+        checkGuard(literalSource, "label", false);
+        Json large = {
+            {"namespace", "guard"},
+            {"first", {{"type", "label"}, {"text", "Hello"}, {"padding_data", std::string(350, 'p')}}}};
+        Json nested = {{"namespace", "guard"},
+                       {"root", {{"controls", Json::array({Json{{"first", large["first"]}}})}}}};
+        checkGuard("!language latest; " + nested.dump(), "Goodbye", true);
+        nested["root"]["controls"].push_back(Json{{"second", large["first"]}});
+        checkGuard("!language latest; " + nested.dump(), "Goodbye", false);
         const std::string templated =
             R"(!language latest; {"namespace":"template_test","plain":{"type":"label","text":"Original"}, !template<Integer N> "cell":{"type":"label","text":N},"screen":{"controls":[{"item@cell<3>":{}}]},"last":{"type":"label","text":"Tail"}})";
         auto templateObject = compiler.compileObject("templates.jsonui", templated);

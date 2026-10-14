@@ -434,6 +434,10 @@ class Optimizer {
         auto& info = treeInfo(path, body);
         if (!info.eligible)
             info.eligible = !info.protectedValue && body.dump().size() >= 300;
+        if (context.incremental && !info.protectedValue) {
+            if (!*info.eligible)
+                context.smallTrees[path] = std::max(context.smallTrees[path], body.dump().size());
+        }
         return *info.eligible;
     }
     void reserve(const Json& value) {
@@ -456,6 +460,11 @@ class Optimizer {
         ProfileScope profile(context.options, "Unify candidate trees");
         if (candidates.size() < 2)
             return;
+        // Only a cohort with alternatives makes literal values/costs global
+        // dependencies. A lone shape does not participate in sharing decisions.
+        if (context.incremental)
+            for (const auto& candidate : candidates)
+                context.observedTrees.insert(candidate.path);
         std::string name;
         do {
             name = "__jx_tree_" + std::to_string(sequence++);

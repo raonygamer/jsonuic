@@ -1,4 +1,5 @@
 #include "jsonuic/ObjectFile.hpp"
+#include "ObjectIncremental.hpp"
 #include "ObjectSerialization.hpp"
 #include <algorithm>
 
@@ -25,8 +26,8 @@ std::vector<uint8_t> ObjectFile::encode() const {
     if (!compatible())
         throw std::runtime_error("Unsupported .jxo version");
     Json link = Json::object(), cache = Json::object();
-    const std::set<std::string> cacheKeys = {"module", "definitions", "analysis", "fragments",
-                                             "environments"};
+    const std::set<std::string> cacheKeys = {"module",    "definitions",  "analysis",
+                                             "fragments", "environments", "cache_sources"};
     for (const auto& [key, value] : data.items())
         (cacheKeys.contains(key) ? cache : link)[key] = value;
     Json metadata = Json::object();
@@ -44,8 +45,14 @@ std::vector<uint8_t> ObjectFile::encode() const {
         bytes.insert(bytes.end(), payload.begin(), payload.end());
     };
     append(link);
-    append(metadata);
-    append(cache);
+    if (encodedMetadata.empty())
+        append(metadata);
+    else
+        bytes.insert(bytes.end(), encodedMetadata.begin(), encodedMetadata.end());
+    if (encodedCache.empty())
+        append(cache);
+    else
+        bytes.insert(bytes.end(), encodedCache.begin(), encodedCache.end());
     return bytes;
 }
 ObjectFile ObjectFile::decode(std::string_view bytes, bool withCache, bool withMetadata) {
@@ -73,13 +80,27 @@ ObjectFile ObjectFile::decode(std::string_view bytes, bool withCache, bool withM
         return Json::from_cbor(payload.begin(), payload.end());
     };
     ObjectFile object{section(true)};
+    const auto metadataBegin = offset;
     const auto metadata = section(withMetadata);
+    if (!withMetadata)
+        object.encodedMetadata = bytes.substr(metadataBegin, offset - metadataBegin);
+    const auto cacheBegin = offset;
     const auto cache = section(withCache);
+    if (!withCache)
+        object.encodedCache = bytes.substr(cacheBegin, offset - cacheBegin);
     if (offset != bytes.size())
         throw std::runtime_error("Trailing .jxo data");
     if (!object.compatible())
         throw std::runtime_error("Unsupported .jxo version; recompile its sources");
-    for (const auto& [key, value] : metadata.items())
+    auto relocatedMetadata = metadata;
+    if (withMetadata && object.data.contains("metadata_source")) {
+        const auto file = object.data.at("entry").get<std::string>();
+        const auto current = object.data.at("sources").at(file).get<std::string>();
+        relocateObjectMetadata(relocatedMetadata, file, object.data.at("metadata_source").get<std::string>(),
+                               current);
+        object.data["metadata_source"] = current;
+    }
+    for (const auto& [key, value] : relocatedMetadata.items())
         object.data["compiled"][key] = value;
     for (const auto& [key, value] : cache.items()) {
         if (object.data.contains(key))
@@ -98,7 +119,8 @@ ObjectBuild Compiler::compileObject(const std::string& file, const std::string& 
         if (previous && previous->compatible() && previous->data.value("entry", "") == file) {
             context.previousPieces = previous->data.value("fragments", Json::object());
             context.previousEnvironments = previous->data.value("environments", Json::object());
-            context.previousSources = previous->data.at("sources").get<std::map<std::string, std::string>>();
+            context.previousSources = previous->data.value("cache_sources", previous->data.at("sources"))
+                                          .get<std::map<std::string, std::string>>();
         }
         if (mOptions.onStage)
             mOptions.onStage("Parse object pieces");
@@ -131,6 +153,8 @@ ObjectBuild Compiler::compileObject(const std::string& file, const std::string& 
             {"compiler_version", CompilerVersion},
             {"entry", file},
             {"sources", context.sources},
+            {"cache_sources", context.sources},
+            {"metadata_source", text},
             {"module", module},
             {"definitions", definitions},
             {"analysis", context.result},
@@ -140,11 +164,12 @@ ObjectBuild Compiler::compileObject(const std::string& file, const std::string& 
         build.object.data["import_edges"] = std::move(context.importEdges);
         build.object.data["imports"] = std::move(imports);
         build.object.data["exports"] = std::move(exports);
-        module.document = std::move(document);
+        module.document = document;
         if (mOptions.onStage)
             mOptions.onStage("Compile transport and optimize definitions");
         lower(context, module);
         emitLayouts(context, module);
+        build.object.data["literal_guards"] = literalEditGuards(context, document, module, file, text);
         build.object.data["compiled"] = context.result;
     } catch (const Failure& error) {
         context.result.diagnostics.push_back({error.what(), error.span});

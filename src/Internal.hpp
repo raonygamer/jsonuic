@@ -127,6 +127,8 @@ struct Context {
     std::map<std::string, std::string> previousSources;
     std::map<std::string, std::string> sources;
     Json importEdges = Json::array();
+    std::set<std::string> observedTrees;
+    std::map<std::string, size_t> smallTrees;
     size_t reusedPieces = 0, rebuiltPieces = 0;
     Module load(const std::string& file, const std::string& text);
 };

@@ -198,6 +198,26 @@ int objectCommand(int argc, char** argv, Profiler& profiler) {
                                   << ": unchanged object reused\n";
                         continue;
                     }
+                    if (manifest.tryUpdateLiterals(input.string(), source, options)) {
+                        Json newDestinations = Json::object();
+                        for (const auto& artifact : manifest.data.at("compiled").at("artifacts")) {
+                            const auto importer = artifact.at("source").at("file").get<std::string>();
+                            const auto authored = artifact.at("path").get<std::string>();
+                            newDestinations[importer + "\n" + authored] =
+                                resolve(importer, authored).string();
+                        }
+                        manifest.data["artifact_destinations"] = std::move(newDestinations);
+                        manifest.data["host_dependencies"] = Json::array();
+                        for (const auto& config : configurations)
+                            manifest.data["host_dependencies"].push_back(config);
+                        profiler.stage("Write updated object sections");
+                        const auto bytes = manifest.encode();
+                        pending.emplace_back(path, std::string(bytes.begin(), bytes.end()));
+                        std::cerr << "[jsonuic] " << input.filename().string() << ": "
+                                  << manifest.data["incremental"]["updated"]
+                                  << " literal properties updated; optimization reused\n";
+                        continue;
+                    }
                     previous = ObjectFile::decode(previousBytes);
                 } catch (const std::exception&) { /* An obsolete/corrupt cache triggers a cold build. */
                 }

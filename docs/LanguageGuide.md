@@ -761,8 +761,16 @@ Running `--compile` again checks the entry and resolved imports. Unchanged objec
 are reused without rewriting their files. If a source changes, unchanged direct
 control bodies can reuse parsed values and relocated source mappings. Changes to
 semantic headers or imports invalidate dependent pieces. Stateful template/loop
-expansion is conservatively reparsed. Global optimization still runs for a changed
-object; it is not yet an independently cached pass for every control.
+expansion is conservatively reparsed.
+
+Safe literal edits to native control properties (including text, texture, size,
+offset, color and alpha) can update the compiled document without rerunning
+optimization or decoding the parsed cache. Source locations are relocated lazily
+when metadata is requested. The compiler records sharing candidates and size
+thresholds; edits that could change sharing, native references, templates or
+other optimizer dependencies fall back to compilation. Structural changes still
+run global optimization. Library hosts can explicitly attempt this path with
+`ObjectFile::tryUpdateLiterals`; `compileObject` provides the normal fallback.
 
 All input validation, linkage and destination collision checks finish before
 output publication. Each changed output replaces its previous file using a
