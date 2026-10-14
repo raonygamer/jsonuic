@@ -7,7 +7,7 @@ import tempfile
 
 compiler = pathlib.Path(sys.argv[1]).resolve()
 version = subprocess.run([str(compiler), "--version"], check=True, capture_output=True, text=True)
-assert "0.1.0-alpha.39" in version.stdout and "language 8" in version.stdout
+assert "0.1.0-alpha.40" in version.stdout and "language 8" in version.stdout
 with tempfile.TemporaryDirectory(prefix="jsonuic-cli-") as directory:
     root = pathlib.Path(directory)
     shared = root / "shared"
@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory(prefix="jsonuic-cli-") as directory:
     plan = subprocess.run([str(compiler), str(source), "--shared", str(shared), "--plan"],
                           check=True, capture_output=True, text=True)
     bundle = json.loads(plan.stdout)
-    assert bundle["language_version"] == 5 and bundle["compiler_version"] == "0.1.0-alpha.39"
+    assert bundle["language_version"] == 5 and bundle["compiler_version"] == "0.1.0-alpha.40"
     assert json.loads(bundle["document"])["namespace"] == "test"
     for count in ("0", "1", "4"):
         threaded = subprocess.run([str(compiler), str(source), "--shared", str(shared),
