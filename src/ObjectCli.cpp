@@ -32,7 +32,7 @@ int objectCommand(int argc, char** argv, Profiler& profiler) {
     std::vector<fs::path> inputs, references;
     fs::path output, outDirectory, shared, metadata, layout;
     unsigned jobs = 0;
-    bool specifiedJobs = false, plan = false;
+    bool specifiedJobs = false, plan = false, verbose = false;
     int indent = 4;
     for (int i = 2; i < argc; ++i) {
         const std::string flag = argv[i];
@@ -44,8 +44,10 @@ int objectCommand(int argc, char** argv, Profiler& profiler) {
             indent = -1;
             continue;
         }
-        if (flag == "--verbose")
+        if (flag == "--verbose") {
+            verbose = true;
             continue;
+        }
         if (flag == "--plan") {
             plan = true;
             continue;
@@ -194,8 +196,7 @@ int objectCommand(int argc, char** argv, Profiler& profiler) {
                                 manifest.data.value("host_dependencies", Json::array()) == hostDependencies;
                     if (unchanged) {
                         pending.emplace_back(path, std::move(previousBytes));
-                        std::cerr << "[jsonuic] " << input.filename().string()
-                                  << ": unchanged object reused\n";
+                        std::cerr << "[jsonuic] cached " << input.filename().string() << '\n';
                         continue;
                     }
                     if (manifest.tryUpdateLiterals(input.string(), source, options)) {
@@ -213,15 +214,17 @@ int objectCommand(int argc, char** argv, Profiler& profiler) {
                         profiler.stage("Write updated object sections");
                         const auto bytes = manifest.encode();
                         pending.emplace_back(path, std::string(bytes.begin(), bytes.end()));
-                        std::cerr << "[jsonuic] " << input.filename().string() << ": "
-                                  << manifest.data["incremental"]["updated"]
-                                  << " literal properties updated; optimization reused\n";
+                        std::cerr << "[jsonuic] compile " << input.filename().string() << " (incremental)\n";
+                        if (verbose)
+                            std::cerr << "[jsonuic] " << manifest.data["incremental"]["updated"]
+                                      << " literal properties updated; optimization reused\n";
                         continue;
                     }
                     previous = ObjectFile::decode(previousBytes);
                 } catch (const std::exception&) { /* An obsolete/corrupt cache triggers a cold build. */
                 }
             }
+            std::cerr << "[jsonuic] compile " << input.filename().string() << '\n';
             auto build =
                 Compiler(options).compileObject(input.string(), source, previous ? &*previous : nullptr);
             if (!diagnostics(build.result))
@@ -243,14 +246,16 @@ int objectCommand(int argc, char** argv, Profiler& profiler) {
             const auto bytes = build.object.encode();
             pending.emplace_back(path, std::string(bytes.begin(), bytes.end()));
             const auto& counts = build.object.data.at("incremental");
-            std::cerr << "[jsonuic] " << input.filename().string() << ": " << counts["reused"]
-                      << " pieces reused, " << counts["rebuilt"] << " rebuilt\n";
+            if (verbose || build.result.verbose)
+                std::cerr << "[jsonuic] " << input.filename().string() << ": " << counts["reused"]
+                          << " pieces reused, " << counts["rebuilt"] << " rebuilt\n";
         }
     } else if (mode == "--link") {
         std::vector<ObjectFile> objects;
         std::vector<Json> catalogs;
         profiler.stage("Read objects and interfaces");
         for (const auto& input : inputs) {
+            std::cerr << "[jsonuic] link " << input.filename().string() << '\n';
             objects.push_back(ObjectFile::decode(read(input), false, !metadata.empty()));
             for (const auto& dependency : objects.back().data.at("compiled").at("dependencies"))
                 protect(dependency.get<std::string>());
@@ -307,6 +312,8 @@ int objectCommand(int argc, char** argv, Profiler& profiler) {
             return 0;
         }
     } else {
+        std::cerr << "[jsonuic] interface " << destination(inputs.front(), ".jxi").filename().string()
+                  << '\n';
         Json combined = {{"format", "jsonuic.interface"}, {"schema_version", 1}, {"symbols", Json::array()}};
         std::map<std::string, size_t> names;
         std::vector<fs::path> catalogInputs;

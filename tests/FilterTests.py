@@ -34,8 +34,11 @@ class FilterTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn('Parse and allocate', result.stdout)
         self.assertNotIn('Optimize control trees: anti-unification', result.stdout)
-        self.assertEqual(result.stdout.count('RP/ui/reservoir.jsonui:') , 1)
-        self.assertIn('declared bindings', result.stdout)
+        self.assertEqual(result.stdout.count('[jsonuic] compile reservoir.jsonui'), 1)
+        self.assertRegex(result.stdout, r'compile reservoir\.jsonui \([0-9.]+ ms\)')
+        self.assertRegex(result.stdout, r'link reservoir\.jsonui \([0-9.]+ ms\)')
+        self.assertRegex(result.stdout, r'done: 1 UI \([0-9.]+ ms\)')
+        self.assertNotIn('declared bindings', result.stdout)
         self.assertNotIn('shared trees', result.stdout)
         self.assertFalse(self.source.exists())
         self.assertTrue(self.output.exists())
@@ -55,7 +58,7 @@ class FilterTests(unittest.TestCase):
         result = self.run_filter(verbose=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(document, self.output.read_bytes())
-        self.assertIn('RP/ui/reservoir.jsonui: unchanged (cached)', result.stdout)
+        self.assertIn('cached reservoir.jsonui', result.stdout)
         self.assertNotIn('RP/ui/reservoir.jsonui: Parse and allocate', result.stdout)
 
     def test_source_verbose_directive(self):
@@ -104,7 +107,7 @@ class FilterTests(unittest.TestCase):
         result = self.run_filter(verbose=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.call_count(), calls, result.stdout + result.stderr)
-        self.assertIn('unchanged (cached)', result.stdout)
+        self.assertIn('[jsonuic] cached', result.stdout)
         self.assertEqual(outputs, {str(p.relative_to(self.work)): p.read_bytes() for p in self.work.rglob('*') if p.is_file()})
         self.assertTrue(self.manifest.with_suffix('.json.d.ts').exists())
         self.assertFalse(list(self.work.glob('.bedrock-ui-filter-*')))
@@ -156,7 +159,7 @@ class FilterTests(unittest.TestCase):
         result = self.run_filter()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.call_count(), before + 2)  # One compile, then batch link.
-        self.assertIn('RP/ui/second.jsonui: unchanged (cached)', result.stdout)
+        self.assertIn('cached second.jsonui', result.stdout)
 
     def test_cache_fingerprints_compiler_contents(self):
         self.track_compiles()
@@ -267,7 +270,7 @@ class FilterTests(unittest.TestCase):
         self.source.write_text(self.source.read_text().replace('Hello', 'Goodbye'))
         result = self.run_filter()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('optimization reused', result.stdout)
+        self.assertIn('incremental)', result.stdout)
         self.assertEqual(json.loads(self.output.read_text())['main@second.base']['text'], 'Goodbye')
         second.unlink()
         self.fresh_workspace()
@@ -372,7 +375,7 @@ class FilterTests(unittest.TestCase):
         (self.work / 'RP/ui/_ui_defs.json').write_text('{// comment\n"ui_defs":["ui/reservoir.jsonui","ui/types.jsonui",]}')
         result = self.run_filter()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('RP/ui/types.jsonui: 0 declared bindings', result.stdout)
+        self.assertIn('compile types.jsonui', result.stdout)
         self.assertFalse((self.work / 'RP/ui/types.json').exists())
         self.assertEqual(json.loads((self.work / 'RP/ui/_ui_defs.json').read_text())['ui_defs'], ['ui/reservoir.json'])
 
@@ -396,6 +399,6 @@ class FilterTests(unittest.TestCase):
         self.assertFalse((self.project / 'shared/instanceddata.json').exists())
         again = subprocess.run(['rgl', 'run', 'test', '--compat'], cwd=self.project, capture_output=True, text=True)
         self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
-        self.assertIn('unchanged (cached)', again.stdout)
+        self.assertIn('[jsonuic] cached', again.stdout)
 
 unittest.main(verbosity=2)

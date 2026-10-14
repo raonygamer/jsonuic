@@ -27,9 +27,11 @@ module.exports = function objects({ project, workspace, compiler, shared, inputs
         let previous;
         try { previous = JSON.parse(read(state)); } catch {}
         if (previous?.fingerprint !== fingerprint || previous?.output !== hash(read(output))) {
+            const start = performance.now();
             invoke(['--interface', ...args, '-o', output]);
+            console.info(`[jsonuic] interface ${name}.jxi (${(performance.now() - start).toFixed(1)} ms)`);
             save(state, JSON.stringify({ fingerprint, output: hash(read(output)) }));
-            console.info(`[jsonuic] ${name}.jxi: interface regenerated`);
+
         }
         return output;
     };
@@ -55,10 +57,12 @@ module.exports = function objects({ project, workspace, compiler, shared, inputs
         if (cached[i] && fs.existsSync(objectPaths[i]) &&
             previousState?.objects?.[objectPaths[i]] === hash(fs.readFileSync(objectPaths[i]))) continue;
         const start = performance.now();
-        const result = invoke(['--compile', inputs[i], '--shared', shared, '-o', objectPaths[i]]);
+        const result = invoke(['--compile', inputs[i], '--shared', shared, '-o', objectPaths[i], ...(settings.verbose ? ['--verbose'] : [])]);
         timings.set(i, performance.now() - start);
         ++compiled;
-        if (settings.verbose || result.stderr.includes('optimization reused')) process.stdout.write(result.stderr);
+        const incremental = result.stderr.includes('(incremental)') ? ', incremental' : '';
+        console.info(`[jsonuic] compile ${path.basename(inputs[i])} (${timings.get(i).toFixed(1)} ms${incremental})`);
+        if (settings.verbose) process.stdout.write(result.stderr);
     }
     const objectHashes = Object.fromEntries(objectPaths.map(file => [file, hash(fs.readFileSync(file))]));
     const fingerprint = hash(JSON.stringify([compilerHash, hash(fs.readFileSync(__filename)), settings.compact !== false,
@@ -67,8 +71,10 @@ module.exports = function objects({ project, workspace, compiler, shared, inputs
     if (cached.every(Boolean) && previousState?.fingerprint === fingerprint) {
         plans = cached;
     } else if (inputs.length) {
+        const start = performance.now();
         const result = invoke(['--link', ...objectPaths, ...references.flatMap(file => ['--reference', file]),
             '--shared', shared, '--plan', ...(settings.compact !== false ? ['--compact'] : [])]);
+        console.info(`[jsonuic] link ${inputs.length === 1 ? path.basename(inputs[0]) : inputs.length + ' files'} (${(performance.now() - start).toFixed(1)} ms)`);
         const linked = JSON.parse(result.stdout);
         plans = inputs.length === 1 ? [linked] : linked;
         for (let i = 0; i < inputs.length; ++i) {
@@ -79,7 +85,7 @@ module.exports = function objects({ project, workspace, compiler, shared, inputs
         save(statePath, JSON.stringify({ fingerprint, objects: objectHashes }));
     } else plans = [];
     for (let i = 0; i < plans.length; ++i) {
-        if (cached[i]) console.info(`[jsonuic] ${path.relative(workspace, inputs[i]).split(path.sep).join('/')}: unchanged (cached)`);
+        if (!timings.has(i)) console.info(`[jsonuic] cached ${path.basename(inputs[i])}`);
         else report(inputs[i], plans[i]);
     }
     return { bundles: plans.map((plan, i) => ({ file: inputs[i], ...plan })), compiled, cached: inputs.length - compiled };

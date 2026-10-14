@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **8**, compiler **0.1.0-alpha.41**. The compiler produces ordinary
+Language version **8**, compiler **0.1.0-alpha.42**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -658,10 +658,11 @@ frame-time savings.
 
 ### Compilation stages and statistics
 
-The CLI prints one successful summary line per input to stderr: declared bindings,
-output bytes and compilation time. JSON stdout stays valid. Use `--verbose` for
+The CLI prints short `compile`, `link`, `interface`, or `cached` lines to stderr.
+JSON stdout stays valid. The filter adds elapsed milliseconds for each executed
+compile, interface generation and link batch, plus total build time. Use `--verbose` for
 stage names and detailed multiline statistics. The Regolith filter defaults to
-the same concise summary; set `settings.verbose: true` for stages with elapsed
+the same short stage labels; set `settings.verbose: true` for stages with elapsed
 milliseconds and detailed statistics, including modules with no UI controls. Stages cover parsing/allocation, lowering, native expression analysis, binding
 optimization, payload transport, control tree optimization and layout emission; disabled passes
 are omitted.
@@ -706,7 +707,7 @@ Link inputs and catalogs are fingerprinted together so removed symbols cannot
 hide behind an unchanged source's cached output.
 
 The filter caches successful compilation plans in the project's
-`.regolith/cache/jsonuic` directory. Unchanged files log `unchanged (cached)`
+`.regolith/cache/jsonuic` directory. Unchanged files log `cached FILE`
 and do not launch the compiler, even when Regolith recreates the temporary pack.
 Generated JSON, layout manifests and declarations are restored from the plan;
 registration and output collision checks still run on every build.

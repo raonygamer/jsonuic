@@ -21,6 +21,7 @@ function write(file, content) {
     fs.writeFileSync(file, content);
 }
 async function run() {
+    const runStarted = performance.now();
     const settings = JSON.parse(process.argv[2] || '{}');
     for (const key of Object.keys(settings)) {
         if (!['compiler', 'shared', 'register', 'compact', 'verbose', 'bedrockUi'].includes(key)) throw new Error(`Unknown setting: ${key}`);
@@ -65,47 +66,41 @@ async function run() {
         if (fs.existsSync(sharedSource)) fs.cpSync(sharedSource, shared, { recursive: true });
         else fs.mkdirSync(shared);
         const cache = require('./cache.cjs')({ project, workspace, scratch, shared, sharedSource, compiler, compact, verbose });
-        let compiledFiles = 0, cachedFiles = 0;
         const report = (file, bundle) => {
             const name = path.relative(workspace, file).split(path.sep).join('/');
             const fileVerbose = verbose || bundle.verbose === true;
             for (const stage of fileVerbose ? bundle.stages ?? [] : [])
                 console.info(`[jsonuic] ${name}: ${stage.name} (${stage.milliseconds.toFixed(2)} ms)`);
-            if (bundle.statistics) {
+            if (bundle.statistics && fileVerbose) {
                 const s = bundle.statistics;
                 const t = s.optimization?.control_trees;
                 const log = message => console.info(`[jsonuic] ${name}: ${message}`);
-                if (!fileVerbose) {
-                    log(`${s.bindings} declared bindings, ${s.output_bytes} bytes, ${s.compile_ms.toFixed(2)} ms`);
-                } else {
-                    log(`${s.bindings} declared bindings (${s.binding_types.view ?? 0} view)`);
-                    log(`${s.controls} control bodies, ${s.definitions} definitions, ${s.template_specializations} template specializations`);
-                    log(`${s.output_bytes} bytes, ${s.compile_ms.toFixed(2)} ms`);
-                    if (t) {
-                        log(`${t.shared_bases} shared trees, ${t.factored_instances} factored instances, ${t.inlined_specializations} inlined specializations`);
-                        log(`Trees: ${t.saved_bytes} bytes saved (compact)`);
-                    }
-                    const p = s.optimization?.payload_transport;
-                    if (p) log(`Payloads: ${p.relayed_slots} slots, ${p.moved_decoders} moved decoders, ${p.removed_bindings} fewer bindings`);
-                    const d = s.optimization?.decoders;
-                    if (d) log(`Decoders: ${d.shared_expressions} shared expressions, ${d.saved_bytes} bytes saved`);
-                    const r = s.optimization?.relays;
-                    if (r) log(`Relays: ${r.removed_bindings} fewer bindings`);
-                    const placement = s.optimization?.placement;
-                    if (placement) log(`Placement: ${placement.moved_decoders} moved decoders, ${placement.fused_decoders} direct decodes`);
-                    const n = s.optimization?.names;
-                    if (n) log(`Names: ${n.renamed} compacted, ${n.saved_bytes} bytes saved`);
-                    const e = s.optimization?.expressions;
-                    if (e) log(`Expressions: ${e.simplified} simplified, ${e.saved_bytes} bytes saved`);
+                log(`${s.bindings} declared bindings (${s.binding_types.view ?? 0} view)`);
+                log(`${s.controls} control bodies, ${s.definitions} definitions, ${s.template_specializations} template specializations`);
+                log(`${s.output_bytes} bytes, ${s.compile_ms.toFixed(2)} ms`);
+                if (t) {
+                    log(`${t.shared_bases} shared trees, ${t.factored_instances} factored instances, ${t.inlined_specializations} inlined specializations`);
+                    log(`Trees: ${t.saved_bytes} bytes saved (compact)`);
                 }
+                const p = s.optimization?.payload_transport;
+                if (p) log(`Payloads: ${p.relayed_slots} slots, ${p.moved_decoders} moved decoders, ${p.removed_bindings} fewer bindings`);
+                const d = s.optimization?.decoders;
+                if (d) log(`Decoders: ${d.shared_expressions} shared expressions, ${d.saved_bytes} bytes saved`);
+                const r = s.optimization?.relays;
+                if (r) log(`Relays: ${r.removed_bindings} fewer bindings`);
+                const placement = s.optimization?.placement;
+                if (placement) log(`Placement: ${placement.moved_decoders} moved decoders, ${placement.fused_decoders} direct decodes`);
+                const n = s.optimization?.names;
+                if (n) log(`Names: ${n.renamed} compacted, ${n.saved_bytes} bytes saved`);
+                const e = s.optimization?.expressions;
+                if (e) log(`Expressions: ${e.simplified} simplified, ${e.saved_bytes} bytes saved`);
             }
         };
         const compile = file => {
             const name = path.relative(workspace, file).split(path.sep).join('/');
             const cached = cache.get(file);
             if (cached) {
-                ++cachedFiles;
-                console.info(`[jsonuic] ${name}: unchanged (cached)`);
+                if (verbose) console.info(`[jsonuic] cached ${path.basename(file)}`);
                 return cached;
             }
             const started = Date.now();
@@ -115,15 +110,13 @@ async function run() {
             if (result.error) throw result.error;
             if (result.status !== 0) throw new Error(result.stderr.trim() || `Compilation failed: ${file}`);
             const bundle = JSON.parse(result.stdout);
-            ++compiledFiles;
             cache.put(file, bundle, started);
+            if (verbose) console.info(`[jsonuic] compile ${path.basename(file)} (${Date.now() - started} ms)`);
             report(file, bundle);
             return bundle;
         };
         const objectBuild = require('./objects.cjs')({ project, workspace, compiler, shared, inputs, files, settings, cache, report });
         const bundles = objectBuild.bundles;
-        compiledFiles += objectBuild.compiled;
-        cachedFiles += objectBuild.cached;
         const dependencies = new Set(bundles.flatMap(bundle => bundle.dependencies).map(file => path.resolve(file)));
         const outputs = new Map();
         const registered = [];
@@ -195,7 +188,7 @@ async function run() {
         fs.cpSync(shared, sharedOutput, { recursive: true });
         if (definitions) write(defsPath, JSON.stringify(definitions, null, compact ? undefined : 4) + '\n');
         for (const file of inputs) fs.unlinkSync(file);
-        console.log(`${registered.length} UI document(s); ${compiledFiles} file(s) compiled, ${cachedFiles} cached; shared files staged in data/jsonuic/shared.`);
+        console.log(`[jsonuic] done: ${registered.length} UI (${(performance.now() - runStarted).toFixed(1)} ms)`);
     } finally {
         fs.rmSync(scratch, { recursive: true, force: true });
     }

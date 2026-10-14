@@ -7,7 +7,7 @@ import tempfile
 
 compiler = pathlib.Path(sys.argv[1]).resolve()
 version = subprocess.run([str(compiler), "--version"], check=True, capture_output=True, text=True)
-assert "0.1.0-alpha.41" in version.stdout and "language 8" in version.stdout
+assert "0.1.0-alpha.42" in version.stdout and "language 8" in version.stdout
 with tempfile.TemporaryDirectory(prefix="jsonuic-cli-") as directory:
     root = pathlib.Path(directory)
     shared = root / "shared"
@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory(prefix="jsonuic-cli-") as directory:
     plan = subprocess.run([str(compiler), str(source), "--shared", str(shared), "--plan"],
                           check=True, capture_output=True, text=True)
     bundle = json.loads(plan.stdout)
-    assert bundle["language_version"] == 5 and bundle["compiler_version"] == "0.1.0-alpha.41"
+    assert bundle["language_version"] == 5 and bundle["compiler_version"] == "0.1.0-alpha.42"
     assert json.loads(bundle["document"])["namespace"] == "test"
     for count in ("0", "1", "4"):
         threaded = subprocess.run([str(compiler), str(source), "--shared", str(shared),
@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory(prefix="jsonuic-cli-") as directory:
         'Share decoder subexpressions', 'Collapse payload relay hops', 'Place decoders near consumers',
         'Optimize control trees: anti-unification', 'Compact internal binding names', 'Finalize document and layout', 'Emit layouts']
     assert all(s['milliseconds'] >= 0 for s in bundle['stages'])
-    assert 'declared bindings' in plan.stderr and 'shared trees' not in plan.stderr
+    assert '[jsonuic] compile ' in plan.stderr and 'declared bindings' not in plan.stderr and 'shared trees' not in plan.stderr
     assert plan.stderr.count('[jsonuic]') == 1
     verbose = subprocess.run([str(compiler), str(source), "--shared", str(shared), "--plan", "--verbose"],
                              check=True, capture_output=True, text=True)

@@ -365,7 +365,7 @@ recreates technical bus items from application state.
 
 ### Released rgl filter
 
-Install with `rgl add github.com/raonygamer/jsonuic/jsonuic@v0.1.0-alpha.41`.
+Install with `rgl add github.com/raonygamer/jsonuic/jsonuic@v0.1.0-alpha.42`.
 Run this filter before script bundling. Node.js 18+ and an authenticated GitHub CLI (`gh auth login`) are required.
 The private repository must be accessible to that account. On Windows/Linux
 x64 the filter downloads the compiler from its pinned GitHub prerelease, verifies
@@ -664,7 +664,8 @@ for an unoptimized baseline. See [binding optimization](docs/LanguageGuide.md#ge
 Repeated control trees and template specializations share ordinary JSONUI
 inheritance bases, with native variables for differing indices, names and whole
 source expressions. Use `!compiler optimize trees disable;` for comparisons.
-The CLI/filter print one line per file with binding count, bytes and compilation time.
+The CLI prints short `compile`, `link`, `interface`, and `cached` lines.
+The filter adds stage timings and a total duration.
 Use CLI `--verbose` or filter `settings.verbose: true` for stages and detailed statistics.
 See [tree anti-unification and statistics](docs/LanguageGuide.md#control-tree-anti-unification).
 

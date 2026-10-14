@@ -81,11 +81,11 @@ with tempfile.TemporaryDirectory() as directory:
     for text, width in [('longer text', 28), ('x', 20), ('hello', 24)]:
         literal_source.write_text(literal_base.replace('hello', text).replace('[24,18]', f'[{width},18]'), encoding='utf-8')
         result = run('--compile', literal_source)
-        assert 'optimization reused' in result.stderr, result.stderr
+        assert '(incremental)' in result.stderr, result.stderr
         assert output(literal_object, True) == output(literal_source)
     literal_source.write_text(literal_base[:-1] + ',"extra":{"type":"panel"}}', encoding='utf-8')
     result = run('--compile', literal_source)
-    assert 'optimization reused' not in result.stderr
+    assert '(incremental)' not in result.stderr
     assert output(literal_object, True) == output(literal_source)
 
     # Multi-input compile and link, with mutual references and distinct namespaces.

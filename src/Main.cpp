@@ -1,6 +1,6 @@
-#include "jsonuic/Compiler.hpp"
 #include "CliProfiler.hpp"
 #include "ObjectCli.hpp"
+#include "jsonuic/Compiler.hpp"
 #include "jsonuic/ImportPaths.hpp"
 #include "jsonuic/PackFiles.hpp"
 #include <algorithm>
@@ -29,17 +29,19 @@ int main(int argc, char** argv) {
     try {
         if (argc > 1 && (std::string(argv[1]) == "--compile" || std::string(argv[1]) == "-c" ||
                          std::string(argv[1]) == "--link" || std::string(argv[1]) == "-l" ||
-                         std::string(argv[1]) == "--interface")) return objectCommand(argc, argv, profiler);
+                         std::string(argv[1]) == "--interface"))
+            return objectCommand(argc, argv, profiler);
         if (argc == 2 && std::string(argv[1]) == "--version") {
             std::cout << "jsonuic " << CompilerVersion << " (language " << LanguageVersion << ")\n";
             return 0;
         }
         if (argc < 2 || (argc == 2 && std::string(argv[1]) == "--help")) {
-            std::cerr << "jsonuic INPUT.jsonui [-o OUTPUT.json] [--layout FILE] [--metadata FILE] "
-                         "[--shared DIRECTORY] [--plan] [--compact] [--verbose] [--profiler] [--threads N]\n"
-                         "jsonuic --compile INPUT.jsonui... [--out-dir DIRECTORY | -o FILE.jxo]\n"
-                         "jsonuic --link INPUT.jxo... [--reference FILE.jxi] [--out-dir DIRECTORY | -o FILE.json]\n"
-                         "jsonuic --interface INPUT.json|UI_DIRECTORY... [-o FILE.jxi]\n";
+            std::cerr
+                << "jsonuic INPUT.jsonui [-o OUTPUT.json] [--layout FILE] [--metadata FILE] "
+                   "[--shared DIRECTORY] [--plan] [--compact] [--verbose] [--profiler] [--threads N]\n"
+                   "jsonuic --compile INPUT.jsonui... [--out-dir DIRECTORY | -o FILE.jxo]\n"
+                   "jsonuic --link INPUT.jxo... [--reference FILE.jxi] [--out-dir DIRECTORY | -o FILE.json]\n"
+                   "jsonuic --interface INPUT.json|UI_DIRECTORY... [-o FILE.jxi]\n";
             return argc < 2 ? 2 : 0;
         }
         fs::path input = fs::weakly_canonical(argv[1]), output, layout, metadata, shared;
@@ -163,9 +165,7 @@ int main(int argc, char** argv) {
         const auto report = [&] {
             const auto prefix = "[jsonuic] " + input.filename().string() + ": ";
             if (!verbose) {
-                std::cerr << prefix << statistics["bindings"] << " declared bindings, "
-                          << statistics["output_bytes"] << " bytes, " << std::fixed << std::setprecision(2)
-                          << elapsed << " ms\n";
+                std::cerr << "[jsonuic] compile " << input.filename().string() << '\n';
                 return;
             }
             std::cerr << prefix << statistics["bindings"] << " declared bindings ("
