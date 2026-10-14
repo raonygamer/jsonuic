@@ -1,0 +1,1016 @@
+{
+  "output": {
+    "namespace": "fixture",
+    "cell": {
+      "type": "image",
+      "size": [
+        18,
+        18
+      ],
+      "texture": "textures/ui/slot"
+    },
+    "screen": {
+      "type": "panel",
+      "anchor_from": "center",
+      "controls": [
+        {
+          "special~/name": {
+            "type": "label",
+            "text": "Unicode °C §bL / escaped \"quote\" \\ newline\n15"
+          }
+        },
+        {
+          "bound": {
+            "type": "panel",
+            "property_bag": {
+              "#enabled": 1
+            },
+            "bindings": [
+              {
+                "binding_type": "view",
+                "source_property_name": "(#enabled = 1)",
+                "target_property_name": "#visible"
+              }
+            ],
+            "controls": [
+              {
+                "image": {
+                  "type": "image",
+                  "texture": "textures/ui/test",
+                  "alpha": 0.5
+                }
+              }
+            ]
+          }
+        },
+        {
+          "scroll": {
+            "type": "scroll_view",
+            "size": [
+              "100% - 2px",
+              80
+            ],
+            "scrollbar_track_button": "track",
+            "scrollbar_touch_button": "touch",
+            "scrollbar_box": "thumb",
+            "scroll_view_port": "viewport",
+            "scroll_content": "content"
+          }
+        },
+        {
+          "grid": {
+            "type": "grid",
+            "grid_dimensions": [
+              3,
+              4
+            ],
+            "grid_item_template": "fixture.cell",
+            "collection_name": "container_items",
+            "size": [
+              "100%",
+              "100%c"
+            ]
+          }
+        },
+        {
+          "button@common.button": {
+            "type": "button",
+            "size": [
+              39,
+              24
+            ],
+            "button_mappings": [
+              {
+                "from_button_id": "button.menu_select",
+                "to_button_id": "button.fixture",
+                "mapping_type": "pressed"
+              }
+            ],
+            "controls": [
+              {
+                "text": {
+                  "type": "label",
+                  "text": "Click"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": {
+            "type": "label",
+            "text": "Fixture title 15",
+            "color": [
+              1.0,
+              0.5,
+              0.25
+            ],
+            "shadow": true
+          }
+        }
+      ]
+    },
+    "second": {
+      "type": "label",
+      "text": "Independent text"
+    },
+    "third": {
+      "type": "panel",
+      "size": [
+        16,
+        20
+      ]
+    }
+  },
+  "metadata": {
+    "schema_version": 1,
+    "language_version": 8,
+    "compiler_version": "<compiler>",
+    "dependencies": [
+      "<fixtures>/ui_15.jsonui"
+    ],
+    "symbols": [],
+    "references": [],
+    "mappings": [
+      {
+        "pointer": "/namespace",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 32,
+          "end": 41
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/cell/type",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 60,
+          "end": 67
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/cell/size/0",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 78,
+          "end": 80
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/cell/size/1",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 82,
+          "end": 84
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/cell/size",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 77,
+          "end": 85
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/cell/texture",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 98,
+          "end": 116
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/cell",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 51,
+          "end": 117
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/type",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 138,
+          "end": 145
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/anchor_from",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 162,
+          "end": 170
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/0/special~0~1name/type",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 212,
+          "end": 219
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/0/special~0~1name/text",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 229,
+          "end": 282
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/0/special~0~1name",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 203,
+          "end": 283
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/0",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 185,
+          "end": 284
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/1/bound/type",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 305,
+          "end": 312
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/1/bound/property_bag/#enabled",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 343,
+          "end": 344
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/1/bound/property_bag",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 330,
+          "end": 345
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/1/bound/bindings/0/binding_type",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 377,
+          "end": 383
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/1/bound/bindings/0/source_property_name",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 409,
+          "end": 425
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/1/bound/bindings/0/target_property_name",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 451,
+          "end": 461
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/1/bound/bindings/0",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 360,
+          "end": 462
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/1/bound/bindings",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 359,
+          "end": 463
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/1/bound/controls/0/image/type",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 497,
+          "end": 504
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/1/bound/controls/0/image/texture",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 517,
+          "end": 535
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/1/bound/controls/0/image/alpha",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 546,
+          "end": 549
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/1/bound/controls/0/image",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 488,
+          "end": 550
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/1/bound/controls/0",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 478,
+          "end": 551
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/1/bound/controls",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 477,
+          "end": 552
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/1/bound",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 296,
+          "end": 553
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/1",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 286,
+          "end": 554
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/2/scroll/type",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 576,
+          "end": 589
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/2/scroll/size/0",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 600,
+          "end": 612
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/2/scroll/size/1",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 614,
+          "end": 616
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/2/scroll/size",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 599,
+          "end": 617
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/2/scroll/scrollbar_track_button",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 645,
+          "end": 652
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/2/scroll/scrollbar_touch_button",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 680,
+          "end": 687
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/2/scroll/scrollbar_box",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 706,
+          "end": 713
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/2/scroll/scroll_view_port",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 735,
+          "end": 745
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/2/scroll/scroll_content",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 765,
+          "end": 774
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/2/scroll",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 567,
+          "end": 775
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/2",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 556,
+          "end": 776
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/3/grid/type",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 796,
+          "end": 802
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/3/grid/grid_dimensions/0",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 824,
+          "end": 825
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/3/grid/grid_dimensions/1",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 827,
+          "end": 828
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/3/grid/grid_dimensions",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 823,
+          "end": 829
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/3/grid/grid_item_template",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 853,
+          "end": 867
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/3/grid/collection_name",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 888,
+          "end": 905
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/3/grid/size/0",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 916,
+          "end": 922
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/3/grid/size/1",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 924,
+          "end": 931
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/3/grid/size",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 915,
+          "end": 932
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/3/grid",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 787,
+          "end": 933
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/3",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 778,
+          "end": 934
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/4/button@common.button/type",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 970,
+          "end": 978
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/4/button@common.button/size/0",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 989,
+          "end": 991
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/4/button@common.button/size/1",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 993,
+          "end": 995
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/4/button@common.button/size",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 988,
+          "end": 996
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/4/button@common.button/button_mappings/0/from_button_id",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 1037,
+          "end": 1057
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/4/button@common.button/button_mappings/0/to_button_id",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 1075,
+          "end": 1091
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/4/button@common.button/button_mappings/0/mapping_type",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 1109,
+          "end": 1118
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/4/button@common.button/button_mappings/0",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 1018,
+          "end": 1119
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/4/button@common.button/button_mappings",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 1017,
+          "end": 1120
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/4/button@common.button/controls/0/text/type",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 1153,
+          "end": 1160
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/4/button@common.button/controls/0/text/text",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 1170,
+          "end": 1177
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/4/button@common.button/controls/0/text",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 1144,
+          "end": 1178
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/4/button@common.button/controls/0",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 1135,
+          "end": 1179
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/4/button@common.button/controls",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 1134,
+          "end": 1180
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/4/button@common.button",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 961,
+          "end": 1181
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/4",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 936,
+          "end": 1182
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/5/label/type",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 1203,
+          "end": 1210
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/5/label/text",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 1220,
+          "end": 1238
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/5/label/color/0",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 1250,
+          "end": 1253
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/5/label/color/1",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 1255,
+          "end": 1258
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/5/label/color/2",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 1260,
+          "end": 1264
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/5/label/color",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 1249,
+          "end": 1265
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/5/label/shadow",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 1277,
+          "end": 1281
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/5/label",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 1194,
+          "end": 1282
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/5",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 1184,
+          "end": 1283
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 184,
+          "end": 1284
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 129,
+          "end": 1285
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/second/type",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 1306,
+          "end": 1313
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/second/text",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 1323,
+          "end": 1341
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/second",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 1297,
+          "end": 1342
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/third/type",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 1362,
+          "end": 1369
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/third/size/0",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 1380,
+          "end": 1382
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/third/size/1",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 1384,
+          "end": 1386
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/third/size",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 1379,
+          "end": 1387
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/third",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 1353,
+          "end": 1388
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "",
+        "source": {
+          "file": "<fixtures>/ui_15.jsonui",
+          "begin": 18,
+          "end": 1389
+        },
+        "instance": "",
+        "member": ""
+      }
+    ],
+    "artifacts": [],
+    "hints": []
+  },
+  "layout": {
+    "schema_version": 3,
+    "structures": {},
+    "instances": {},
+    "constants": {},
+    "layout_hash": "fnv1a64:1f0d54a369e17513"
+  }
+}

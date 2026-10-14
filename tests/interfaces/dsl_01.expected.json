@@ -1,0 +1,568 @@
+{
+  "output": {
+    "namespace": "fixture",
+    "screen": {
+      "controls": [
+        {
+          "data": {
+            "type": "collection_panel",
+            "collection_name": "container_items",
+            "size": [
+              0,
+              0
+            ],
+            "controls": [
+              {
+                "__jx_data_slot_0": {
+                  "type": "panel",
+                  "size": [
+                    0,
+                    0
+                  ],
+                  "collection_index": 0,
+                  "property_bag": {
+                    "#jx_color": -16777216,
+                    "#jx_item": -1,
+                    "#jx_count_text": "",
+                    "#jx_total": 0.0,
+                    "#jx_current": 0.0,
+                    "#jx_int_min": -2147483648
+                  },
+                  "bindings": [
+                    {
+                      "binding_type": "collection_details",
+                      "binding_collection_name": "container_items"
+                    },
+                    {
+                      "binding_type": "collection",
+                      "binding_collection_name": "container_items",
+                      "binding_name": "#item_custom_color",
+                      "binding_name_override": "#jx_color",
+                      "binding_condition": "always"
+                    },
+                    {
+                      "binding_type": "collection",
+                      "binding_collection_name": "container_items",
+                      "binding_name": "#item_id_aux",
+                      "binding_name_override": "#jx_item",
+                      "binding_condition": "always"
+                    },
+                    {
+                      "binding_type": "collection",
+                      "binding_collection_name": "container_items",
+                      "binding_name": "#inventory_stack_count",
+                      "binding_name_override": "#jx_count_text",
+                      "binding_condition": "always"
+                    },
+                    {
+                      "binding_type": "collection",
+                      "binding_collection_name": "container_items",
+                      "binding_name": "#item_durability_total_amount",
+                      "binding_name_override": "#jx_total",
+                      "binding_condition": "always"
+                    },
+                    {
+                      "binding_type": "collection",
+                      "binding_collection_name": "container_items",
+                      "binding_name": "#item_durability_current_amount",
+                      "binding_name_override": "#jx_current",
+                      "binding_condition": "always"
+                    },
+                    {
+                      "binding_type": "view",
+                      "source_property_name": "((1 - (#jx_item = -1) * 1) * ((('' + #jx_color) * 1 + 16777216) * (#jx_color < 0) + (1 - (#jx_color < 0) * 1) * 16777215 + ((#jx_count_text - '') * 1 + (#jx_count_text = '') * 1 - 1) * 16777216 + (#jx_total - #jx_current > 0) * 1073741824 - (#jx_total - #jx_current > 1) * 1073741824 + (#jx_total - #jx_current > 2) * 1073741824 + (#jx_total - #jx_current > 1) * #jx_int_min) + 0)",
+                      "target_property_name": "#jx_payload"
+                    },
+                    {
+                      "binding_type": "view",
+                      "source_property_name": "(#jx_payload - #jx_payload / 16 * 16 + (#jx_payload - #jx_payload / 16 * 16 < 0) * 16 + 0)",
+                      "target_property_name": "#Value"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "type": "panel",
+      "alpha": "#alpha",
+      "size": [
+        3,
+        24
+      ],
+      "bindings": [
+        {
+          "binding_type": "view",
+          "source_control_name": "__jx_data_slot_0",
+          "source_property_name": "(#Value * $jx_fused_literal_0 / 16)",
+          "target_property_name": "#alpha"
+        }
+      ],
+      "property_bag": {},
+      "$jx_fused_literal_0": 1.0
+    },
+    "second": {
+      "type": "label",
+      "text": "Independent text"
+    }
+  },
+  "metadata": {
+    "schema_version": 1,
+    "language_version": 8,
+    "compiler_version": "<compiler>",
+    "dependencies": [
+      "<fixtures>/dsl_01.jsonui",
+      "<fixtures>/shared.jsonui"
+    ],
+    "symbols": [
+      {
+        "name": "PAD",
+        "kind": "constant",
+        "detail": "3",
+        "source": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 32,
+          "end": 35
+        }
+      },
+      {
+        "name": "Radix",
+        "kind": "builtin type",
+        "detail": "Storage type",
+        "source": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 73,
+          "end": 78
+        }
+      },
+      {
+        "name": "Data.Value",
+        "kind": "field",
+        "detail": "Radix<16>; values 0..15; collection container_items; scope collection; condition always; slot offset 0; multiplier 1",
+        "source": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 66,
+          "end": 71
+        }
+      },
+      {
+        "name": "ItemSlot",
+        "kind": "builtin type",
+        "detail": "Storage type",
+        "source": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 91,
+          "end": 99
+        }
+      },
+      {
+        "name": "Data.Click",
+        "kind": "field",
+        "detail": "ItemSlot; collection container_items; scope collection; condition always; slot offset 1; multiplier 0",
+        "source": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 84,
+          "end": 89
+        }
+      },
+      {
+        "name": "Data",
+        "kind": "structure",
+        "detail": "2 slots",
+        "source": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 59,
+          "end": 63
+        }
+      },
+      {
+        "name": "data",
+        "kind": "instance",
+        "detail": "Data; start index 0",
+        "source": {
+          "file": "<fixtures>/dsl_01.jsonui",
+          "begin": 120,
+          "end": 124
+        }
+      }
+    ],
+    "references": [
+      {
+        "source": {
+          "file": "<fixtures>/dsl_01.jsonui",
+          "begin": 28,
+          "end": 32
+        },
+        "definition": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 59,
+          "end": 63
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_01.jsonui",
+          "begin": 34,
+          "end": 37
+        },
+        "definition": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 32,
+          "end": 35
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_01.jsonui",
+          "begin": 193,
+          "end": 196
+        },
+        "definition": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 32,
+          "end": 35
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_01.jsonui",
+          "begin": 120,
+          "end": 124
+        },
+        "definition": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 59,
+          "end": 63
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_01.jsonui",
+          "begin": 166,
+          "end": 171
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_01.jsonui",
+          "begin": 120,
+          "end": 124
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_01.jsonui",
+          "begin": 267,
+          "end": 271
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_01.jsonui",
+          "begin": 120,
+          "end": 124
+        }
+      }
+    ],
+    "mappings": [
+      {
+        "pointer": "",
+        "source": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 103,
+          "end": 105
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/namespace",
+        "source": {
+          "file": "<fixtures>/dsl_01.jsonui",
+          "begin": 75,
+          "end": 84
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/0",
+        "source": {
+          "file": "<fixtures>/dsl_01.jsonui",
+          "begin": 107,
+          "end": 124
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls",
+        "source": {
+          "file": "<fixtures>/dsl_01.jsonui",
+          "begin": 106,
+          "end": 126
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/type",
+        "source": {
+          "file": "<fixtures>/dsl_01.jsonui",
+          "begin": 134,
+          "end": 141
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/alpha",
+        "source": {
+          "file": "<fixtures>/dsl_01.jsonui",
+          "begin": 150,
+          "end": 184
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/size/0",
+        "source": {
+          "file": "<fixtures>/dsl_01.jsonui",
+          "begin": 193,
+          "end": 196
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/size/1",
+        "source": {
+          "file": "<fixtures>/dsl_01.jsonui",
+          "begin": 197,
+          "end": 199
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/size",
+        "source": {
+          "file": "<fixtures>/dsl_01.jsonui",
+          "begin": 192,
+          "end": 200
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen",
+        "source": {
+          "file": "<fixtures>/dsl_01.jsonui",
+          "begin": 94,
+          "end": 201
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/second/type",
+        "source": {
+          "file": "<fixtures>/dsl_01.jsonui",
+          "begin": 219,
+          "end": 226
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/second/text",
+        "source": {
+          "file": "<fixtures>/dsl_01.jsonui",
+          "begin": 234,
+          "end": 252
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/second",
+        "source": {
+          "file": "<fixtures>/dsl_01.jsonui",
+          "begin": 211,
+          "end": 253
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "",
+        "source": {
+          "file": "<fixtures>/dsl_01.jsonui",
+          "begin": 62,
+          "end": 254
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/0/data/controls/0/__jx_data_slot_0/bindings/7",
+        "source": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 66,
+          "end": 71
+        },
+        "instance": "data",
+        "member": "Value"
+      },
+      {
+        "pointer": "/screen/controls/0/data",
+        "source": {
+          "file": "<fixtures>/dsl_01.jsonui",
+          "begin": 120,
+          "end": 124
+        },
+        "instance": "data",
+        "member": ""
+      }
+    ],
+    "artifacts": [
+      {
+        "path": "@shared/fixture.layout.json",
+        "content": {
+          "schema_version": 3,
+          "constants": {
+            "PAD": 3
+          },
+          "structures": {
+            "Data": {
+              "slot_count": 2,
+              "packing": "sequential",
+              "fields": {
+                "Value": {
+                  "kind": "radix",
+                  "slot_offset": 0,
+                  "min": 0,
+                  "max": 15,
+                  "radix": 16,
+                  "multiplier": 1,
+                  "collection_name": "container_items",
+                  "scope": "collection",
+                  "condition": "always"
+                },
+                "Click": {
+                  "kind": "ItemSlot",
+                  "slot_offset": 1,
+                  "min": 0,
+                  "max": 0,
+                  "radix": 1,
+                  "multiplier": 0,
+                  "collection_name": "container_items",
+                  "scope": "collection",
+                  "condition": "always"
+                }
+              }
+            }
+          },
+          "instances": {
+            "screen/data": {
+              "structure": "Data",
+              "start_index": 0,
+              "fields": {
+                "Value": {
+                  "kind": "radix",
+                  "collection_name": "container_items",
+                  "index": 0,
+                  "slot_offset": 0,
+                  "scope": "collection",
+                  "condition": "always",
+                  "min": 0,
+                  "max": 15,
+                  "radix": 16,
+                  "multiplier": 1
+                },
+                "Click": {
+                  "kind": "ItemSlot",
+                  "collection_name": "container_items",
+                  "index": 1,
+                  "slot_offset": 1,
+                  "scope": "collection",
+                  "condition": "always"
+                }
+              }
+            }
+          },
+          "layout_hash": "fnv1a64:20e75eeb37aa6a41"
+        },
+        "source": {
+          "file": "<fixtures>/dsl_01.jsonui",
+          "begin": 255,
+          "end": 306
+        }
+      }
+    ],
+    "hints": []
+  },
+  "layout": {
+    "schema_version": 3,
+    "structures": {
+      "Data": {
+        "slot_count": 2,
+        "packing": "sequential",
+        "fields": {
+          "Value": {
+            "kind": "radix",
+            "slot_offset": 0,
+            "min": 0,
+            "max": 15,
+            "radix": 16,
+            "multiplier": 1,
+            "collection_name": "container_items",
+            "scope": "collection",
+            "condition": "always"
+          },
+          "Click": {
+            "kind": "ItemSlot",
+            "slot_offset": 1,
+            "min": 0,
+            "max": 0,
+            "radix": 1,
+            "multiplier": 0,
+            "collection_name": "container_items",
+            "scope": "collection",
+            "condition": "always"
+          }
+        }
+      }
+    },
+    "instances": {
+      "screen/data": {
+        "structure": "Data",
+        "start_index": 0,
+        "fields": {
+          "Value": {
+            "kind": "radix",
+            "collection_name": "container_items",
+            "index": 0,
+            "slot_offset": 0,
+            "scope": "collection",
+            "condition": "always",
+            "min": 0,
+            "max": 15,
+            "radix": 16,
+            "multiplier": 1
+          },
+          "Click": {
+            "kind": "ItemSlot",
+            "collection_name": "container_items",
+            "index": 1,
+            "slot_offset": 1,
+            "scope": "collection",
+            "condition": "always"
+          }
+        }
+      }
+    },
+    "constants": {
+      "PAD": 3
+    },
+    "layout_hash": "fnv1a64:f24d8b75fe067151"
+  }
+}

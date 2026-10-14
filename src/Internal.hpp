@@ -121,6 +121,13 @@ struct Context {
     std::map<std::string, Module> modules;
     std::set<std::string> loading;
     std::map<std::string, SourceSpan> instanceSources;
+    bool incremental = false;
+    Json previousPieces = Json::object(), parsedPieces = Json::object();
+    Json previousEnvironments = Json::object(), parsedEnvironments = Json::object();
+    std::map<std::string, std::string> previousSources;
+    std::map<std::string, std::string> sources;
+    Json importEdges = Json::array();
+    size_t reusedPieces = 0, rebuiltPieces = 0;
     Module load(const std::string& file, const std::string& text);
 };
 std::string pointerKey(std::string s);

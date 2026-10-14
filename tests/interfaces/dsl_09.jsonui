@@ -1,0 +1,2 @@
+!language latest; !import { Data, PAD } from "shared.jsonui";
+{"namespace":"fixture", !template<Integer I> "cell":{"type":"panel","$index":I,"controls":[{"label":{"type":"label","text":I}}]}, "screen":{"controls":[!for i in range(8) {"cell_<i>@cell<i>":{}}]}, "second":{"type":"label","text":"Independent text"}}

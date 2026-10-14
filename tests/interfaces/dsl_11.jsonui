@@ -1,0 +1,2 @@
+!language latest; !import { Data, PAD } from "shared.jsonui";
+{"namespace":"fixture","screen":{"controls":[!packgroup Bus [!use in range(8) Data as Records[]]; !for i in range(8) {"label_<i>":{"type":"label","text":!ref(Records[i].Value)}}]},"second":{"type":"label","text":"Independent text"}}

@@ -7,7 +7,7 @@
 namespace jsonuic {
 using Json = nlohmann::ordered_json;
 inline constexpr int LanguageVersion = 8;
-inline constexpr const char* CompilerVersion = "0.1.0-alpha.40";
+inline constexpr const char* CompilerVersion = "0.1.0-alpha.41";
 struct SourceSpan {
     std::string file;
     size_t begin = 0, end = 0; // UTF-8 byte offsets; end is exclusive.
@@ -65,10 +65,17 @@ struct Options {
     // 0 selects up to four hardware threads; 1 disables worker threads.
     unsigned workerCount = 0;
 };
+struct ObjectFile;
+struct ObjectBuild;
 class Compiler {
 public:
     explicit Compiler(Options options = {});
     Result compileText(const std::string& sourceId, const std::string& text) const;
+    ObjectBuild compileObject(const std::string& sourceId, const std::string& text,
+                              const ObjectFile* previous = nullptr) const;
+    std::vector<Result> linkObjects(const std::vector<ObjectFile>& objects,
+                                    const std::vector<Json>& interfaces = {}) const;
+    Result linkObject(const ObjectFile& object, const std::vector<Json>& interfaces = {}) const;
 
 private:
     Options mOptions;

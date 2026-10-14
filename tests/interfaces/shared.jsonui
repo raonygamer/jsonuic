@@ -1,0 +1,1 @@
+!language latest; !export const PAD = 3; !export structure Data { Value: Radix<16>; Click: ItemSlot; } {}

@@ -1,0 +1,1629 @@
+{
+  "output": {
+    "namespace": "fixture",
+    "screen": {
+      "controls": [
+        {
+          "Bus": {
+            "type": "collection_panel",
+            "collection_name": "container_items",
+            "size": [
+              0,
+              0
+            ],
+            "controls": [
+              {
+                "__jx_Bus_slot_0": {
+                  "type": "panel",
+                  "size": [
+                    0,
+                    0
+                  ],
+                  "collection_index": 0,
+                  "property_bag": {
+                    "#jx_color": -16777216,
+                    "#jx_item": -1,
+                    "#jx_count_text": "",
+                    "#jx_total": 0.0,
+                    "#jx_current": 0.0,
+                    "#jx_int_min": -2147483648
+                  },
+                  "bindings": [
+                    {
+                      "binding_type": "collection_details",
+                      "binding_collection_name": "container_items"
+                    },
+                    {
+                      "binding_type": "collection",
+                      "binding_collection_name": "container_items",
+                      "binding_name": "#item_custom_color",
+                      "binding_name_override": "#jx_color",
+                      "binding_condition": "always"
+                    },
+                    {
+                      "binding_type": "collection",
+                      "binding_collection_name": "container_items",
+                      "binding_name": "#item_id_aux",
+                      "binding_name_override": "#jx_item",
+                      "binding_condition": "always"
+                    },
+                    {
+                      "binding_type": "collection",
+                      "binding_collection_name": "container_items",
+                      "binding_name": "#inventory_stack_count",
+                      "binding_name_override": "#jx_count_text",
+                      "binding_condition": "always"
+                    },
+                    {
+                      "binding_type": "collection",
+                      "binding_collection_name": "container_items",
+                      "binding_name": "#item_durability_total_amount",
+                      "binding_name_override": "#jx_total",
+                      "binding_condition": "always"
+                    },
+                    {
+                      "binding_type": "collection",
+                      "binding_collection_name": "container_items",
+                      "binding_name": "#item_durability_current_amount",
+                      "binding_name_override": "#jx_current",
+                      "binding_condition": "always"
+                    },
+                    {
+                      "binding_type": "view",
+                      "source_property_name": "((1 - (#jx_item = -1) * 1) * ((('' + #jx_color) * 1 + 16777216) * (#jx_color < 0) + (1 - (#jx_color < 0) * 1) * 16777215 + ((#jx_count_text - '') * 1 + (#jx_count_text = '') * 1 - 1) * 16777216 + (#jx_total - #jx_current > 0) * 1073741824 - (#jx_total - #jx_current > 1) * 1073741824 + (#jx_total - #jx_current > 2) * 1073741824 + (#jx_total - #jx_current > 1) * #jx_int_min) + 0)",
+                      "target_property_name": "#jx_payload"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label_0": {
+            "type": "label",
+            "text": "#text",
+            "bindings": [
+              {
+                "binding_type": "view",
+                "source_property_name": "#j0",
+                "target_property_name": "#text",
+                "source_control_name": "screen",
+                "resolve_ancestor_scope": true
+              }
+            ]
+          }
+        },
+        {
+          "label_1": {
+            "type": "label",
+            "text": "#text",
+            "bindings": [
+              {
+                "binding_type": "view",
+                "source_property_name": "#j1",
+                "target_property_name": "#text",
+                "source_control_name": "screen",
+                "resolve_ancestor_scope": true
+              }
+            ]
+          }
+        },
+        {
+          "label_2": {
+            "type": "label",
+            "text": "#text",
+            "bindings": [
+              {
+                "binding_type": "view",
+                "source_property_name": "#j2",
+                "target_property_name": "#text",
+                "source_control_name": "screen",
+                "resolve_ancestor_scope": true
+              }
+            ]
+          }
+        },
+        {
+          "label_3": {
+            "type": "label",
+            "text": "#text",
+            "bindings": [
+              {
+                "binding_type": "view",
+                "source_property_name": "#j3",
+                "target_property_name": "#text",
+                "source_control_name": "screen",
+                "resolve_ancestor_scope": true
+              }
+            ]
+          }
+        },
+        {
+          "label_4": {
+            "type": "label",
+            "text": "#text",
+            "bindings": [
+              {
+                "binding_type": "view",
+                "source_property_name": "#j4",
+                "target_property_name": "#text",
+                "source_control_name": "screen",
+                "resolve_ancestor_scope": true
+              }
+            ]
+          }
+        },
+        {
+          "label_5": {
+            "type": "label",
+            "text": "#text",
+            "bindings": [
+              {
+                "binding_type": "view",
+                "source_property_name": "#j5",
+                "target_property_name": "#text",
+                "source_control_name": "screen",
+                "resolve_ancestor_scope": true
+              }
+            ]
+          }
+        },
+        {
+          "label_6": {
+            "type": "label",
+            "text": "#text",
+            "bindings": [
+              {
+                "binding_type": "view",
+                "source_property_name": "#j6",
+                "target_property_name": "#text",
+                "source_control_name": "screen",
+                "resolve_ancestor_scope": true
+              }
+            ]
+          }
+        },
+        {
+          "label_7": {
+            "type": "label",
+            "text": "#text",
+            "bindings": [
+              {
+                "binding_type": "view",
+                "source_property_name": "#j7",
+                "target_property_name": "#text",
+                "source_control_name": "screen",
+                "resolve_ancestor_scope": true
+              }
+            ]
+          }
+        }
+      ],
+      "bindings": [
+        {
+          "binding_type": "view",
+          "source_control_name": "__jx_Bus_slot_0",
+          "source_property_name": "#jx_payload",
+          "target_property_name": "#j8"
+        },
+        {
+          "binding_type": "view",
+          "source_property_name": "(#j8 - #j8 / 16 * 16 + (#j8 - #j8 / 16 * 16 < 0) * 16 + 0)",
+          "target_property_name": "#j0"
+        },
+        {
+          "binding_type": "view",
+          "source_property_name": "(#j8 / 16 - #j8 / 16 / 16 * 16 - (#j8 < 0) * (#j8 - #j8 / 16 * 16 + 0 < 0) + (#j8 / 16 - #j8 / 16 / 16 * 16 - (#j8 < 0) * (#j8 - #j8 / 16 * 16 + 0 < 0) < 0) * 16 + 0)",
+          "target_property_name": "#j1"
+        },
+        {
+          "binding_type": "view",
+          "source_property_name": "(#j8 / 256 - #j8 / 256 / 16 * 16 - (#j8 < 0) * (#j8 - #j8 / 256 * 256 + 0 < 0) + (#j8 / 256 - #j8 / 256 / 16 * 16 - (#j8 < 0) * (#j8 - #j8 / 256 * 256 + 0 < 0) < 0) * 16 + 0)",
+          "target_property_name": "#j2"
+        },
+        {
+          "binding_type": "view",
+          "source_property_name": "(#j8 / 4096 - #j8 / 4096 / 16 * 16 - (#j8 < 0) * (#j8 - #j8 / 4096 * 4096 + 0 < 0) + (#j8 / 4096 - #j8 / 4096 / 16 * 16 - (#j8 < 0) * (#j8 - #j8 / 4096 * 4096 + 0 < 0) < 0) * 16 + 0)",
+          "target_property_name": "#j3"
+        },
+        {
+          "binding_type": "view",
+          "source_property_name": "(#j8 / 65536 - #j8 / 65536 / 16 * 16 - (#j8 < 0) * (#j8 - #j8 / 65536 * 65536 + 0 < 0) + (#j8 / 65536 - #j8 / 65536 / 16 * 16 - (#j8 < 0) * (#j8 - #j8 / 65536 * 65536 + 0 < 0) < 0) * 16 + 0)",
+          "target_property_name": "#j4"
+        },
+        {
+          "binding_type": "view",
+          "source_property_name": "(#j8 / 1048576 - #j8 / 1048576 / 16 * 16 - (#j8 < 0) * (#j8 - #j8 / 1048576 * 1048576 + 0 < 0) + (#j8 / 1048576 - #j8 / 1048576 / 16 * 16 - (#j8 < 0) * (#j8 - #j8 / 1048576 * 1048576 + 0 < 0) < 0) * 16 + 0)",
+          "target_property_name": "#j5"
+        },
+        {
+          "binding_type": "view",
+          "source_property_name": "(#j8 / 16777216 - #j8 / 16777216 / 16 * 16 - (#j8 < 0) * (#j8 - #j8 / 16777216 * 16777216 + 0 < 0) + (#j8 / 16777216 - #j8 / 16777216 / 16 * 16 - (#j8 < 0) * (#j8 - #j8 / 16777216 * 16777216 + 0 < 0) < 0) * 16 + 0)",
+          "target_property_name": "#j6"
+        },
+        {
+          "binding_type": "view",
+          "source_property_name": "(#j8 / 268435456 - #j8 / 268435456 / 16 * 16 - (#j8 < 0) * (#j8 - #j8 / 268435456 * 268435456 + 0 < 0) + (#j8 / 268435456 - #j8 / 268435456 / 16 * 16 - (#j8 < 0) * (#j8 - #j8 / 268435456 * 268435456 + 0 < 0) < 0) * 16 + 0)",
+          "target_property_name": "#j7"
+        }
+      ],
+      "property_bag": {
+        "#j0": 0,
+        "#j1": 0,
+        "#j2": 0,
+        "#j3": 0,
+        "#j4": 0,
+        "#j5": 0,
+        "#j6": 0,
+        "#j7": 0,
+        "#j8": 0
+      }
+    },
+    "second": {
+      "type": "label",
+      "text": "Independent text"
+    }
+  },
+  "metadata": {
+    "schema_version": 1,
+    "language_version": 8,
+    "compiler_version": "<compiler>",
+    "dependencies": [
+      "<fixtures>/dsl_02.jsonui",
+      "<fixtures>/shared.jsonui"
+    ],
+    "symbols": [
+      {
+        "name": "PAD",
+        "kind": "constant",
+        "detail": "3",
+        "source": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 32,
+          "end": 35
+        }
+      },
+      {
+        "name": "Radix",
+        "kind": "builtin type",
+        "detail": "Storage type",
+        "source": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 73,
+          "end": 78
+        }
+      },
+      {
+        "name": "Data.Value",
+        "kind": "field",
+        "detail": "Radix<16>; values 0..15; collection container_items; scope collection; condition always; slot offset 0; multiplier 1",
+        "source": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 66,
+          "end": 71
+        }
+      },
+      {
+        "name": "ItemSlot",
+        "kind": "builtin type",
+        "detail": "Storage type",
+        "source": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 91,
+          "end": 99
+        }
+      },
+      {
+        "name": "Data.Click",
+        "kind": "field",
+        "detail": "ItemSlot; collection container_items; scope collection; condition always; slot offset 1; multiplier 0",
+        "source": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 84,
+          "end": 89
+        }
+      },
+      {
+        "name": "Data",
+        "kind": "structure",
+        "detail": "2 slots",
+        "source": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 59,
+          "end": 63
+        }
+      },
+      {
+        "name": "Records",
+        "kind": "instance array",
+        "detail": "Data",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 148,
+          "end": 155
+        }
+      },
+      {
+        "name": "Records_0",
+        "kind": "instance",
+        "detail": "Data; pack group Bus",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 123,
+          "end": 157
+        }
+      },
+      {
+        "name": "Records_1",
+        "kind": "instance",
+        "detail": "Data; pack group Bus",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 123,
+          "end": 157
+        }
+      },
+      {
+        "name": "Records_2",
+        "kind": "instance",
+        "detail": "Data; pack group Bus",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 123,
+          "end": 157
+        }
+      },
+      {
+        "name": "Records_3",
+        "kind": "instance",
+        "detail": "Data; pack group Bus",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 123,
+          "end": 157
+        }
+      },
+      {
+        "name": "Records_4",
+        "kind": "instance",
+        "detail": "Data; pack group Bus",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 123,
+          "end": 157
+        }
+      },
+      {
+        "name": "Records_5",
+        "kind": "instance",
+        "detail": "Data; pack group Bus",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 123,
+          "end": 157
+        }
+      },
+      {
+        "name": "Records_6",
+        "kind": "instance",
+        "detail": "Data; pack group Bus",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 123,
+          "end": 157
+        }
+      },
+      {
+        "name": "Records_7",
+        "kind": "instance",
+        "detail": "Data; pack group Bus",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 123,
+          "end": 157
+        }
+      },
+      {
+        "name": "Bus",
+        "kind": "packgroup",
+        "detail": "9 slots; opportunistic packing",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 118,
+          "end": 121
+        }
+      }
+    ],
+    "references": [
+      {
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 28,
+          "end": 32
+        },
+        "definition": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 59,
+          "end": 63
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 34,
+          "end": 37
+        },
+        "definition": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 32,
+          "end": 35
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 220,
+          "end": 227
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 148,
+          "end": 155
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 220,
+          "end": 227
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 148,
+          "end": 155
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 220,
+          "end": 227
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 148,
+          "end": 155
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 220,
+          "end": 227
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 148,
+          "end": 155
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 220,
+          "end": 227
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 148,
+          "end": 155
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 220,
+          "end": 227
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 148,
+          "end": 155
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 220,
+          "end": 227
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 148,
+          "end": 155
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 220,
+          "end": 227
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 148,
+          "end": 155
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 123,
+          "end": 157
+        },
+        "definition": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 59,
+          "end": 63
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 123,
+          "end": 157
+        },
+        "definition": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 59,
+          "end": 63
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 123,
+          "end": 157
+        },
+        "definition": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 59,
+          "end": 63
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 123,
+          "end": 157
+        },
+        "definition": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 59,
+          "end": 63
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 123,
+          "end": 157
+        },
+        "definition": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 59,
+          "end": 63
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 123,
+          "end": 157
+        },
+        "definition": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 59,
+          "end": 63
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 123,
+          "end": 157
+        },
+        "definition": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 59,
+          "end": 63
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 123,
+          "end": 157
+        },
+        "definition": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 59,
+          "end": 63
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 231,
+          "end": 236
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 123,
+          "end": 157
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 231,
+          "end": 236
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 123,
+          "end": 157
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 231,
+          "end": 236
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 123,
+          "end": 157
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 231,
+          "end": 236
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 123,
+          "end": 157
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 231,
+          "end": 236
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 123,
+          "end": 157
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 231,
+          "end": 236
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 123,
+          "end": 157
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 231,
+          "end": 236
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 123,
+          "end": 157
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 231,
+          "end": 236
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 123,
+          "end": 157
+        }
+      }
+    ],
+    "mappings": [
+      {
+        "pointer": "",
+        "source": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 103,
+          "end": 105
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/namespace",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 75,
+          "end": 84
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/0/members/0",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 123,
+          "end": 157
+        },
+        "instance": "Records_0",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/0/members/1",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 123,
+          "end": 157
+        },
+        "instance": "Records_1",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/0/members/2",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 123,
+          "end": 157
+        },
+        "instance": "Records_2",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/0/members/3",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 123,
+          "end": 157
+        },
+        "instance": "Records_3",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/0/members/4",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 123,
+          "end": 157
+        },
+        "instance": "Records_4",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/0/members/5",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 123,
+          "end": 157
+        },
+        "instance": "Records_5",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/0/members/6",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 123,
+          "end": 157
+        },
+        "instance": "Records_6",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/0/members/7",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 123,
+          "end": 157
+        },
+        "instance": "Records_7",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/0/members",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 122,
+          "end": 158
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/0",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 107,
+          "end": 158
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/1/label_0/type",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 200,
+          "end": 207
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/1/label_0/text",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 215,
+          "end": 237
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/1/label_0",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 192,
+          "end": 238
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/1",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 179,
+          "end": 239
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/2/label_1/type",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 200,
+          "end": 207
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/2/label_1/text",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 215,
+          "end": 237
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/2/label_1",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 192,
+          "end": 238
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/2",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 179,
+          "end": 239
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/3/label_2/type",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 200,
+          "end": 207
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/3/label_2/text",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 215,
+          "end": 237
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/3/label_2",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 192,
+          "end": 238
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/3",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 179,
+          "end": 239
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/4/label_3/type",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 200,
+          "end": 207
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/4/label_3/text",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 215,
+          "end": 237
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/4/label_3",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 192,
+          "end": 238
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/4",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 179,
+          "end": 239
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/5/label_4/type",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 200,
+          "end": 207
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/5/label_4/text",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 215,
+          "end": 237
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/5/label_4",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 192,
+          "end": 238
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/5",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 179,
+          "end": 239
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/6/label_5/type",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 200,
+          "end": 207
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/6/label_5/text",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 215,
+          "end": 237
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/6/label_5",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 192,
+          "end": 238
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/6",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 179,
+          "end": 239
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/7/label_6/type",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 200,
+          "end": 207
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/7/label_6/text",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 215,
+          "end": 237
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/7/label_6",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 192,
+          "end": 238
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/7",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 179,
+          "end": 239
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/8/label_7/type",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 200,
+          "end": 207
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/8/label_7/text",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 215,
+          "end": 237
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/8/label_7",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 192,
+          "end": 238
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/8",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 179,
+          "end": 239
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 106,
+          "end": 240
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 94,
+          "end": 241
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/second/type",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 259,
+          "end": 266
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/second/text",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 274,
+          "end": 292
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/second",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 251,
+          "end": 293
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 62,
+          "end": 294
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/bindings/1",
+        "source": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 66,
+          "end": 71
+        },
+        "instance": "Bus",
+        "member": "Records_0__Value"
+      },
+      {
+        "pointer": "/screen/bindings/2",
+        "source": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 66,
+          "end": 71
+        },
+        "instance": "Bus",
+        "member": "Records_1__Value"
+      },
+      {
+        "pointer": "/screen/bindings/3",
+        "source": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 66,
+          "end": 71
+        },
+        "instance": "Bus",
+        "member": "Records_2__Value"
+      },
+      {
+        "pointer": "/screen/bindings/4",
+        "source": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 66,
+          "end": 71
+        },
+        "instance": "Bus",
+        "member": "Records_3__Value"
+      },
+      {
+        "pointer": "/screen/bindings/5",
+        "source": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 66,
+          "end": 71
+        },
+        "instance": "Bus",
+        "member": "Records_4__Value"
+      },
+      {
+        "pointer": "/screen/bindings/6",
+        "source": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 66,
+          "end": 71
+        },
+        "instance": "Bus",
+        "member": "Records_5__Value"
+      },
+      {
+        "pointer": "/screen/bindings/7",
+        "source": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 66,
+          "end": 71
+        },
+        "instance": "Bus",
+        "member": "Records_6__Value"
+      },
+      {
+        "pointer": "/screen/bindings/8",
+        "source": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 66,
+          "end": 71
+        },
+        "instance": "Bus",
+        "member": "Records_7__Value"
+      },
+      {
+        "pointer": "/screen/controls/0/Bus",
+        "source": {
+          "file": "<fixtures>/dsl_02.jsonui",
+          "begin": 118,
+          "end": 121
+        },
+        "instance": "Bus",
+        "member": ""
+      }
+    ],
+    "artifacts": [],
+    "hints": []
+  },
+  "layout": {
+    "schema_version": 3,
+    "structures": {
+      "Data": {
+        "slot_count": 2,
+        "packing": "sequential",
+        "fields": {
+          "Value": {
+            "kind": "radix",
+            "slot_offset": 0,
+            "min": 0,
+            "max": 15,
+            "radix": 16,
+            "multiplier": 1,
+            "collection_name": "container_items",
+            "scope": "collection",
+            "condition": "always"
+          },
+          "Click": {
+            "kind": "ItemSlot",
+            "slot_offset": 1,
+            "min": 0,
+            "max": 0,
+            "radix": 1,
+            "multiplier": 0,
+            "collection_name": "container_items",
+            "scope": "collection",
+            "condition": "always"
+          }
+        }
+      }
+    },
+    "instances": {
+      "screen/Bus/Records_0": {
+        "structure": "Data",
+        "start_index": 0,
+        "pack_group": "screen/Bus",
+        "ordinal": 0,
+        "fields": {
+          "Value": {
+            "kind": "radix",
+            "collection_name": "container_items",
+            "index": 0,
+            "slot_offset": 0,
+            "scope": "collection",
+            "condition": "always",
+            "min": 0,
+            "max": 15,
+            "radix": 16,
+            "multiplier": 1
+          },
+          "Click": {
+            "kind": "ItemSlot",
+            "collection_name": "container_items",
+            "index": 1,
+            "slot_offset": 1,
+            "scope": "collection",
+            "condition": "always"
+          }
+        }
+      },
+      "screen/Bus/Records_1": {
+        "structure": "Data",
+        "start_index": 0,
+        "pack_group": "screen/Bus",
+        "ordinal": 1,
+        "fields": {
+          "Value": {
+            "kind": "radix",
+            "collection_name": "container_items",
+            "index": 0,
+            "slot_offset": 0,
+            "scope": "collection",
+            "condition": "always",
+            "min": 0,
+            "max": 15,
+            "radix": 16,
+            "multiplier": 16
+          },
+          "Click": {
+            "kind": "ItemSlot",
+            "collection_name": "container_items",
+            "index": 2,
+            "slot_offset": 2,
+            "scope": "collection",
+            "condition": "always"
+          }
+        }
+      },
+      "screen/Bus/Records_2": {
+        "structure": "Data",
+        "start_index": 0,
+        "pack_group": "screen/Bus",
+        "ordinal": 2,
+        "fields": {
+          "Value": {
+            "kind": "radix",
+            "collection_name": "container_items",
+            "index": 0,
+            "slot_offset": 0,
+            "scope": "collection",
+            "condition": "always",
+            "min": 0,
+            "max": 15,
+            "radix": 16,
+            "multiplier": 256
+          },
+          "Click": {
+            "kind": "ItemSlot",
+            "collection_name": "container_items",
+            "index": 3,
+            "slot_offset": 3,
+            "scope": "collection",
+            "condition": "always"
+          }
+        }
+      },
+      "screen/Bus/Records_3": {
+        "structure": "Data",
+        "start_index": 0,
+        "pack_group": "screen/Bus",
+        "ordinal": 3,
+        "fields": {
+          "Value": {
+            "kind": "radix",
+            "collection_name": "container_items",
+            "index": 0,
+            "slot_offset": 0,
+            "scope": "collection",
+            "condition": "always",
+            "min": 0,
+            "max": 15,
+            "radix": 16,
+            "multiplier": 4096
+          },
+          "Click": {
+            "kind": "ItemSlot",
+            "collection_name": "container_items",
+            "index": 4,
+            "slot_offset": 4,
+            "scope": "collection",
+            "condition": "always"
+          }
+        }
+      },
+      "screen/Bus/Records_4": {
+        "structure": "Data",
+        "start_index": 0,
+        "pack_group": "screen/Bus",
+        "ordinal": 4,
+        "fields": {
+          "Value": {
+            "kind": "radix",
+            "collection_name": "container_items",
+            "index": 0,
+            "slot_offset": 0,
+            "scope": "collection",
+            "condition": "always",
+            "min": 0,
+            "max": 15,
+            "radix": 16,
+            "multiplier": 65536
+          },
+          "Click": {
+            "kind": "ItemSlot",
+            "collection_name": "container_items",
+            "index": 5,
+            "slot_offset": 5,
+            "scope": "collection",
+            "condition": "always"
+          }
+        }
+      },
+      "screen/Bus/Records_5": {
+        "structure": "Data",
+        "start_index": 0,
+        "pack_group": "screen/Bus",
+        "ordinal": 5,
+        "fields": {
+          "Value": {
+            "kind": "radix",
+            "collection_name": "container_items",
+            "index": 0,
+            "slot_offset": 0,
+            "scope": "collection",
+            "condition": "always",
+            "min": 0,
+            "max": 15,
+            "radix": 16,
+            "multiplier": 1048576
+          },
+          "Click": {
+            "kind": "ItemSlot",
+            "collection_name": "container_items",
+            "index": 6,
+            "slot_offset": 6,
+            "scope": "collection",
+            "condition": "always"
+          }
+        }
+      },
+      "screen/Bus/Records_6": {
+        "structure": "Data",
+        "start_index": 0,
+        "pack_group": "screen/Bus",
+        "ordinal": 6,
+        "fields": {
+          "Value": {
+            "kind": "radix",
+            "collection_name": "container_items",
+            "index": 0,
+            "slot_offset": 0,
+            "scope": "collection",
+            "condition": "always",
+            "min": 0,
+            "max": 15,
+            "radix": 16,
+            "multiplier": 16777216
+          },
+          "Click": {
+            "kind": "ItemSlot",
+            "collection_name": "container_items",
+            "index": 7,
+            "slot_offset": 7,
+            "scope": "collection",
+            "condition": "always"
+          }
+        }
+      },
+      "screen/Bus/Records_7": {
+        "structure": "Data",
+        "start_index": 0,
+        "pack_group": "screen/Bus",
+        "ordinal": 7,
+        "fields": {
+          "Value": {
+            "kind": "radix",
+            "collection_name": "container_items",
+            "index": 0,
+            "slot_offset": 0,
+            "scope": "collection",
+            "condition": "always",
+            "min": 0,
+            "max": 15,
+            "radix": 16,
+            "multiplier": 268435456
+          },
+          "Click": {
+            "kind": "ItemSlot",
+            "collection_name": "container_items",
+            "index": 8,
+            "slot_offset": 8,
+            "scope": "collection",
+            "condition": "always"
+          }
+        }
+      }
+    },
+    "constants": {
+      "PAD": 3
+    },
+    "pack_groups": {
+      "screen/Bus": {
+        "start_index": 0,
+        "slot_count": 9,
+        "data_slot_count": 1,
+        "packing": "opportunistic",
+        "members": [
+          "screen/Bus/Records_0",
+          "screen/Bus/Records_1",
+          "screen/Bus/Records_2",
+          "screen/Bus/Records_3",
+          "screen/Bus/Records_4",
+          "screen/Bus/Records_5",
+          "screen/Bus/Records_6",
+          "screen/Bus/Records_7"
+        ],
+        "owner": "screen"
+      }
+    },
+    "layout_hash": "fnv1a64:0b75555c589069e1"
+  }
+}

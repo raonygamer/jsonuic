@@ -1,5 +1,6 @@
 #include "Expression.hpp"
 #include "Internal.hpp"
+#include "ObjectSerialization.hpp"
 #include <algorithm>
 #include <cctype>
 #include <regex>
@@ -29,6 +30,8 @@ private:
     Module module;
     std::map<std::string, int64_t> constants;
     size_t expandedValues = 0;
+    size_t documentStart = 0;
+    bool environmentReady = false;
     size_t templateArgumentDepth = 0;
     struct TemplateParameter : Token {
         std::string kind;
@@ -110,6 +113,7 @@ private:
     void compilerOptions();
     void emitLayout();
     Json value(const std::string& path, size_t depth = 0);
+    Json valueUncached(const std::string& path, size_t depth);
     Json reference();
     Json localReference();
     Json slotMetadata();
@@ -124,6 +128,7 @@ Module Context::load(const std::string& file, const std::string& text) {
         throw Failure("Cyclic import", {file, 0, 0});
     if (modules.contains(file))
         return modules.at(file);
+    if (incremental) sources[file] = text;
     loading.insert(file);
     result.dependencies.push_back(file);
     auto module = Parser(*this, file, text).parse();
@@ -1664,6 +1669,130 @@ Json Parser::allocationExpression(int minimum, size_t depth) {
     return value;
 }
 Json Parser::value(const std::string& path, size_t depth) {
+    if (!c.incremental || depth != 1 || peek().text != "{" || !templateArguments.empty())
+        return valueUncached(path, depth);
+    const auto begin = peek().span;
+    size_t endPosition = position;
+    int balance = 0;
+    bool eligible = true;
+    do {
+        const auto& token = tokens.at(endPosition++);
+        if (token.text.empty()) return valueUncached(path, depth);
+        if (token.text == "{" || token.text == "[") ++balance;
+        if (token.text == "}" || token.text == "]") --balance;
+        if (token.text == "!for" || token.text == "!template" ||
+            (token.text == "!use" && tokens.at(endPosition).text == "in") ||
+            (token.text.starts_with('"') && (token.text.find('<') != std::string::npos ||
+                                             token.text.find("${") != std::string::npos))) eligible = false;
+    } while (balance > 0);
+    if (!eligible) return valueUncached(path, depth);
+    const auto end = tokens.at(endPosition - 1).span.end;
+    if (!environmentReady) {
+        Json environment = {{"header", sourceText.substr(0, documentStart)}, {"constants", constants},
+                            {"imports", Json::object()}, {"templates", Json::array()}};
+        for (const auto& [file, text] : c.sources)
+            if (file != begin.file) environment["imports"][file] = text;
+        for (const auto& [name, definition] : templates) {
+            const auto start = tokens.at(definition.body).span.begin;
+            const auto stop = tokens.at(definition.end - 1).span.end;
+            environment["templates"].push_back({name, start, sourceText.substr(start, stop - start)});
+        }
+        c.parsedEnvironments[begin.file] = std::move(environment);
+        environmentReady = true;
+    }
+    auto& pieces = c.parsedPieces[begin.file];
+    if (pieces.is_null()) pieces = Json::object();
+    const auto& previous = c.previousPieces;
+    if (c.previousEnvironments.contains(begin.file) &&
+        c.previousEnvironments[begin.file] == c.parsedEnvironments[begin.file] &&
+        previous.contains(begin.file) && previous[begin.file].contains(path) &&
+        c.previousSources.contains(begin.file)) {
+        auto cached = previous[begin.file][path];
+        const auto oldBegin = cached.at("begin").get<size_t>();
+        const auto oldEnd = cached.at("end").get<size_t>();
+        const auto& oldSource = c.previousSources.at(begin.file);
+        if (oldBegin <= oldEnd && oldEnd <= oldSource.size() &&
+            cached.at("namespace") == currentNamespace && oldEnd - oldBegin == end - begin.begin &&
+            oldSource.compare(oldBegin, oldEnd - oldBegin, sourceText, begin.begin, end - begin.begin) == 0) {
+            const auto relocate = [&](SourceSpan& span) {
+                if (span.file == begin.file && span.begin >= oldBegin && span.end <= oldEnd) {
+                    span.begin = begin.begin + (span.begin - oldBegin);
+                    span.end = begin.begin + (span.end - oldBegin);
+                }
+            };
+            auto mappings = cached.at("mappings").get<std::vector<SourceMapping>>();
+            auto references = cached.at("references").get<std::vector<Reference>>();
+            auto symbols = cached.at("symbols").get<std::vector<Symbol>>();
+            auto hints = cached.at("hints").get<std::vector<Diagnostic>>();
+            auto declarations = cached.at("declarations").get<std::map<std::string, SourceSpan>>();
+            auto directives = cached.at("directives").get<std::set<std::string>>();
+            auto arrays = cached.at("arrays").get<std::vector<std::pair<std::string, SourceSpan>>>();
+            auto parsed = cached.at("parsed");
+            for (auto& item : mappings) relocate(item.source);
+            for (auto& item : references) { relocate(item.source); relocate(item.definition); }
+            for (auto& item : symbols) relocate(item.source);
+            for (auto& item : hints) relocate(item.source);
+            for (auto& [key, span] : declarations) relocate(span);
+            for (auto& [name, span] : arrays) relocate(span);
+            for (const auto& pointer : cached.at("spans")) {
+                auto& encoded = parsed.at(Json::json_pointer(pointer.get<std::string>()));
+                auto span = encoded.get<SourceSpan>();
+                relocate(span); encoded = span;
+            }
+            const auto count = cached.at("values").get<size_t>();
+            if (count > 100000 - expandedValues) fail("Expansion exceeds 100000 values");
+            expandedValues += count;
+            c.result.mappings.insert(c.result.mappings.end(), mappings.begin(), mappings.end());
+            c.result.references.insert(c.result.references.end(), references.begin(), references.end());
+            c.result.symbols.insert(c.result.symbols.end(), symbols.begin(), symbols.end());
+            c.result.hints.insert(c.result.hints.end(), hints.begin(), hints.end());
+            module.declarations.insert(declarations.begin(), declarations.end());
+            module.directives.insert(directives.begin(), directives.end());
+            arrayReferences.insert(arrayReferences.end(), arrays.begin(), arrays.end());
+            cached["begin"] = begin.begin; cached["end"] = end;
+            cached["parsed"] = parsed; cached["mappings"] = mappings; cached["references"] = references;
+            cached["symbols"] = symbols; cached["hints"] = hints; cached["declarations"] = declarations;
+            cached["arrays"] = arrays;
+            pieces[path] = std::move(cached);
+            position = endPosition;
+            ++c.reusedPieces;
+            return parsed;
+        }
+    }
+    const auto nm = c.result.mappings.size(), nr = c.result.references.size(), ns = c.result.symbols.size();
+    const auto nh = c.result.hints.size(), na = arrayReferences.size(), nv = expandedValues;
+    auto parsed = valueUncached(path, depth);
+    Json declarations = Json::object(), directives = Json::array(), spans = Json::array();
+    for (const auto& [key, span] : module.declarations)
+        if (key.starts_with(path + "/")) declarations[key] = span;
+    // Only compiler-authored directive payloads carry embedded source locations.
+    std::set<std::string> embedded;
+    std::function<void(const Json&, const std::string&)> collect = [&](const Json& value, const std::string& pointer) {
+        if (value.is_object() && value.size() == 3 && value.contains("file") && value.contains("begin") && value.contains("end")) {
+            embedded.insert(pointer); return;
+        }
+        if (value.is_object()) for (const auto& [key, child] : value.items()) collect(child, pointer + "/" + pointerKey(key));
+        if (value.is_array()) for (size_t i = 0; i < value.size(); ++i) collect(value[i], pointer + "/" + std::to_string(i));
+    };
+    for (const auto& key : module.directives) if (key == path || key.starts_with(path + "/")) {
+        directives.push_back(key);
+        const auto relative = key.substr(path.size());
+        collect(parsed.at(Json::json_pointer(relative)), relative);
+    }
+    for (const auto& pointer : embedded) spans.push_back(pointer);
+    pieces[path] = {{"begin", begin.begin}, {"end", end}, {"namespace", currentNamespace}, {"parsed", parsed},
+        {"declarations", declarations}, {"directives", directives}, {"spans", spans},
+        {"mappings", std::vector<SourceMapping>(c.result.mappings.begin() + nm, c.result.mappings.end())},
+        {"references", std::vector<Reference>(c.result.references.begin() + nr, c.result.references.end())},
+        {"symbols", std::vector<Symbol>(c.result.symbols.begin() + ns, c.result.symbols.end())},
+        {"hints", std::vector<Diagnostic>(c.result.hints.begin() + nh, c.result.hints.end())},
+        {"arrays", std::vector<std::pair<std::string, SourceSpan>>(arrayReferences.begin() + na, arrayReferences.end())},
+        {"values", expandedValues - nv}};
+    ++c.rebuiltPieces;
+    return parsed;
+}
+
+Json Parser::valueUncached(const std::string& path, size_t depth) {
     if (depth > 128)
         fail("Maximum nesting depth exceeded");
     if (++expandedValues > 100000)
@@ -1884,6 +2013,7 @@ Module Parser::parse() {
                     throw Failure("Imports require a host resolver", pathToken.span);
                 ProfileScope importProfile(c.options, "Resolve and read import");
                 auto source = c.options.resolveImport(pathToken.span.file, path);
+                if (c.incremental) c.importEdges.push_back({{"importer", pathToken.span.file}, {"specifier", path}, {"resolved", source.id}});
                 importProfile.step("Parse imported module");
                 imported = c.load(source.id, source.text);
                 requireVersion(imported.languageVersion, "Importing '" + path + "'", pathToken.span);
@@ -1946,6 +2076,7 @@ Module Parser::parse() {
         }
     }
     profile.step("Parse document and specialize templates");
+    documentStart = peek().span.begin;
     if (!peek().text.empty())
         module.document = value("");
     profile.step("Finalize module");

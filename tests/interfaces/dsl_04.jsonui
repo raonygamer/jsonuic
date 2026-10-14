@@ -1,0 +1,2 @@
+!language latest; !import { Data, PAD } from "shared.jsonui";
+{"namespace":"fixture","screen":{"controls":[!use Data as data;],"type":"panel","alpha":!expr(!ref(data.Value) * 1.0 / 16),"size":[PAD,24]},"second":{"type":"label","text":"Independent text"}} !emitlayout(data) to "@shared/fixture.layout.json";

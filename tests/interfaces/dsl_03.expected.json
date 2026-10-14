@@ -1,0 +1,1486 @@
+{
+  "output": {
+    "namespace": "fixture",
+    "screen": {
+      "controls": [
+        {
+          "cell_0": {
+            "type": "panel",
+            "$index": 0,
+            "controls": [
+              {
+                "label": {
+                  "type": "label",
+                  "text": 0
+                }
+              }
+            ]
+          }
+        },
+        {
+          "cell_1": {
+            "type": "panel",
+            "$index": 1,
+            "controls": [
+              {
+                "label": {
+                  "type": "label",
+                  "text": 1
+                }
+              }
+            ]
+          }
+        },
+        {
+          "cell_2": {
+            "type": "panel",
+            "$index": 2,
+            "controls": [
+              {
+                "label": {
+                  "type": "label",
+                  "text": 2
+                }
+              }
+            ]
+          }
+        },
+        {
+          "cell_3": {
+            "type": "panel",
+            "$index": 3,
+            "controls": [
+              {
+                "label": {
+                  "type": "label",
+                  "text": 3
+                }
+              }
+            ]
+          }
+        },
+        {
+          "cell_4": {
+            "type": "panel",
+            "$index": 4,
+            "controls": [
+              {
+                "label": {
+                  "type": "label",
+                  "text": 4
+                }
+              }
+            ]
+          }
+        },
+        {
+          "cell_5": {
+            "type": "panel",
+            "$index": 5,
+            "controls": [
+              {
+                "label": {
+                  "type": "label",
+                  "text": 5
+                }
+              }
+            ]
+          }
+        },
+        {
+          "cell_6": {
+            "type": "panel",
+            "$index": 6,
+            "controls": [
+              {
+                "label": {
+                  "type": "label",
+                  "text": 6
+                }
+              }
+            ]
+          }
+        },
+        {
+          "cell_7": {
+            "type": "panel",
+            "$index": 7,
+            "controls": [
+              {
+                "label": {
+                  "type": "label",
+                  "text": 7
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "second": {
+      "type": "label",
+      "text": "Independent text"
+    }
+  },
+  "metadata": {
+    "schema_version": 1,
+    "language_version": 8,
+    "compiler_version": "<compiler>",
+    "dependencies": [
+      "<fixtures>/dsl_03.jsonui",
+      "<fixtures>/shared.jsonui"
+    ],
+    "symbols": [
+      {
+        "name": "PAD",
+        "kind": "constant",
+        "detail": "3",
+        "source": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 32,
+          "end": 35
+        }
+      },
+      {
+        "name": "Radix",
+        "kind": "builtin type",
+        "detail": "Storage type",
+        "source": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 73,
+          "end": 78
+        }
+      },
+      {
+        "name": "Data.Value",
+        "kind": "field",
+        "detail": "Radix<16>; values 0..15; collection container_items; scope collection; condition always; slot offset 0; multiplier 1",
+        "source": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 66,
+          "end": 71
+        }
+      },
+      {
+        "name": "ItemSlot",
+        "kind": "builtin type",
+        "detail": "Storage type",
+        "source": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 91,
+          "end": 99
+        }
+      },
+      {
+        "name": "Data.Click",
+        "kind": "field",
+        "detail": "ItemSlot; collection container_items; scope collection; condition always; slot offset 1; multiplier 0",
+        "source": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 84,
+          "end": 89
+        }
+      },
+      {
+        "name": "Data",
+        "kind": "structure",
+        "detail": "2 slots",
+        "source": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 59,
+          "end": 63
+        }
+      },
+      {
+        "name": "Integer",
+        "kind": "builtin type",
+        "detail": "Compile-time parameter type",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 96,
+          "end": 103
+        }
+      },
+      {
+        "name": "cell",
+        "kind": "template",
+        "detail": "1 typed parameters",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 108,
+          "end": 112
+        }
+      },
+      {
+        "name": "cell.I",
+        "kind": "template parameter",
+        "detail": "Integer",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 104,
+          "end": 105
+        }
+      }
+    ],
+    "references": [
+      {
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 28,
+          "end": 32
+        },
+        "definition": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 59,
+          "end": 63
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 34,
+          "end": 37
+        },
+        "definition": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 32,
+          "end": 35
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 139,
+          "end": 140
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 104,
+          "end": 105
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 185,
+          "end": 186
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 104,
+          "end": 105
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 244,
+          "end": 248
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 108,
+          "end": 112
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 139,
+          "end": 140
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 104,
+          "end": 105
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 185,
+          "end": 186
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 104,
+          "end": 105
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 244,
+          "end": 248
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 108,
+          "end": 112
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 139,
+          "end": 140
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 104,
+          "end": 105
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 185,
+          "end": 186
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 104,
+          "end": 105
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 244,
+          "end": 248
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 108,
+          "end": 112
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 139,
+          "end": 140
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 104,
+          "end": 105
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 185,
+          "end": 186
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 104,
+          "end": 105
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 244,
+          "end": 248
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 108,
+          "end": 112
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 139,
+          "end": 140
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 104,
+          "end": 105
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 185,
+          "end": 186
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 104,
+          "end": 105
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 244,
+          "end": 248
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 108,
+          "end": 112
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 139,
+          "end": 140
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 104,
+          "end": 105
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 185,
+          "end": 186
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 104,
+          "end": 105
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 244,
+          "end": 248
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 108,
+          "end": 112
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 139,
+          "end": 140
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 104,
+          "end": 105
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 185,
+          "end": 186
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 104,
+          "end": 105
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 244,
+          "end": 248
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 108,
+          "end": 112
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 139,
+          "end": 140
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 104,
+          "end": 105
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 185,
+          "end": 186
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 104,
+          "end": 105
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 244,
+          "end": 248
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 108,
+          "end": 112
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 139,
+          "end": 140
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 104,
+          "end": 105
+        }
+      },
+      {
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 185,
+          "end": 186
+        },
+        "definition": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 104,
+          "end": 105
+        }
+      }
+    ],
+    "mappings": [
+      {
+        "pointer": "",
+        "source": {
+          "file": "<fixtures>/shared.jsonui",
+          "begin": 103,
+          "end": 105
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/namespace",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 75,
+          "end": 84
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/0/cell_0/type",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 122,
+          "end": 129
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/0/cell_0/$index",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 139,
+          "end": 140
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/0/cell_0/controls/0/label/type",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 170,
+          "end": 177
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/0/cell_0/controls/0/label/text",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 185,
+          "end": 186
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/0/cell_0/controls/0/label",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 162,
+          "end": 187
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/0/cell_0/controls/0",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 153,
+          "end": 188
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/0/cell_0/controls",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 152,
+          "end": 189
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/0/cell_0",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 114,
+          "end": 190
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/0/cell_0",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 253,
+          "end": 255
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/0",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 233,
+          "end": 256
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/1/cell_1/type",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 122,
+          "end": 129
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/1/cell_1/$index",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 139,
+          "end": 140
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/1/cell_1/controls/0/label/type",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 170,
+          "end": 177
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/1/cell_1/controls/0/label/text",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 185,
+          "end": 186
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/1/cell_1/controls/0/label",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 162,
+          "end": 187
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/1/cell_1/controls/0",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 153,
+          "end": 188
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/1/cell_1/controls",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 152,
+          "end": 189
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/1/cell_1",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 114,
+          "end": 190
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/1/cell_1",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 253,
+          "end": 255
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/1",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 233,
+          "end": 256
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/2/cell_2/type",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 122,
+          "end": 129
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/2/cell_2/$index",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 139,
+          "end": 140
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/2/cell_2/controls/0/label/type",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 170,
+          "end": 177
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/2/cell_2/controls/0/label/text",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 185,
+          "end": 186
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/2/cell_2/controls/0/label",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 162,
+          "end": 187
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/2/cell_2/controls/0",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 153,
+          "end": 188
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/2/cell_2/controls",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 152,
+          "end": 189
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/2/cell_2",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 114,
+          "end": 190
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/2/cell_2",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 253,
+          "end": 255
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/2",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 233,
+          "end": 256
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/3/cell_3/type",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 122,
+          "end": 129
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/3/cell_3/$index",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 139,
+          "end": 140
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/3/cell_3/controls/0/label/type",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 170,
+          "end": 177
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/3/cell_3/controls/0/label/text",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 185,
+          "end": 186
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/3/cell_3/controls/0/label",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 162,
+          "end": 187
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/3/cell_3/controls/0",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 153,
+          "end": 188
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/3/cell_3/controls",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 152,
+          "end": 189
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/3/cell_3",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 114,
+          "end": 190
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/3/cell_3",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 253,
+          "end": 255
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/3",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 233,
+          "end": 256
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/4/cell_4/type",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 122,
+          "end": 129
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/4/cell_4/$index",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 139,
+          "end": 140
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/4/cell_4/controls/0/label/type",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 170,
+          "end": 177
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/4/cell_4/controls/0/label/text",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 185,
+          "end": 186
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/4/cell_4/controls/0/label",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 162,
+          "end": 187
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/4/cell_4/controls/0",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 153,
+          "end": 188
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/4/cell_4/controls",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 152,
+          "end": 189
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/4/cell_4",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 114,
+          "end": 190
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/4/cell_4",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 253,
+          "end": 255
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/4",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 233,
+          "end": 256
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/5/cell_5/type",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 122,
+          "end": 129
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/5/cell_5/$index",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 139,
+          "end": 140
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/5/cell_5/controls/0/label/type",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 170,
+          "end": 177
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/5/cell_5/controls/0/label/text",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 185,
+          "end": 186
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/5/cell_5/controls/0/label",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 162,
+          "end": 187
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/5/cell_5/controls/0",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 153,
+          "end": 188
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/5/cell_5/controls",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 152,
+          "end": 189
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/5/cell_5",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 114,
+          "end": 190
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/5/cell_5",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 253,
+          "end": 255
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/5",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 233,
+          "end": 256
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/6/cell_6/type",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 122,
+          "end": 129
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/6/cell_6/$index",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 139,
+          "end": 140
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/6/cell_6/controls/0/label/type",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 170,
+          "end": 177
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/6/cell_6/controls/0/label/text",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 185,
+          "end": 186
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/6/cell_6/controls/0/label",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 162,
+          "end": 187
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/6/cell_6/controls/0",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 153,
+          "end": 188
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/6/cell_6/controls",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 152,
+          "end": 189
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/6/cell_6",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 114,
+          "end": 190
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/6/cell_6",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 253,
+          "end": 255
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/6",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 233,
+          "end": 256
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/7/cell_7/type",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 122,
+          "end": 129
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/7/cell_7/$index",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 139,
+          "end": 140
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/7/cell_7/controls/0/label/type",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 170,
+          "end": 177
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/7/cell_7/controls/0/label/text",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 185,
+          "end": 186
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/7/cell_7/controls/0/label",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 162,
+          "end": 187
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/7/cell_7/controls/0",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 153,
+          "end": 188
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/7/cell_7/controls",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 152,
+          "end": 189
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/7/cell_7",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 114,
+          "end": 190
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/7/cell_7",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 253,
+          "end": 255
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls/7",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 233,
+          "end": 256
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen/controls",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 213,
+          "end": 257
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/screen",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 201,
+          "end": 258
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/second/type",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 277,
+          "end": 284
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/second/text",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 292,
+          "end": 310
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "/second",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 269,
+          "end": 311
+        },
+        "instance": "",
+        "member": ""
+      },
+      {
+        "pointer": "",
+        "source": {
+          "file": "<fixtures>/dsl_03.jsonui",
+          "begin": 62,
+          "end": 312
+        },
+        "instance": "",
+        "member": ""
+      }
+    ],
+    "artifacts": [],
+    "hints": []
+  },
+  "layout": {
+    "schema_version": 3,
+    "structures": {
+      "Data": {
+        "slot_count": 2,
+        "packing": "sequential",
+        "fields": {
+          "Value": {
+            "kind": "radix",
+            "slot_offset": 0,
+            "min": 0,
+            "max": 15,
+            "radix": 16,
+            "multiplier": 1,
+            "collection_name": "container_items",
+            "scope": "collection",
+            "condition": "always"
+          },
+          "Click": {
+            "kind": "ItemSlot",
+            "slot_offset": 1,
+            "min": 0,
+            "max": 0,
+            "radix": 1,
+            "multiplier": 0,
+            "collection_name": "container_items",
+            "scope": "collection",
+            "condition": "always"
+          }
+        }
+      }
+    },
+    "instances": {},
+    "constants": {
+      "PAD": 3
+    },
+    "layout_hash": "fnv1a64:01708973760da378"
+  }
+}

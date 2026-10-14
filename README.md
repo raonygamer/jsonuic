@@ -41,6 +41,20 @@ Register the emitted JSON in the resource pack's `_ui_defs.json`. `.jsonui` is
 source code; Minecraft does not read it. Keep generated output outside the
 editor's source pack to avoid loading both definitions.
 
+## Separate compilation
+
+```sh
+jsonuic --interface vanilla/resource_pack/ui -o vanilla.jxi
+jsonuic --compile common.jsonui forge.jsonui --out-dir build/objects
+jsonuic --link build/objects/common.jxo build/objects/forge.jxo \
+  --reference vanilla.jxi --out-dir build/ui
+```
+
+`.jxo` objects retain parsed pieces for incremental compilation and compiled
+output for fast linking. `.jxi` catalogs declare symbols from vanilla or other
+ordinary `.json` UI definitions; project `.jsonui` dependencies are linked as
+objects. See [object and interface semantics](docs/LanguageGuide.md#compiled-objects-and-native-interfaces).
+
 ## Syntax
 
 ```jsonui
@@ -343,7 +357,7 @@ recreates technical bus items from application state.
 
 ### Released rgl filter
 
-Install with `rgl add github.com/raonygamer/jsonuic/jsonuic@v0.1.0-alpha.40`.
+Install with `rgl add github.com/raonygamer/jsonuic/jsonuic@v0.1.0-alpha.41`.
 Run this filter before script bundling. Node.js 18+ and an authenticated GitHub CLI (`gh auth login`) are required.
 The private repository must be accessible to that account. On Windows/Linux
 x64 the filter downloads the compiler from its pinned GitHub prerelease, verifies

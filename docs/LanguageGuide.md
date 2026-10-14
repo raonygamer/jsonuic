@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **8**, compiler **0.1.0-alpha.40**. The compiler produces ordinary
+Language version **8**, compiler **0.1.0-alpha.41**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -712,3 +712,64 @@ files and timestamp-only changes do not invalidate a plan. Missing dependencies
 recompile and report normal diagnostics; a missing or corrupt cache falls back to
 compilation. Virtual archive dependencies currently bypass caching. Delete this
 directory to force a full rebuild. The cache is never exported into either pack.
+
+## Compiled objects and native interfaces
+
+The direct `jsonuic INPUT.jsonui` command remains available. Separate compilation
+uses `--compile` (`-c`) and `--link` (`-l`):
+
+```sh
+jsonuic --interface vanilla/resource_pack/ui -o vanilla.jxi
+jsonuic --interface pack/ui/native.json -o native.jxi
+jsonuic --compile pack/ui/common.jsonui pack/ui/forge.jsonui --out-dir build/objects
+jsonuic --link build/objects/common.jxo build/objects/forge.jxo \
+  --reference vanilla.jxi --reference native.jxi --out-dir build/ui
+```
+
+Both compile and link accept multiple inputs. Compilation produces one `.jxo`
+per source; linking produces one `.json` per object, retaining each document's
+namespace. `--out-dir` places these outputs in a directory, using input basenames.
+Basename collisions are errors. With one input, `-o FILE` sets an explicit output;
+otherwise the default is the input path with its extension replaced.
+
+`--interface` reads ordinary `.json` definitions, including vanilla and other
+native UI files. Multiple files or directories produce one combined `.jxi`.
+Directory traversal is recursive and deterministic; registration/global-variable
+files without a namespace contribute no control declarations. `.jsonui` files
+must be compiled, rather than catalogued. A `.jxi` contains names, inheritance,
+variables and property names; it neither embeds implementations nor provides
+preview data. The editor still needs the original native definitions to render
+inherited controls.
+
+Linking resolves static control inheritance, grid templates and factory control
+IDs against all supplied objects and repeatable `--reference FILE.jxi` catalogs.
+Missing symbols and duplicate definitions across objects are link errors. No
+catalog is required for a self-contained set of objects. Dynamic names such as
+`$template` remain runtime references. A catalog asserts that a native symbol
+exists; its declared base does not make the linker load native implementations.
+The compatible direct compilation command does not enforce external linkage.
+
+Objects contain compiled definitions, protocol artifacts and metadata, plus a
+separate section holding parsed pieces and their source dependencies. Compilation
+performs lowering and optimization; linking reconstructs the compiled output and
+validates references without reading original sources or rerunning those passes.
+Native float values such as `1.0`, ordering, and source locations survive the
+binary round trip. Objects are versioned and checksummed; incompatible objects
+must be recompiled. Obsolete or corrupt incremental caches trigger a cold compile.
+
+Running `--compile` again checks the entry and resolved imports. Unchanged objects
+are reused without rewriting their files. If a source changes, unchanged direct
+control bodies can reuse parsed values and relocated source mappings. Changes to
+semantic headers or imports invalidate dependent pieces. Stateful template/loop
+expansion is conservatively reparsed. Global optimization still runs for a changed
+object; it is not yet an independently cached pass for every control.
+
+All input validation, linkage and destination collision checks finish before
+output publication. Each changed output replaces its previous file using a
+temporary sibling. Link errors preserve existing outputs. Layout destinations
+are resolved at compile time, so links do not require original import configuration
+files; `--shared` at link time can redirect `@shared` layout artifacts.
+
+`--profiler` works in all three modes. `--link --plan` emits one plan object for a
+single input or an ordered array for multiple inputs, without writing outputs.
+`--metadata` and `--layout` are available for a single linked object.
