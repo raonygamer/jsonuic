@@ -53,11 +53,11 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist
-          tar -czf dist/bedrock-ui-compiler-licenses.tar.gz archive/THIRD_PARTY.md archive/licenses
+          tar -czf dist/jsonuic-licenses.tar.gz archive/THIRD_PARTY.md archive/licenses
           if [ '${{ matrix.platform }}' = windows ]; then
-            cp build/Release/bedrock-ui-compiler.exe dist/bedrock-ui-compiler-windows-x64.exe
+            cp build/Release/jsonuic.exe dist/jsonuic-windows-x64.exe
           else
-            cp build/bedrock-ui-compiler dist/bedrock-ui-compiler-linux-x64
+            cp build/jsonuic dist/jsonuic-linux-x64
           fi
       - uses: actions/upload-artifact@v4
         with:
@@ -77,7 +77,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tar -czf dist/bedrock_ui-filter.tar.gz bedrock_ui
+          tar -czf dist/jsonuic-filter.tar.gz jsonuic
           cd dist
           sha256sum * > SHA256SUMS
-          gh release create '${{ github.ref_name }}' * --repo '${{ github.repository }}' --prerelease --title 'Bedrock UI Compiler ${{ github.ref_name }}' --notes 'Windows and Linux x64 compiler binaries, plus the rgl/Regolith filter. The filter downloads and caches the matching compiler release. Requires Node.js 18+.'
+          gh release create '${{ github.ref_name }}' * --repo '${{ github.repository }}' --prerelease --title 'jsonuic ${{ github.ref_name }}' --notes 'Windows and Linux x64 compiler binaries, plus the rgl/Regolith filter. The filter downloads and caches the matching compiler release. Requires Node.js 18+.'

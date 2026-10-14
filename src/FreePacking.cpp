@@ -4,7 +4,7 @@
 #include <numeric>
 #include <tuple>
 
-namespace bedrock::jsonui::detail {
+namespace jsonuic::detail {
 // Bounded deterministic multistart best-fit. Exact integer products decide fit;
 // floating point only chooses candidate orders, never field locations or bounds.
 void packFree(Structure& s) {
@@ -62,4 +62,4 @@ void packFree(Structure& s) {
     for (auto i : items) { s.fields[i].slot = slot++; s.fields[i].multiplier = 0; }
     s.slots = slot;
 }
-} // namespace bedrock::jsonui::detail
+} // namespace jsonuic::detail

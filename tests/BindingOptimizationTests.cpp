@@ -1,7 +1,7 @@
-#include "BedrockJsonUI/Compiler.hpp"
+#include "jsonuic/Compiler.hpp"
 #include <iostream>
 #include <stdexcept>
-using namespace bedrock::jsonui;
+using namespace jsonuic;
 namespace {
 void require(bool value, const std::string& message) {
     if (!value)

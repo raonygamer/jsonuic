@@ -1,6 +1,6 @@
-#include "BedrockJsonUI/Compiler.hpp"
-#include "BedrockJsonUI/ImportPaths.hpp"
-#include "BedrockJsonUI/PackFiles.hpp"
+#include "jsonuic/Compiler.hpp"
+#include "jsonuic/ImportPaths.hpp"
+#include "jsonuic/PackFiles.hpp"
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -9,7 +9,7 @@
 #include <set>
 #include <stdexcept>
 namespace fs = std::filesystem;
-using namespace bedrock::jsonui;
+using namespace jsonuic;
 std::string read(const fs::path& p) {
     return PackFiles::read(p);
 }
@@ -23,13 +23,13 @@ void write(const fs::path& p, const Json& j, int indent) {
 int main(int argc, char** argv) {
     try {
         if (argc == 2 && std::string(argv[1]) == "--version") {
-            std::cout << "bedrock-ui-compiler " << CompilerVersion << " (language " << LanguageVersion
+            std::cout << "jsonuic " << CompilerVersion << " (language " << LanguageVersion
                       << ")\n";
             return 0;
         }
         if (argc < 2) {
             std::cerr
-                << "bedrock-ui-compiler INPUT.jsonui [-o OUTPUT.json] [--layout FILE] [--metadata FILE] "
+                << "jsonuic INPUT.jsonui [-o OUTPUT.json] [--layout FILE] [--metadata FILE] "
                    "[--shared DIRECTORY] [--plan] [--compact] [--verbose]\n";
             return 2;
         }
@@ -107,7 +107,7 @@ int main(int argc, char** argv) {
         verbose = verbose || result.verbose;
         if (verbose)
             for (const auto& stage : stages)
-                std::cerr << "[BedrockUICompiler] " << input.filename().string() << ": "
+                std::cerr << "[jsonuic] " << input.filename().string() << ": "
                           << stage["name"].get<std::string>() << '\n';
         for (const auto& configuration : importConfigurations)
             result.dependencies.push_back(configuration);
@@ -124,7 +124,7 @@ int main(int argc, char** argv) {
         statistics["output_bytes"] = document.size() + 1;
         statistics["compile_ms"] = elapsed;
         const auto report = [&] {
-            const auto prefix = "[BedrockUICompiler] " + input.filename().string() + ": ";
+            const auto prefix = "[jsonuic] " + input.filename().string() + ": ";
             if (!verbose) {
                 std::cerr << prefix << statistics["bindings"] << " declared bindings, "
                           << statistics["output_bytes"] << " bytes, " << std::fixed

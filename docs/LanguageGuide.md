@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **8**, compiler **0.1.0-alpha.35**. The compiler produces ordinary
+Language version **8**, compiler **0.1.0-alpha.36**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -699,7 +699,7 @@ source directive. Logging settings do not affect generated JSON or layouts.
 ### Incremental Regolith builds
 
 The filter caches successful compilation plans in the project's
-`.regolith/cache/bedrock_ui` directory. Unchanged files log `unchanged (cached)`
+`.regolith/cache/jsonuic` directory. Unchanged files log `unchanged (cached)`
 and do not launch the compiler, even when Regolith recreates the temporary pack.
 Generated JSON, layout manifests and declarations are restored from the plan;
 registration and output collision checks still run on every build.

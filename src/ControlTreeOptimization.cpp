@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <limits>
 
-namespace bedrock::jsonui::detail {
+namespace jsonuic::detail {
 namespace {
 struct Candidate {
     std::string path, key;
@@ -625,4 +625,4 @@ void deduplicateControlTrees(Context& context, Module& module, const std::set<st
                              const std::vector<PayloadTransportGroup>& groups) {
     Optimizer(context, module, ownedNames).run(groups);
 }
-} // namespace bedrock::jsonui::detail
+} // namespace jsonuic::detail

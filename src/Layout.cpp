@@ -3,7 +3,7 @@
 #include <regex>
 #include <set>
 
-namespace bedrock::jsonui::detail {
+namespace jsonuic::detail {
 void pack(Structure& s) {
     constexpr auto capacity = SlotCapacity;
     std::set<std::string> nativeNames;
@@ -63,4 +63,4 @@ void pack(Structure& s) {
     }
     s.slots = groups.size();
 }
-} // namespace bedrock::jsonui::detail
+} // namespace jsonuic::detail

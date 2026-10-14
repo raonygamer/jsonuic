@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <numeric>
 
-namespace bedrock::jsonui::detail {
+namespace jsonuic::detail {
 namespace {
 std::set<std::string> properties(const std::string& expression) {
     std::set<std::string> result;
@@ -419,4 +419,4 @@ void placeDecoders(Context& context, Module& module, const std::vector<PayloadTr
         {"fused_decoders", fused},
         {"saved_bytes", before > after ? before - after : 0}};
 }
-} // namespace bedrock::jsonui::detail
+} // namespace jsonuic::detail

@@ -7,7 +7,7 @@
 #include <regex>
 #include <set>
 
-namespace bedrock::jsonui::detail {
+namespace jsonuic::detail {
 void view(Json& control, const std::string& expression, const std::string& target,
           const std::string& source = {}) {
     if (!control.contains("bindings"))
@@ -1135,4 +1135,4 @@ public:
 void lower(Context& context, Module& module) {
     Lowerer(context, module).run();
 }
-} // namespace bedrock::jsonui::detail
+} // namespace jsonuic::detail

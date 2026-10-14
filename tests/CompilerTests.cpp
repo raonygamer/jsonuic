@@ -1,9 +1,9 @@
-#include "BedrockJsonUI/Compiler.hpp"
+#include "jsonuic/Compiler.hpp"
 #include <iostream>
 #include <regex>
 #include <functional>
 #include <stdexcept>
-using namespace bedrock::jsonui;
+using namespace jsonuic;
 void require(bool ok, const char* message) {
     if (!ok)
         throw std::runtime_error(message);

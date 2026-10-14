@@ -1,4 +1,4 @@
-#include "BedrockJsonUI/PackFiles.hpp"
+#include "jsonuic/PackFiles.hpp"
 #include <algorithm>
 #include <fstream>
 #include <map>
@@ -14,7 +14,7 @@ size_t ba_count(const void*);
 bool ba_entry(const void*, size_t, const unsigned char**, size_t*, const unsigned char**, size_t*);
 void ba_close(void*);
 }
-namespace bedrock::jsonui {
+namespace jsonuic {
 namespace {
 std::string diskRead(const fs::path& path) {
     std::ifstream file(path, std::ios::binary);
@@ -193,4 +193,4 @@ void PackFiles::clearCache() {
     cache.clear();
     cacheBytes = 0;
 }
-} // namespace bedrock::jsonui
+} // namespace jsonuic

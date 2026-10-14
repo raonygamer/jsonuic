@@ -1,9 +1,9 @@
 #pragma once
-#include "BedrockJsonUI/Compiler.hpp"
+#include "jsonuic/Compiler.hpp"
 #include <filesystem>
 #include <stdexcept>
 
-namespace bedrock::jsonui {
+namespace jsonuic {
 struct ScopedImportPath {
     std::filesystem::path path, configuration;
 };
@@ -38,4 +38,4 @@ inline ScopedImportPath scopedImportPath(const std::filesystem::path& importer,
     }
     throw std::runtime_error("Unknown import scope: " + specifier + "; configure it in jsonui.config.json");
 }
-} // namespace bedrock::jsonui
+} // namespace jsonuic

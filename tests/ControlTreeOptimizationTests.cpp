@@ -1,8 +1,8 @@
 #include "../src/BindingOptimization.hpp"
-#include "BedrockJsonUI/Compiler.hpp"
+#include "jsonuic/Compiler.hpp"
 #include <iostream>
 #include <stdexcept>
-using namespace bedrock::jsonui;
+using namespace jsonuic;
 namespace {
 void require(bool value, const std::string& message) {
     if (!value)
@@ -173,7 +173,7 @@ int main() {
                 std::set<std::string> available;
                 for (const auto& [key, argument] : ordered) {
                     if (argument.is_string())
-                        bedrock::jsonui::detail::rewriteNativeTokens(
+                        jsonuic::detail::rewriteNativeTokens(
                             argument.get<std::string>(), [&](const std::string& token) {
                                 if (token.starts_with("$__jx_0_literal_")) {
                                     ++checks;

@@ -1,9 +1,9 @@
-#include "BedrockJsonUI/PackFiles.hpp"
+#include "jsonuic/PackFiles.hpp"
 #include <chrono>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
-using bedrock::jsonui::PackFiles;
+using jsonuic::PackFiles;
 namespace fs = std::filesystem;
 void check(bool ok) {
     if (!ok)

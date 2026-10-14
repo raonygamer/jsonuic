@@ -1,9 +1,9 @@
 #pragma once
-#include "BedrockJsonUI/Compiler.hpp"
+#include "jsonuic/Compiler.hpp"
 #include <map>
 #include <set>
 #include <stdexcept>
-namespace bedrock::jsonui::detail {
+namespace jsonuic::detail {
 inline constexpr uint64_t SlotCapacity = uint64_t{1} << 32;
 struct Failure : std::runtime_error {
     SourceSpan span;
@@ -122,4 +122,4 @@ void deduplicateControlTrees(Context& context, Module& module, const std::set<st
 void emitLayouts(Context& context, const Module& module);
 void fingerprint(Json& layout);
 std::string controlPath(const std::string& pointer);
-} // namespace bedrock::jsonui::detail
+} // namespace jsonuic::detail

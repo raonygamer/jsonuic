@@ -1,8 +1,8 @@
-#include "BedrockJsonUI/Compiler.hpp"
-#include "BedrockJsonUI/LanguageDocumentation.hpp"
+#include "jsonuic/Compiler.hpp"
+#include "jsonuic/LanguageDocumentation.hpp"
 #include <iostream>
 #include <stdexcept>
-using namespace bedrock::jsonui;
+using namespace jsonuic;
 namespace {
 void check(bool ok, const std::string& message) {
     if (!ok) throw std::runtime_error(message);

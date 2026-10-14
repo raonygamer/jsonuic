@@ -1,7 +1,7 @@
-#include "BedrockJsonUI/Compiler.hpp"
+#include "jsonuic/Compiler.hpp"
 #include <iostream>
 #include <stdexcept>
-using namespace bedrock::jsonui;
+using namespace jsonuic;
 void check(bool condition, const std::string& message) {
     if (!condition)
         throw std::runtime_error(message);

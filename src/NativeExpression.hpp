@@ -2,7 +2,7 @@
 #include "BindingOptimization.hpp"
 #include <optional>
 
-namespace bedrock::jsonui::detail {
+namespace jsonuic::detail {
 enum class NativeType { Unknown, Integer, Float, Boolean, String };
 using NativeExpressionTypes = std::map<std::string, NativeType>;
 NativeType nativeType(const Json& value);
@@ -21,4 +21,4 @@ parameterizeNativeExpressions(const std::vector<std::string>& expressions,
                               const std::function<std::string(const std::vector<Json>&)>& hole);
 void optimizeGeneratedExpressions(Context& context, Json& document, const GeneratedBindingTargets& targets,
                                   const NativeExpressionTypes& rawTypes, const BindingSourceOwners& owners);
-} // namespace bedrock::jsonui::detail
+} // namespace jsonuic::detail

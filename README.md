@@ -1,4 +1,4 @@
-# BedrockUICompiler
+# jsonuic
 
 C++20 library and command-line compiler for `.jsonui`: JSONUI with build-time
 structures, mixed-radix storage allocation, imports and live member references.
@@ -6,7 +6,7 @@ Emits ordinary Bedrock JSON, a layout manifest, and editor metadata.
 
 See the [language guide](docs/LanguageGuide.md) for evaluation stages, integer
 type parameters, nested structures, imports, references, packing and emitted
-contracts. Hosts can use `BedrockJsonUI/LanguageDocumentation.hpp` for the same
+contracts. Hosts can use `jsonuic/LanguageDocumentation.hpp` for the same
 feature documentation supplied by the editor's hover and completion UI.
 
 Every `.jsonui` file and imported module must start with `!language N;`, where
@@ -30,7 +30,7 @@ git submodule update --init --recursive
 cmake -S . -B build
 cmake --build build
 ctest --test-dir build --output-on-failure
-build/bedrock-ui-compiler examples/addon/RP/ui/reservoir.jsonui \
+build/jsonuic examples/addon/RP/ui/reservoir.jsonui \
   --shared examples/addon/shared \
   -o build/reservoir.json \
   --layout build/reservoir.layout.json \
@@ -129,7 +129,7 @@ No arbitrary script execution or textual directive replacement occurs.
 
 ## Pure library and host responsibilities
 
-Link `BedrockUICompiler::Compiler` and include `BedrockJsonUI/Compiler.hpp`.
+Link `jsonuic::Compiler` and include `jsonuic/Compiler.hpp`.
 `Compiler::compileText(sourceId, text)` returns a `Result`; it performs no file
 access, writes, network calls or environment lookups. Supply
 `Options::resolveImport(importer, specifier)` to return another `{id, text}`.
@@ -198,18 +198,18 @@ of new generated controls remains necessary.
 
 ## Regolith / rgl filter
 
-`regolith/index.cjs` is a dependency-free Node.js host for the compiler. Build the
+`jsonuic/index.cjs` is a dependency-free Node.js host for the compiler. Build the
 CLI first (`cmake -S . -B build && cmake --build build`), then add a local filter
 definition to your addon's `config.json`:
 
 ```json
-"bedrock_ui": {
+"jsonuic": {
     "runWith": "nodejs",
-    "script": "../../BedrockUICompiler/regolith/index.cjs"
+    "script": "../../jsonuic/jsonuic/index.cjs"
 }
 ```
 
-Adjust the script path relative to the addon root. Put `{ "filter": "bedrock_ui" }`
+Adjust the script path relative to the addon root. Put `{ "filter": "jsonuic" }`
 in the profile **after UI generators and before the script bundler**. Run your
 usual `rgl run stable --compat` or `rgl watch stable --compat`.
 
@@ -217,9 +217,9 @@ Optional profile settings:
 
 ```json
 {
-    "filter": "bedrock_ui",
+    "filter": "jsonuic",
     "settings": {
-        "compiler": "../../BedrockUICompiler/build/bedrock-ui-compiler",
+        "compiler": "../../jsonuic/build/jsonuic",
         "shared": "shared",
         "register": true
     }
@@ -227,8 +227,8 @@ Optional profile settings:
 ```
 
 `compiler` and `shared` are relative to the addon root (absolute paths also work).
-The default binary is `build/bedrock-ui-compiler` next to the filter's repository;
-`BEDROCK_UI_COMPILER` can override it. Windows uses `.exe` by default. `filter.json`
+The default binary is `build/jsonuic` next to the filter's repository;
+`JSONUIC` can override it. Windows uses `.exe` by default. `filter.json`
 is also supplied for filter packaging; distribute/build the native executable
 separately and configure its path.
 
@@ -241,7 +241,7 @@ The filter:
   converts `.jsonui` references, and removes declaration-only entries. Existing
   JSON comments/trailing commas are accepted. Set `register: false` to manage
   registration yourself. Nonempty UI documents must have a namespace.
-- Copies `<addon>/shared` to `data/bedrock_ui/shared` in the build workspace and
+- Copies `<addon>/shared` to `data/jsonuic/shared` in the build workspace and
   adds `!emitlayout ... to "@shared/file.json"` artifacts there. Source shared
   files remain untouched. This build-data directory is reserved for the filter.
 - Resolves other layout destinations relative to the declaring file, allowing
@@ -254,7 +254,7 @@ Configure the following script bundler to resolve `@shared` against the staged
 folder. With esbuild (Deno):
 
 ```ts
-alias: { "@shared": join(Deno.cwd(), "data", "bedrock_ui", "shared") }
+alias: { "@shared": join(Deno.cwd(), "data", "jsonuic", "shared") }
 ```
 
 Scripts can then import `@shared/instanceddata.json` and static shared modules.
@@ -343,13 +343,13 @@ recreates technical bus items from application state.
 
 ### Released rgl filter
 
-Install with `rgl add github.com/raonygamer/BedrockUICompiler/bedrock_ui@v0.1.0-alpha.18`.
+Install with `rgl add github.com/raonygamer/jsonuic/jsonuic@v0.1.0-alpha.18`.
 Run this filter before script bundling. Node.js 18+ and an authenticated GitHub CLI (`gh auth login`) are required.
 The private repository must be accessible to that account. On Windows/Linux
 x64 the filter downloads the compiler from its pinned GitHub prerelease, verifies
-SHA-256, and caches it under `~/.cache/bedrock-ui-compiler`. Later builds work
-offline. `settings.compiler` (or `BEDROCK_UI_COMPILER`) overrides the download.
-The release also contains `bedrock_ui-filter.tar.gz` for manual installation.
+SHA-256, and caches it under `~/.cache/jsonuic`. Later builds work
+offline. `settings.compiler` (or `JSONUIC`) overrides the download.
+The release also contains `jsonuic-filter.tar.gz` for manual installation.
 Update the filter version to move to another release; builds never silently switch
 compiler versions. Clone this repository with `--recurse-submodules` to build it.
 
@@ -359,10 +359,10 @@ C++ to preserve floating-point literals such as `1.0`; strings are unchanged.
 
 ## Packed resource files
 
-`BedrockUICompiler::PackFiles` is a separate host IO library backed by the pinned
+`jsonuic::PackFiles` is a separate host IO library backed by the pinned
 `vendor/brarchive-rs` submodule. The compiler core remains pure: `compileText`
 still receives source text and a host import resolver. Core-only builds can set
-`JSONUI_COMPILER_BUILD_CLI=OFF` and `JSONUI_COMPILER_BUILD_PACK_IO=OFF` to omit Rust.
+`JSONUIC_BUILD_CLI=OFF` and `JSONUIC_BUILD_PACK_IO=OFF` to omit Rust.
 
 The CLI accepts normal logical paths such as `pack/ui/main.jsonui`, even when
 the entry lives in `pack/__brarchive/ui.brarchive`. Relative imports use the

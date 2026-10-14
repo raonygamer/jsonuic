@@ -3,7 +3,7 @@
 #include <regex>
 #include <set>
 
-namespace bedrock::jsonui::detail {
+namespace jsonuic::detail {
 std::vector<Token> lex(const std::string& file, const std::string& text) {
     // Anchored token recognition only; nesting is handled by the parser.
     static const std::regex token(
@@ -23,4 +23,4 @@ std::vector<Token> lex(const std::string& file, const std::string& text) {
     result.push_back({"", {file, offset, offset}});
     return result;
 }
-} // namespace bedrock::jsonui::detail
+} // namespace jsonuic::detail

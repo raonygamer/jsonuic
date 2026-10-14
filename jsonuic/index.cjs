@@ -37,14 +37,14 @@ async function run() {
     const project = fs.realpathSync(process.env.ROOT_DIR);
     const workspace = fs.realpathSync(process.cwd());
     if (workspace === project) throw new Error('Filter must run in a temporary build workspace.');
-    const compilerSetting = settings.compiler || process.env.BEDROCK_UI_COMPILER;
-    const localCompiler = path.resolve(__dirname, '../build', process.platform === 'win32' ? 'bedrock-ui-compiler.exe' : 'bedrock-ui-compiler');
+    const compilerSetting = settings.compiler || process.env.JSONUIC;
+    const localCompiler = path.resolve(__dirname, '../build', process.platform === 'win32' ? 'jsonuic.exe' : 'jsonuic');
     const compiler = compilerSetting
         ? path.resolve(project, compilerSetting)
         : fs.existsSync(localCompiler) ? localCompiler : await require('./download.cjs')();
-    if (!fs.existsSync(compiler)) throw new Error(`Compiler not found: ${compiler}. Build BedrockUICompiler with cmake --build build, or set settings.compiler.`);
+    if (!fs.existsSync(compiler)) throw new Error(`Compiler not found: ${compiler}. Build jsonuic with cmake --build build, or set settings.compiler.`);
     const sharedSource = path.resolve(project, settings.shared || 'shared');
-    const sharedOutput = path.join(workspace, 'data/bedrock_ui/shared');
+    const sharedOutput = path.join(workspace, 'data/jsonuic/shared');
     const inputs = files(path.join(workspace, 'RP')).filter(file => file.endsWith('.jsonui'));
     // Keep staged shared modules below the build workspace so ancestor import
     // scopes remain reachable (not under the unrelated OS temporary directory).
@@ -63,7 +63,7 @@ async function run() {
             const cached = cache.get(file);
             if (cached) {
                 ++cachedFiles;
-                console.info(`[BedrockUICompiler] ${name}: unchanged (cached)`);
+                console.info(`[jsonuic] ${name}: unchanged (cached)`);
                 return cached;
             }
             const started = Date.now();
@@ -77,11 +77,11 @@ async function run() {
             cache.put(file, bundle, started);
             const fileVerbose = verbose || bundle.verbose === true;
             for (const stage of fileVerbose ? bundle.stages ?? [] : [])
-                console.info(`[BedrockUICompiler] ${name}: ${stage.name} (${stage.milliseconds.toFixed(2)} ms)`);
+                console.info(`[jsonuic] ${name}: ${stage.name} (${stage.milliseconds.toFixed(2)} ms)`);
             if (bundle.statistics) {
                 const s = bundle.statistics;
                 const t = s.optimization?.control_trees;
-                const log = message => console.info(`[BedrockUICompiler] ${name}: ${message}`);
+                const log = message => console.info(`[jsonuic] ${name}: ${message}`);
                 if (!fileVerbose) {
                     log(`${s.bindings} declared bindings, ${s.output_bytes} bytes, ${s.compile_ms.toFixed(2)} ms`);
                 } else {
@@ -180,12 +180,12 @@ async function run() {
         fs.cpSync(shared, sharedOutput, { recursive: true });
         if (definitions) write(defsPath, JSON.stringify(definitions, null, compact ? undefined : 4) + '\n');
         for (const file of inputs) fs.unlinkSync(file);
-        console.log(`${registered.length} UI document(s); ${compiledFiles} file(s) compiled, ${cachedFiles} cached; shared files staged in data/bedrock_ui/shared.`);
+        console.log(`${registered.length} UI document(s); ${compiledFiles} file(s) compiled, ${cachedFiles} cached; shared files staged in data/jsonuic/shared.`);
     } finally {
         fs.rmSync(scratch, { recursive: true, force: true });
     }
 }
 run().catch(error => {
-    console.error(`[BedrockUICompiler] ${error.message}`);
+    console.error(`[jsonuic] ${error.message}`);
     process.exitCode = 1;
 });

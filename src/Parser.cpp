@@ -5,7 +5,7 @@
 #include <regex>
 #include <set>
 
-namespace bedrock::jsonui::detail {
+namespace jsonuic::detail {
 class Parser {
 public:
     Parser(Context& context, const std::string& file, const std::string& text);
@@ -1941,4 +1941,4 @@ Module Parser::parse() {
             c.result.references.push_back({source, arrayDeclarations.at(name).front()});
     return module;
 }
-} // namespace bedrock::jsonui::detail
+} // namespace jsonuic::detail

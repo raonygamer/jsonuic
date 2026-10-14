@@ -1,8 +1,8 @@
 #include "../src/NativeExpression.hpp"
 #include <iostream>
 #include <stdexcept>
-using namespace bedrock::jsonui::detail;
-using bedrock::jsonui::Json;
+using namespace jsonuic::detail;
+using jsonuic::Json;
 void require(bool value, const char* message) {
     if (!value)
         throw std::runtime_error(message);

@@ -1,8 +1,8 @@
 #include "../src/BindingOptimization.hpp"
 #include <iostream>
 #include <stdexcept>
-using namespace bedrock::jsonui;
-using namespace bedrock::jsonui::detail;
+using namespace jsonuic;
+using namespace jsonuic::detail;
 void require(bool b, const char* message) {
     if (!b)
         throw std::runtime_error(message);

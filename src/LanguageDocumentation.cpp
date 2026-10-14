@@ -1,5 +1,5 @@
-#include "BedrockJsonUI/LanguageDocumentation.hpp"
-namespace bedrock::jsonui {
+#include "jsonuic/LanguageDocumentation.hpp"
+namespace jsonuic {
 const std::map<std::string, std::string>& languageDocumentation() {
     static const std::map<std::string, std::string> docs = {
         {"!language", R"doc(Required first directive in every source module: `!language 8;`. Use a literal integer from 1 through 8, or `!language latest;` to select the compiler's highest supported version (currently 8). The semicolon is required; comments may precede it. `latest` follows newer versions when the compiler is upgraded; numeric declarations remain pinned. Missing, duplicate, late or unsupported versions are errors. Generated native JSON never contains this directive.
@@ -91,4 +91,4 @@ Mandatory type bounds, constants, repetition and physical allocation always eval
     };
     return docs;
 }
-} // namespace bedrock::jsonui
+} // namespace jsonuic

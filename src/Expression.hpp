@@ -4,7 +4,7 @@
 #include <memory>
 #include <optional>
 
-namespace bedrock::jsonui::detail {
+namespace jsonuic::detail {
 inline int64_t arithmetic(int64_t a, const std::string& op, int64_t b, const SourceSpan& source) {
     constexpr auto low = std::numeric_limits<int64_t>::min();
     constexpr auto high = std::numeric_limits<int64_t>::max();
@@ -137,4 +137,4 @@ public:
         return result;
     }
 };
-} // namespace bedrock::jsonui::detail
+} // namespace jsonuic::detail

@@ -4,7 +4,7 @@
 #include <cctype>
 #include <functional>
 
-namespace bedrock::jsonui::detail {
+namespace jsonuic::detail {
 std::string nativeExpression(const std::string& expression);
 // Preserve quoted data and replace complete property/variable tokens only.
 std::string rewriteNativeTokens(const std::string& text,
@@ -483,4 +483,4 @@ std::set<std::string> optimizeBindings(Json& document, const GeneratedBindingTar
     optimizer.run();
     return optimizer.createdNames();
 }
-} // namespace bedrock::jsonui::detail
+} // namespace jsonuic::detail

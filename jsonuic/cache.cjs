@@ -9,12 +9,12 @@ const inside = (root, file) => {
     return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 };
 module.exports = function planCache({ project, workspace, scratch, shared, sharedSource, compiler, compact, verbose }) {
-    const directory = path.join(project, '.regolith', 'cache', 'bedrock_ui');
+    const directory = path.join(project, '.regolith', 'cache', 'jsonuic');
     // Native realpath expands Windows 8.3 aliases; the JS realpath implementation
     // can retain RUNNER~1 while the C++ compiler reports the long user directory.
     const roots = Object.fromEntries(Object.entries({ shared, scratch, workspace })
         .map(([key, root]) => [key, fs.realpathSync.native(root)]));
-    const trace = message => { if (verbose) console.info(`[BedrockUICompiler] Cache: ${message}`); };
+    const trace = message => { if (verbose) console.info(`[jsonuic] Cache: ${message}`); };
     const encode = file => {
         file = path.resolve(file);
         try { file = fs.realpathSync.native(file); } catch {}

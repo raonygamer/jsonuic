@@ -1,5 +1,5 @@
 #include "Internal.hpp"
-namespace bedrock::jsonui::detail {
+namespace jsonuic::detail {
 std::string nativeMember(const std::string& name) {
     if (name.find_first_of(".[") == std::string::npos)
         return name;
@@ -30,8 +30,8 @@ Json spanJson(const SourceSpan& span) {
 SourceSpan getSpan(const Json& value) {
     return {value.at("file"), value.at("begin"), value.at("end")};
 }
-} // namespace bedrock::jsonui::detail
-namespace bedrock::jsonui {
+} // namespace jsonuic::detail
+namespace jsonuic {
 using namespace detail;
 Compiler::Compiler(Options options) : mOptions(std::move(options)) {}
 Result Compiler::compileText(const std::string& file, const std::string& text) const {
@@ -129,4 +129,4 @@ Json Result::statistics() const {
             {"template_specializations", templates},
             {"optimization", optimizationStatistics}};
 }
-} // namespace bedrock::jsonui
+} // namespace jsonuic

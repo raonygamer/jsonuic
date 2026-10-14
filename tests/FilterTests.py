@@ -10,7 +10,7 @@ import unittest
 
 COMPILER = str(Path(sys.argv.pop(1)).resolve())
 ROOT = Path(__file__).resolve().parents[1]
-FILTER = ROOT / 'regolith/index.cjs'
+FILTER = ROOT / 'jsonuic/index.cjs'
 
 class FilterTests(unittest.TestCase):
     def setUp(self):
@@ -23,7 +23,7 @@ class FilterTests(unittest.TestCase):
         shutil.copytree(self.project / 'packs/RP', self.work / 'RP')
         self.source = self.work / 'RP/ui/reservoir.jsonui'
         self.output = self.source.with_suffix('.json')
-        self.manifest = self.work / 'data/bedrock_ui/shared/instanceddata.json'
+        self.manifest = self.work / 'data/jsonuic/shared/instanceddata.json'
 
     def run_filter(self, **settings):
         return subprocess.run(['node', str(FILTER), json.dumps({'compiler': COMPILER, **settings})],
@@ -184,7 +184,7 @@ class FilterTests(unittest.TestCase):
         self.assertEqual(self.call_count(), before)
         self.assertEqual(self.output.read_text(), '{"keep":true}')
         self.fresh_workspace()
-        for entry in (self.project / '.regolith/cache/bedrock_ui').glob('*.json'):
+        for entry in (self.project / '.regolith/cache/jsonuic').glob('*.json'):
             entry.write_text('{ corrupt')
         result = self.run_filter()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -232,7 +232,7 @@ class FilterTests(unittest.TestCase):
                                '!emitlayout(data) to "@shared/layout.json";')
         result = self.run_filter()
         self.assertEqual(result.returncode, 0, result.stderr)
-        emitted = json.loads((self.work / 'data/bedrock_ui/shared/layout.json').read_text())
+        emitted = json.loads((self.work / 'data/jsonuic/shared/layout.json').read_text())
         self.assertEqual(emitted['structures']['Data']['fields']['Type']['enum']['members']['Water'], 2)
         self.assertEqual((self.project / 'shared/protocol.jsonui').read_text(), original)
         self.assertFalse(list(self.work.glob('.bedrock-ui-filter-*')))
@@ -302,8 +302,8 @@ class FilterTests(unittest.TestCase):
         cfg = {'name': 'compiler-filter-test', 'author': 'test',
             'packs': {'resourcePack': 'packs/RP', 'behaviorPack': 'packs/BP'},
             'regolith': {'formatVersion': '1.4.0', 'dataPath': 'packs/data',
-                'filterDefinitions': {'bedrock_ui': {'runWith': 'nodejs', 'script': str(FILTER)}},
-                'profiles': {'test': {'filters': [{'filter': 'bedrock_ui', 'settings': {'compiler': COMPILER}}],
+                'filterDefinitions': {'jsonuic': {'runWith': 'nodejs', 'script': str(FILTER)}},
+                'profiles': {'test': {'filters': [{'filter': 'jsonuic', 'settings': {'compiler': COMPILER}}],
                     'export': {'target': 'local'}}}}}
         for folder in ['BP', 'data']:
             (self.project / 'packs' / folder).mkdir()

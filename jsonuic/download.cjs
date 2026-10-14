@@ -8,8 +8,8 @@ const release = require('./compiler-release.json');
 module.exports = async function compilerDownload() {
   if (process.arch !== 'x64' || !['linux', 'win32'].includes(process.platform))
     throw new Error('Automatic compiler downloads support Linux and Windows x64. Set settings.compiler for another platform.');
-  const name = `bedrock-ui-compiler-${process.platform === 'win32' ? 'windows' : 'linux'}-x64${process.platform === 'win32' ? '.exe' : ''}`;
-  const directory = path.join(os.homedir(), '.cache', 'bedrock-ui-compiler', release.tag);
+  const name = `jsonuic-${process.platform === 'win32' ? 'windows' : 'linux'}-x64${process.platform === 'win32' ? '.exe' : ''}`;
+  const directory = path.join(os.homedir(), '.cache', 'jsonuic', release.tag);
   const file = path.join(directory, name);
   const checksum = file + '.sha256';
   if (fs.existsSync(file) && fs.existsSync(checksum)) {

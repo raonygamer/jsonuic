@@ -1,7 +1,7 @@
 #include "Internal.hpp"
 #include <sstream>
 
-namespace bedrock::jsonui::detail {
+namespace jsonuic::detail {
 std::string controlPath(const std::string& pointer) {
     std::istringstream stream(pointer);
     std::string part, result;
@@ -121,4 +121,4 @@ void emitLayouts(Context& context, const Module& module) {
         context.result.artifacts.push_back({emission.destination, std::move(layout), emission.source});
     }
 }
-} // namespace bedrock::jsonui::detail
+} // namespace jsonuic::detail

@@ -2,7 +2,7 @@
 #include "NativeExpression.hpp"
 #include <algorithm>
 
-namespace bedrock::jsonui::detail {
+namespace jsonuic::detail {
 namespace {
 Json relay(const std::string& source, const std::string& property) {
     return {{"binding_type", "view"},
@@ -373,4 +373,4 @@ void collapsePayloadRelays(Context& context, Module& module,
     context.result.optimizationStatistics["relays"] = {
         {"removed_bindings", removed}, {"saved_bytes", before - module.document.dump().size()}};
 }
-} // namespace bedrock::jsonui::detail
+} // namespace jsonuic::detail

@@ -5,7 +5,7 @@
 #include <optional>
 #include <stdexcept>
 
-namespace bedrock::jsonui::detail {
+namespace jsonuic::detail {
 NativeType nativeType(const Json& value) {
     if (value.is_number_float())
         return NativeType::Float;
@@ -495,4 +495,4 @@ void optimizeGeneratedExpressions(Context& context, Json& document, const Genera
     stats["simplified"] = stats.value("simplified", size_t{0}) + expressions;
     stats["saved_bytes"] = stats.value("saved_bytes", size_t{0}) + saved;
 }
-} // namespace bedrock::jsonui::detail
+} // namespace jsonuic::detail

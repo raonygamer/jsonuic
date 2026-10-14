@@ -2,7 +2,7 @@
 #include <filesystem>
 #include <string>
 #include <vector>
-namespace bedrock::jsonui {
+namespace jsonuic {
 // Host IO only; the compiler core remains independent of filesystem/archive access.
 // Logical pack paths map to __brarchive/<directory>.brarchive entries. Loose files win.
 class PackFiles {
@@ -17,4 +17,4 @@ public:
                                                    const std::filesystem::path& directory);
     static void clearCache();
 };
-} // namespace bedrock::jsonui
+} // namespace jsonuic
