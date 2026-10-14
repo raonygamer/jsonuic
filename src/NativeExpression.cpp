@@ -256,7 +256,8 @@ std::string delimiters(const std::string& expression) {
 std::vector<std::pair<std::string, std::string>>
 extractNativeCommonExpressions(std::vector<std::string>& expressions,
                                const std::function<std::string()>& fresh, size_t limit,
-                               size_t compactTokenBytes, size_t maxDepth) {
+                               size_t compactTokenBytes, size_t maxDepth, const Options& options) {
+    ProfileScope profile(options, "Parse expression trees");
     std::vector<std::unique_ptr<Node>> trees;
     const NativeExpressionTypes types;
     try {
@@ -267,7 +268,9 @@ extractNativeCommonExpressions(std::vector<std::string>& expressions,
     }
     std::vector<std::pair<std::string, std::string>> helpers;
     std::map<std::string, size_t> depths;
+    profile.step("Search and extract helpers");
     for (size_t iteration = 0; iteration < limit; ++iteration) {
+        ProfileScope iterationProfile(options, "Collect and serialize candidates");
         struct Candidate {
             size_t count = 0, cost = 0;
         };
@@ -284,6 +287,7 @@ extractNativeCommonExpressions(std::vector<std::string>& expressions,
         };
         for (const auto& tree : trees)
             collect(*tree);
+        iterationProfile.step("Score candidates");
         std::string best;
         size_t benefit = 0, bestBytes = 0, bestDepth = 0;
         for (const auto& [expression, candidate] : candidates) {
@@ -316,6 +320,7 @@ extractNativeCommonExpressions(std::vector<std::string>& expressions,
         }
         if (best.empty())
             break;
+        iterationProfile.step("Replace selected subtrees");
         const auto name = fresh();
         depths[name] = bestDepth;
         helpers.emplace_back(name, nativeExpression("(" + best + ")"));
@@ -334,6 +339,7 @@ extractNativeCommonExpressions(std::vector<std::string>& expressions,
         for (auto& tree : trees)
             replace(tree);
     }
+    profile.step("Emit rewritten expressions");
     if (!helpers.empty())
         for (size_t i = 0; i < trees.size(); ++i)
             expressions[i] = nativeExpression("(" + emit(*trees[i]) + ")");
@@ -449,6 +455,7 @@ void optimizeGeneratedExpressions(Context& context, Json& document, const Genera
                                   const NativeExpressionTypes& rawTypes, const BindingSourceOwners& owners) {
     size_t expressions = 0, saved = 0;
     for (const auto& [path, generated] : targets) {
+        ProfileScope profile(context.options, "Collect control types");
         auto& control = document[Json::json_pointer(path)];
         if (!control.contains("bindings"))
             continue;
@@ -462,7 +469,9 @@ void optimizeGeneratedExpressions(Context& context, Json& document, const Genera
         for (const auto& [key, value] : bag.items())
             if (key.starts_with("#jx_literal_"))
                 types[key] = nativeType(value);
+        profile.step("Rewrite control expressions");
         for (auto& binding : control["bindings"]) {
+            ProfileScope bindingProfile(context.options, "Resolve input types");
             const auto target = binding.value("target_property_name", "");
             if (!generated.contains(target))
                 continue;
@@ -478,10 +487,13 @@ void optimizeGeneratedExpressions(Context& context, Json& document, const Genera
                     inputs.insert(rawTypes.begin(), rawTypes.end());
             }
             const auto expression = binding.value("source_property_name", "");
+            bindingProfile.step("Infer expression type");
             types[target] = nativeExpressionType(expression, inputs);
             if (!expression.starts_with('('))
                 continue;
+            bindingProfile.step("Parse and simplify expression");
             const auto simplified = simplifyNativeExpression(expression, inputs);
+            bindingProfile.step("Apply simplified expression");
             if (simplified != expression) {
                 binding["source_property_name"] = simplified;
                 ++expressions;

@@ -4,6 +4,31 @@
 #include <set>
 #include <stdexcept>
 namespace jsonuic::detail {
+// No clocks or allocations when profiling is disabled. Scope exits are reported
+// on early returns and compiler failures as well as the successful path.
+class ProfileScope {
+    const Options& options;
+    const char* name;
+
+public:
+    ProfileScope(const Options& options, const char* name) : options(options), name(name) {
+        if (options.onProfile)
+            options.onProfile(name, true);
+    }
+    ProfileScope(const ProfileScope&) = delete;
+    ProfileScope& operator=(const ProfileScope&) = delete;
+    void step(const char* next) {
+        if (options.onProfile) {
+            options.onProfile(name, false);
+            options.onProfile(next, true);
+        }
+        name = next;
+    }
+    ~ProfileScope() {
+        if (options.onProfile)
+            options.onProfile(name, false);
+    }
+};
 inline constexpr uint64_t SlotCapacity = uint64_t{1} << 32;
 struct Failure : std::runtime_error {
     SourceSpan span;

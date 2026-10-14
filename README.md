@@ -343,7 +343,7 @@ recreates technical bus items from application state.
 
 ### Released rgl filter
 
-Install with `rgl add github.com/raonygamer/jsonuic/jsonuic@v0.1.0-alpha.37`.
+Install with `rgl add github.com/raonygamer/jsonuic/jsonuic@v0.1.0-alpha.38`.
 Run this filter before script bundling. Node.js 18+ and an authenticated GitHub CLI (`gh auth login`) are required.
 The private repository must be accessible to that account. On Windows/Linux
 x64 the filter downloads the compiler from its pinned GitHub prerelease, verifies
@@ -662,3 +662,17 @@ stderr. Profiling does not enable verbose diagnostics or change optimization.
 For a compile without the filter cache, invoke the executable directly in a new
 process. This avoids compiler/filter cache reuse; it does not flush the operating
 system's filesystem cache.
+
+Detailed optimization scopes are aggregated by stage and nested path. Each
+reports inclusive `total_ms`, exclusive `self_ms`, `calls`, and the slowest call
+(`max_ms`). Child time is already included in its parent; do not add both.
+With `--plan --profiler`, these records are available in the `profile` JSON array.
+Without `--profiler`, detail instrumentation does not read clocks or allocate
+profiling records. Profiling overhead is included in the measured wall time.
+
+The breakdown includes expression type inference and simplification, binding
+deduplication/fusion/hoisting, payload consumer validation and source remapping,
+decoder candidate collection/scoring/replacement, placement constraint solving,
+decoder fusion and source remapping, tree unification/benefit checks/factoring,
+and name allocation/document rewriting. Parsing also separates lexing,
+definition expansion, imports, and document/template processing.

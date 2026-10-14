@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **8**, compiler **0.1.0-alpha.37**. The compiler produces ordinary
+Language version **8**, compiler **0.1.0-alpha.38**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.

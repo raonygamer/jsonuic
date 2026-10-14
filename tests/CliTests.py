@@ -7,7 +7,7 @@ import tempfile
 
 compiler = pathlib.Path(sys.argv[1]).resolve()
 version = subprocess.run([str(compiler), "--version"], check=True, capture_output=True, text=True)
-assert "0.1.0-alpha.37" in version.stdout and "language 8" in version.stdout
+assert "0.1.0-alpha.38" in version.stdout and "language 8" in version.stdout
 with tempfile.TemporaryDirectory(prefix="jsonuic-cli-") as directory:
     root = pathlib.Path(directory)
     shared = root / "shared"
@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory(prefix="jsonuic-cli-") as directory:
     plan = subprocess.run([str(compiler), str(source), "--shared", str(shared), "--plan"],
                           check=True, capture_output=True, text=True)
     bundle = json.loads(plan.stdout)
-    assert bundle["language_version"] == 5 and bundle["compiler_version"] == "0.1.0-alpha.37"
+    assert bundle["language_version"] == 5 and bundle["compiler_version"] == "0.1.0-alpha.38"
     assert json.loads(bundle["document"])["namespace"] == "test"
     assert bundle["artifacts"][0]["path"] == "@shared/instanceddata.json"
     statistics = bundle['statistics']
@@ -56,6 +56,34 @@ with tempfile.TemporaryDirectory(prefix="jsonuic-cli-") as directory:
     profiled_bundle = json.loads(profiled.stdout)
     assert profiled_bundle["document"] == bundle["document"]
     assert profiled_bundle["artifacts"] == bundle["artifacts"]
+
+    assert "profile" not in bundle
+    details = profiled_bundle["profile"]
+    assert details and any("Fuse bindings" in d["path"] for d in details)
+    assert any("Remap source locations" in d["path"] for d in details)
+    assert any("Lex source" in d["path"] for d in details)
+    for d in details:
+        assert d["calls"] >= 1
+        assert 0 <= d["self_ms"] <= d["total_ms"] + 1e-6
+        assert 0 <= d["max_ms"] <= d["total_ms"] + 1e-6
+        assert d["stage"] in [s["name"] for s in profiled_bundle["stages"]]
+    lookup = {(d["stage"], d["path"]): d for d in details}
+    for d in details:
+        children = [c for c in details if c["stage"] == d["stage"]
+                    and c["path"].rsplit(" / ", 1)[0] == d["path"] and " / " in c["path"]]
+        assert abs(d["self_ms"] + sum(c["total_ms"] for c in children) - d["total_ms"]) < 0.001
+    assert "[jsonuic profiler detail]" in profiled.stderr
+
+    extra_import = shared / "other.jsonui"
+    extra_import.write_text("!language 5; !export const Other = 1;")
+    source.write_text(text.replace('from "@shared/types.jsonui";',
+                                  'from "@shared/types.jsonui"; !import { Other } from "@shared/other.jsonui";'))
+    repeated = subprocess.run([str(compiler), str(source), "--shared", str(shared), "--plan", "--profiler"],
+                              check=True, capture_output=True, text=True)
+    repeated_details = json.loads(repeated.stdout)["profile"]
+    assert any(d["calls"] == 2 and d["path"].endswith("Resolve and read import") for d in repeated_details)
+    extra_import.unlink()
+    source.write_text(text)
     assert "[jsonuic profiler]" not in plan.stderr
     timings = re.findall(r"\[jsonuic profiler\] (.+): ([0-9.]+) ms", profiled.stderr)
     measured = dict((name, float(value)) for name, value in timings)

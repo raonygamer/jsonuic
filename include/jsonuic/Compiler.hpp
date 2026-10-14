@@ -7,7 +7,7 @@
 namespace jsonuic {
 using Json = nlohmann::ordered_json;
 inline constexpr int LanguageVersion = 8;
-inline constexpr const char* CompilerVersion = "0.1.0-alpha.37";
+inline constexpr const char* CompilerVersion = "0.1.0-alpha.38";
 struct SourceSpan {
     std::string file;
     size_t begin = 0, end = 0; // UTF-8 byte offsets; end is exclusive.
@@ -60,6 +60,8 @@ struct Options {
     std::function<Source(const std::string& importer, const std::string& specifier)> resolveImport;
     // Optional host progress observer. The library never prints to stdout/stderr.
     std::function<void(const std::string& stage)> onStage;
+    // Optional balanced detail scopes. Repeated/nested scopes are aggregated by the host.
+    std::function<void(const char* name, bool entering)> onProfile;
 };
 class Compiler {
 public:

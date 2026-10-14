@@ -1091,7 +1091,7 @@ public:
         if (module.optimization.bindings) {
             if (c.options.onStage)
                 c.options.onStage("Optimize bindings: CSE, fusion and hoisting");
-            const auto created = optimizeBindings(module.document, generatedBindings, bindingSourceOwners);
+            const auto created = optimizeBindings(module.document, generatedBindings, bindingSourceOwners, c.options);
             ownedNames.insert(created.begin(), created.end());
             if (c.options.onStage)
                 c.options.onStage("Simplify expressions after binding optimization");

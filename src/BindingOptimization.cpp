@@ -42,6 +42,7 @@ std::string rewriteNativeTokens(const std::string& text,
     return result;
 }
 void compactBindingNames(Context& context, Module& module) {
+    ProfileScope profile(context.options, "Measure input and reserve names");
     const auto before = module.document.dump().size();
     std::set<std::string> reserved;
     std::function<void(const Json&)> collect = [&](const Json& value) {
@@ -60,6 +61,7 @@ void compactBindingNames(Context& context, Module& module) {
             });
     };
     collect(module.document);
+    profile.step("Allocate compact names");
     std::map<std::string, std::string> names;
     size_t next = 0;
     for (const auto& property : module.privateProperties) {
@@ -112,7 +114,9 @@ void compactBindingNames(Context& context, Module& module) {
             return rewriteNativeTokens(value.get<std::string>(), rename);
         return value;
     };
+    profile.step("Rewrite document");
     module.document = rewrite(module.document);
+    profile.step("Remap source locations");
     for (auto& mapping : context.result.mappings) {
         std::string pointer;
         // Property bags, parameter defaults and parameterized control names.
@@ -126,6 +130,7 @@ void compactBindingNames(Context& context, Module& module) {
         }
         mapping.pointer = pointer;
     }
+    profile.step("Collect statistics");
     context.result.optimizationStatistics["names"] = {
         {"renamed", names.size()},
         {"variables", module.privateVariables.size()},
@@ -467,20 +472,26 @@ public:
     const std::set<std::string>& createdNames() const {
         return created;
     }
-    void run() {
+    void run(const Options& options) {
+        ProfileScope profile(options, "Deduplicate bindings");
         for (const auto& [path, generatedTargets] : targets)
             deduplicate(document[Json::json_pointer(path)], generatedTargets);
+        profile.step("Hoist common expressions (before fusion)");
         hoist();
+        profile.step("Fuse bindings");
         for (const auto& [path, generatedTargets] : targets)
             fuse(path, document[Json::json_pointer(path)], generatedTargets);
+        profile.step("Hoist common expressions (after fusion)");
         hoist();
     }
 };
 } // namespace
 std::set<std::string> optimizeBindings(Json& document, const GeneratedBindingTargets& targets,
-                                       BindingSourceOwners& owners) {
+                                       BindingSourceOwners& owners, const Options& options) {
+    ProfileScope profile(options, "Reserve names");
     Optimizer optimizer(document, targets, owners);
-    optimizer.run();
+    profile.step("Rewrite bindings");
+    optimizer.run(options);
     return optimizer.createdNames();
 }
 } // namespace jsonuic::detail

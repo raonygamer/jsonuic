@@ -11,5 +11,5 @@ std::string rewriteNativeTokens(const std::string& text,
                                 const std::function<std::string(const std::string&)>& replace);
 void compactBindingNames(Context& context, Module& module);
 std::set<std::string> optimizeBindings(Json& document, const GeneratedBindingTargets& targets,
-                                       BindingSourceOwners& owners);
+                                       BindingSourceOwners& owners, const Options& options = {});
 } // namespace jsonuic::detail

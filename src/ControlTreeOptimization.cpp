@@ -351,6 +351,7 @@ class Optimizer {
             });
     }
     void factor(std::vector<Candidate> candidates) {
+        ProfileScope profile(context.options, "Unify candidate trees");
         if (candidates.size() < 2)
             return;
         std::string name;
@@ -365,6 +366,7 @@ class Optimizer {
         auto common = unifier.build(values, paths);
         if (!unifier.valid)
             return;
+        profile.step("Derive parameters and preserve literals");
         const auto derivedHere = unifier.deriveOffsets(common);
         common.update(unifier.defaults);
         // A derived definition initializes its parameters before inherited locals
@@ -403,6 +405,7 @@ class Optimizer {
                     common[token + "|default"] = literal;
             }
         }
+        profile.step("Measure factoring benefit");
         const auto inherited = inheritance(candidates.front().key);
         const auto baseKey = name + (inherited.empty() ? "" : "@" + inherited);
         size_t oldBytes = 0, newBytes = baseKey.size() + common.dump().size();
@@ -415,6 +418,7 @@ class Optimizer {
         }
         if (oldBytes <= newBytes + 128)
             return;
+        profile.step("Rewrite factored instances");
         derived += derivedHere;
         for (const auto& [signature, parameter] : unifier.parameters)
             if (unifier.defaults.contains(parameter + "|default"))
@@ -595,20 +599,26 @@ public:
         reserve(module.document);
     }
     void run(const std::vector<PayloadTransportGroup>& readerGroups) {
+        ProfileScope profile(context.options, "Measure input");
         const auto before = module.document.dump().size();
+        profile.step("Inline templates");
         inlineTemplates();
+        profile.step("Factor template families");
         std::vector<std::pair<std::string, std::string>> templates;
         for (const auto& [key, family] : module.templateSpecializations)
             if (module.document.contains(key))
                 templates.emplace_back("/" + pointerKey(key), key);
         groups(templates, true);
+        profile.step("Factor control subtrees");
         std::vector<std::string> roots;
         for (auto it = module.document.begin(); it != module.document.end(); ++it)
             if (it.value().is_object())
                 roots.push_back("/" + pointerKey(it.key()));
         for (const auto& root : roots)
             visit(root);
+        profile.step("Factor payload readers");
         factorReaders(readerGroups);
+        profile.step("Emit bases and collect statistics");
         for (const auto& [key, body] : bases)
             module.document[key] = body;
         const auto after = module.document.dump().size();

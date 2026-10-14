@@ -109,6 +109,7 @@ private:
     Json allocationExpression(int minimum = 0, size_t depth = 0);
 };
 Module Context::load(const std::string& file, const std::string& text) {
+    ProfileScope profile(options, "Load module");
     if (loading.contains(file))
         throw Failure("Cyclic import", {file, 0, 0});
     if (modules.contains(file))
@@ -121,7 +122,7 @@ Module Context::load(const std::string& file, const std::string& text) {
     return module;
 }
 Parser::Parser(Context& context, const std::string& file, const std::string& text)
-    : c(context), tokens(lex(file, text)), sourceText(text) {}
+    : c(context), tokens([&] { ProfileScope profile(c.options, "Lex source"); return lex(file, text); }()), sourceText(text) {}
 void Parser::requireVersion(int minimum, const std::string& feature, const SourceSpan& source) const {
     if (module.languageVersion < minimum)
         throw Failure(feature + " requires !language " + std::to_string(minimum) +
@@ -1838,8 +1839,11 @@ void Parser::emitLayout() {
     module.emissions.push_back(std::move(emission));
 }
 Module Parser::parse() {
+    ProfileScope profile(c.options, "Read language header");
     languageHeader();
+    profile.step("Expand definitions");
     expandDefinitions();
+    profile.step("Parse declarations and imports");
     while (peek().text.starts_with("!")) {
         if (peek().text == "!compiler")
             compilerOptions();
@@ -1862,7 +1866,9 @@ Module Parser::parse() {
             try {
                 if (!c.options.resolveImport)
                     throw Failure("Imports require a host resolver", pathToken.span);
+                ProfileScope importProfile(c.options, "Resolve and read import");
                 auto source = c.options.resolveImport(pathToken.span.file, path);
+                importProfile.step("Parse imported module");
                 imported = c.load(source.id, source.text);
                 requireVersion(imported.languageVersion, "Importing '" + path + "'", pathToken.span);
             } catch (const Failure&) {
@@ -1923,8 +1929,10 @@ Module Parser::parse() {
             }
         }
     }
+    profile.step("Parse document and specialize templates");
     if (!peek().text.empty())
         module.document = value("");
+    profile.step("Finalize module");
     for (auto it = generatedTemplates.begin(); it != generatedTemplates.end(); ++it) {
         if (module.document.contains(it.key()))
             throw Failure("Generated template name collides with a control: " + it.key(), {});

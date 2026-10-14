@@ -13,6 +13,7 @@ Json relay(const std::string& source, const std::string& property) {
 } // namespace
 void optimizePayloadTransport(Context& context, Module& module,
                               const std::vector<PayloadTransportGroup>& groups) {
+    ProfileScope profile(context.options, "Measure input and reserve names");
     const auto before = module.document.dump().size();
     size_t slots = 0, fields = 0, removed = 0, sequence = 0;
     std::set<std::string> reserved;
@@ -40,7 +41,9 @@ void optimizePayloadTransport(Context& context, Module& module,
         reserved.insert(name);
         return name;
     };
+    profile.step("Process payload groups");
     for (const auto& info : groups) {
+        ProfileScope groupProfile(context.options, "Analyze relay candidates");
         auto& group = module.document[Json::json_pointer(info.groupPath)];
         auto& owner = module.document[Json::json_pointer(info.ownerPath)];
         if (!group.contains("bindings") || !owner.contains("bindings"))
@@ -97,6 +100,7 @@ void optimizePayloadTransport(Context& context, Module& module,
             moving.push_back({upstream, decoder, readers.at(reader), target, decode});
             ownerRelays.insert(upstream);
         }
+        groupProfile.step("Validate consumers");
         // Preserve authored consumers of intermediate group/reader properties.
         std::function<void(const Json&, const std::string&)> consumers;
         consumers = [&](const Json& value, const std::string& path) {
@@ -136,6 +140,7 @@ void optimizePayloadTransport(Context& context, Module& module,
                 valid = false;
         if (!valid || moving.size() <= payloads.size())
             continue;
+        groupProfile.step("Rewrite payload bindings");
         const auto minimum = fresh("#jx_transport_int_min_");
         Json groupBindings = Json::array(), ownerBindings = Json::array();
         for (const auto& [reader, payload] : payloads) {
@@ -173,6 +178,7 @@ void optimizePayloadTransport(Context& context, Module& module,
                 ownerIndices[i] = ownerBindings.size();
                 ownerBindings.push_back(owner["bindings"][i]);
             }
+        groupProfile.step("Remap owner source locations");
         for (auto& mapping : context.result.mappings) {
             const auto ownerPrefix = info.ownerPath + "/bindings/";
             const auto groupPrefix = info.groupPath + "/bindings/";
@@ -201,6 +207,7 @@ void optimizePayloadTransport(Context& context, Module& module,
                 }
             }
         }
+        groupProfile.step("Rewrite readers and remap source locations");
         for (const auto& [path, moved] : indices) {
             auto& reader = module.document[Json::json_pointer(path)];
             Json bindings = Json::array();
@@ -226,6 +233,7 @@ void optimizePayloadTransport(Context& context, Module& module,
         fields += moving.size();
         removed += 2 * (moving.size() - payloads.size());
     }
+    profile.step("Collect statistics");
     const auto after = module.document.dump().size();
     context.result.optimizationStatistics["payload_transport"] = {
         {"relayed_slots", slots},
@@ -235,6 +243,7 @@ void optimizePayloadTransport(Context& context, Module& module,
 }
 void optimizeDecoderExpressions(Context& context, Module& module,
                                 const std::vector<PayloadTransportGroup>& groups) {
+    ProfileScope profile(context.options, "Measure input and reserve names");
     size_t count = 0, sequence = 0;
     const auto before = module.document.dump().size();
     std::set<std::string> owners, reserved;
@@ -255,7 +264,9 @@ void optimizeDecoderExpressions(Context& context, Module& module,
             });
     };
     collect(module.document);
+    profile.step("Process decoder owners");
     for (const auto& group : groups) {
+        ProfileScope ownerProfile(context.options, "Collect decoder expressions");
         if (!owners.insert(group.ownerPath).second)
             continue;
         auto& owner = module.document[Json::json_pointer(group.ownerPath)];
@@ -274,6 +285,7 @@ void optimizeDecoderExpressions(Context& context, Module& module,
         }
         if (indices.empty())
             continue;
+        ownerProfile.step("Extract common expressions");
         const auto helpers = extractNativeCommonExpressions(
             expressions,
             [&] {
@@ -288,9 +300,10 @@ void optimizeDecoderExpressions(Context& context, Module& module,
             std::min(size_t{128}, expressions.size()),
             module.optimization.names
                 ? 2 + std::to_string(module.privateProperties.size() + expressions.size()).size()
-                : 0);
+                : 0, 3, context.options);
         if (helpers.empty())
             continue;
+        ownerProfile.step("Rebuild bindings");
         for (size_t i = 0; i < indices.size(); ++i)
             bindings[indices[i]]["source_property_name"] = expressions[i];
         Json result = Json::array();
@@ -302,6 +315,7 @@ void optimizeDecoderExpressions(Context& context, Module& module,
                                       {"target_property_name", name}});
             result.push_back(bindings[i]);
         }
+        ownerProfile.step("Remap source locations");
         const auto prefix = group.ownerPath + "/bindings/";
         for (auto& mapping : context.result.mappings)
             if (mapping.pointer.starts_with(prefix)) {
@@ -315,15 +329,19 @@ void optimizeDecoderExpressions(Context& context, Module& module,
         bindings = std::move(result);
         count += helpers.size();
     }
+    profile.step("Collect statistics");
     const auto after = module.document.dump().size();
     context.result.optimizationStatistics["decoders"] = {
         {"shared_expressions", count}, {"saved_bytes", before > after ? before - after : 0}};
 }
 void collapsePayloadRelays(Context& context, Module& module,
                            const std::vector<PayloadTransportGroup>& groups) {
+    ProfileScope profile(context.options, "Measure input and reserve names");
     const auto before = module.document.dump().size();
     size_t removed = 0;
+    profile.step("Process relay groups");
     for (const auto& info : groups) {
+        ProfileScope relayProfile(context.options, "Validate relay chains");
         auto& group = module.document[Json::json_pointer(info.groupPath)];
         auto& owner = module.document[Json::json_pointer(info.ownerPath)];
         if (!group.contains("bindings") || !group["bindings"].is_array() || !owner.contains("bindings"))
@@ -353,11 +371,13 @@ void collapsePayloadRelays(Context& context, Module& module,
         }
         if (consumers.size() != relays.size())
             continue;
+        relayProfile.step("Rewrite relays");
         // Both hops use the same native default/global control-name resolver.
         // Readers stay under their collection panel; only the property relay
         // disappears. Scoped/conditional/authored bindings do not match above.
         for (const auto& [target, index] : consumers)
             owner["bindings"][index] = relays.at(target);
+        relayProfile.step("Remap source locations");
         const auto prefix = info.groupPath + "/bindings/";
         for (auto& mapping : context.result.mappings)
             if (mapping.pointer.starts_with(prefix)) {
@@ -370,6 +390,7 @@ void collapsePayloadRelays(Context& context, Module& module,
         removed += group["bindings"].size();
         group.erase("bindings");
     }
+    profile.step("Collect statistics");
     context.result.optimizationStatistics["relays"] = {
         {"removed_bindings", removed}, {"saved_bytes", before - module.document.dump().size()}};
 }

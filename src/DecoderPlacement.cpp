@@ -24,6 +24,7 @@ struct Use {
 };
 } // namespace
 void placeDecoders(Context& context, Module& module, const std::vector<PayloadTransportGroup>& groups) {
+    ProfileScope profile(context.options, "Measure input and collect controls");
     const auto before = module.document.dump().size();
     size_t moved = 0, fused = 0;
     std::map<std::string, Control> controls;
@@ -44,6 +45,7 @@ void placeDecoders(Context& context, Module& module, const std::vector<PayloadTr
     };
     for (const auto& [name, body] : module.document.items())
         collect(body, "/" + pointerKey(name), "", "");
+    profile.step("Resolve static inheritance");
     // Follow single, empty local inheritance instances. Dynamic references,
     // overrides and reused definitions keep independent ancestry; never guess
     // the internal tree of an external factory or scrolling template.
@@ -85,10 +87,12 @@ void placeDecoders(Context& context, Module& module, const std::vector<PayloadTr
         if (!cycle)
             controls[definition] = {uses[0], controls.at(uses[0]).name};
     }
+    profile.step("Process decoder owners");
     std::set<std::string> owners;
     for (const auto& group : groups)
         owners.insert(group.ownerPath);
     for (const auto& ownerPath : owners) {
+        ProfileScope ownerProfile(context.options, "Build dependency graph");
         auto& owner = module.document[Json::json_pointer(ownerPath)];
         if (!owner.contains("bindings") || !controls.contains(ownerPath))
             continue;
@@ -142,6 +146,7 @@ void placeDecoders(Context& context, Module& module, const std::vector<PayloadTr
         for (const auto& node : nodes)
             if (node.movable)
                 uniteInputs(node.inputs);
+        ownerProfile.step("Analyze consumers and escapes");
         std::vector<Use> uses;
         std::set<std::string> pinned;
         // Only explicit bindings with a proven owner are relocation candidates.
@@ -195,6 +200,7 @@ void placeDecoders(Context& context, Module& module, const std::vector<PayloadTr
                     escape(binding, "");
             }
         }
+        ownerProfile.step("Solve placement constraints");
         std::map<size_t, std::set<std::string>> sinks;
         std::map<size_t, std::set<size_t>> dependents;
         std::set<size_t> fixed;
@@ -283,6 +289,7 @@ void placeDecoders(Context& context, Module& module, const std::vector<PayloadTr
                 binding["resolve_ancestor_scope"] = true;
             }
         };
+        ownerProfile.step("Rewrite consumer scopes");
         std::map<std::string, Json> output;
         std::map<std::string, std::string> mapping;
         std::map<std::pair<std::string, size_t>, Json> replacements;
@@ -297,6 +304,7 @@ void placeDecoders(Context& context, Module& module, const std::vector<PayloadTr
         // All decoders in a component with one binding consumer can be pasted
         // directly into it when their upstream scope agrees and no internal edge
         // exists. Preserve the exact arithmetic grouping and input bag.
+        ownerProfile.step("Fuse single-consumer decoders");
         std::set<size_t> eliminated;
         for (const auto& [id, destination] : destinations) {
             if (destination == ownerPath || !dependents[id].empty())
@@ -342,6 +350,7 @@ void placeDecoders(Context& context, Module& module, const std::vector<PayloadTr
                     ++fused;
                 }
         }
+        ownerProfile.step("Move decoders and rebuild bindings");
         for (size_t i = 0; i < nodes.size(); ++i) {
             const auto destination = destinations.at(root(i));
             if (destination == ownerPath || !nodes[i].movable || eliminated.contains(i))
@@ -374,6 +383,7 @@ void placeDecoders(Context& context, Module& module, const std::vector<PayloadTr
         // Controls receiving decoders may previously have had no binding array.
         for (const auto& [path, bindings] : output)
             module.document[Json::json_pointer(path)]["bindings"] = bindings;
+        ownerProfile.step("Relocate property bags");
         for (size_t i = 0; i < nodes.size(); ++i)
             if (destinations.at(root(i)) != ownerPath && owner.contains("property_bag") &&
                 owner["property_bag"].contains(nodes[i].property)) {
@@ -383,6 +393,7 @@ void placeDecoders(Context& context, Module& module, const std::vector<PayloadTr
                                    [nodes[i].property] = initial;
                 owner["property_bag"].erase(nodes[i].property);
             }
+        ownerProfile.step("Remap source locations");
         for (auto& source : context.result.mappings) {
             for (size_t i = 0; i < nodes.size(); ++i) {
                 const auto property = ownerPath + "/property_bag/" + pointerKey(nodes[i].property);
@@ -413,6 +424,7 @@ void placeDecoders(Context& context, Module& module, const std::vector<PayloadTr
             }
         }
     }
+    profile.step("Collect statistics");
     const auto after = module.document.dump().size();
     context.result.optimizationStatistics["placement"] = {
         {"moved_decoders", moved},
