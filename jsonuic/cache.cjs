@@ -38,7 +38,7 @@ module.exports = function planCache({ project, workspace, scratch, shared, share
     // Content hashes cover rebuilt/replaced executables even if their version and
     // timestamp did not change. Cache logic and host changes invalidate old plans.
     const identity = hash(JSON.stringify({ schema: 1, compiler, binary: digest(compiler),
-        host: digest(path.join(__dirname, 'index.cjs')), cache: digest(__filename),
+        host: digest(path.join(__dirname, 'index.cjs')), cache: digest(__filename), objects: digest(path.join(__dirname, 'objects.cjs')),
         workspace, sharedSource, compact }));
     const cachePath = file => path.join(directory, hash(identity + JSON.stringify(encode(file))) + '.json');
     const checks = dependencies => {

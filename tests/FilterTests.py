@@ -67,7 +67,7 @@ class FilterTests(unittest.TestCase):
         self.source.write_text(original.replace(';', '; !compiler verbose enable;', 1))
         result = self.run_filter()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('Parse and allocate', result.stdout)
+        self.assertIn('shared trees', result.stdout)
         self.assertEqual(document, self.output.read_bytes())
         self.output.unlink()
         self.source.write_text(original.replace(';', '; !compiler verbose enable; !compiler verbose disable;', 1))
@@ -155,7 +155,7 @@ class FilterTests(unittest.TestCase):
         self.source.write_text(self.source.read_text() + '\n// changed\n')
         result = self.run_filter()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.call_count(), before + 1)
+        self.assertEqual(self.call_count(), before + 2)  # One compile, then batch link.
         self.assertIn('RP/ui/second.jsonui: unchanged (cached)', result.stdout)
 
     def test_cache_fingerprints_compiler_contents(self):
@@ -216,6 +216,86 @@ class FilterTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertGreater(self.call_count(), before)
 
+    def test_native_interfaces_are_content_cached_and_revalidated(self):
+        self.track_compiles()
+        samples = self.project / 'bedrock-samples/ui'
+        samples.mkdir(parents=True)
+        vanilla = samples / 'common.json'
+        vanilla.write_text('{"namespace":"common","base":{"type":"panel"}}')
+        authored = self.project / 'packs/RP/ui/reservoir.jsonui'
+        authored.write_text('!language latest; {"namespace":"example","root@common.base":{}}')
+        self.fresh_workspace()
+        settings = {'bedrockUi': str(samples)}
+        result = self.run_filter(**settings)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        bedrock = self.project / '.regolith/cache/jsonuic/bedrock.jxi'
+        self.assertTrue(bedrock.exists())
+        before = self.call_count()
+        stamp = bedrock.stat().st_mtime_ns
+        self.fresh_workspace()
+        os.utime(vanilla, None)
+        self.assertEqual(self.run_filter(**settings).returncode, 0)
+        self.assertEqual(self.call_count(), before)
+        self.assertEqual(bedrock.stat().st_mtime_ns, stamp)
+        # Same-length replacement with the old timestamp must still invalidate.
+        old = vanilla.stat()
+        vanilla.write_text('{"namespace":"common","gone":{"type":"panel"}}')
+        os.utime(vanilla, ns=(old.st_atime_ns, old.st_mtime_ns))
+        self.fresh_workspace()
+        result = self.run_filter(**settings)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Unresolved external control', result.stderr)
+        self.assertTrue(self.source.exists())
+        self.assertFalse(self.output.exists())
+        added = samples / 'added.json'
+        added.write_text('{"namespace":"common","base":{}}')
+        self.fresh_workspace()
+        self.assertEqual(self.run_filter(**settings).returncode, 0)
+        added.unlink()
+        self.fresh_workspace()
+        self.assertNotEqual(self.run_filter(**settings).returncode, 0)
+
+    def test_object_literal_edits_and_removed_project_exports(self):
+        self.track_compiles()
+        authored = self.project / 'packs/RP/ui/reservoir.jsonui'
+        authored.write_text('!language latest; {"namespace":"test","main@second.base":{"text":"Hello"}}')
+        second = authored.with_name('second.jsonui')
+        second.write_text('!language latest; {"namespace":"second","base":{"type":"label"}}')
+        self.fresh_workspace()
+        self.assertEqual(self.run_filter().returncode, 0)
+        self.fresh_workspace()
+        self.source.write_text(self.source.read_text().replace('Hello', 'Goodbye'))
+        result = self.run_filter()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('optimization reused', result.stdout)
+        self.assertEqual(json.loads(self.output.read_text())['main@second.base']['text'], 'Goodbye')
+        second.unlink()
+        self.fresh_workspace()
+        result = self.run_filter()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Unresolved external control', result.stderr)
+        self.assertFalse(self.output.exists())
+
+    def test_corrupt_objects_are_rebuilt_and_project_catalog_is_checked(self):
+        authored = self.project / 'packs/RP/ui/reservoir.jsonui'
+        authored.write_text('!language latest; {"namespace":"test","main@native.base":{}}')
+        native = authored.with_name('native.json')
+        native.write_text('{"namespace":"native","base":{"type":"panel"}}')
+        self.fresh_workspace()
+        result = self.run_filter()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for obj in (self.project / '.regolith/cache/jsonuic').glob('*.jxo'):
+            obj.write_bytes(b'corrupt')
+        self.fresh_workspace()
+        result = self.run_filter()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        native.unlink()
+        self.fresh_workspace()
+        result = self.run_filter()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Unresolved external control', result.stderr)
+        self.assertFalse(self.output.exists())
+
     def test_invalid_verbose_setting_is_rejected(self):
         self.assertNotEqual(self.run_filter(verbose='true').returncode, 0)
         self.assertFalse(self.output.exists())
@@ -274,7 +354,7 @@ class FilterTests(unittest.TestCase):
         self.assertTrue(self.source.exists())
 
     def test_duplicate_artifacts_across_documents(self):
-        shutil.copyfile(self.source, self.source.with_name('second.jsonui'))
+        self.source.with_name('second.jsonui').write_text(self.source.read_text().replace('reservoir_example', 'second_example'))
         result = self.run_filter()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('collision', result.stderr)

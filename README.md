@@ -235,12 +235,13 @@ Optional profile settings:
     "settings": {
         "compiler": "../../jsonuic/build/jsonuic",
         "shared": "shared",
+        "bedrockUi": "deps/bedrock-samples/resource_pack/ui",
         "register": true
     }
 }
 ```
 
-`compiler` and `shared` are relative to the addon root (absolute paths also work).
+`compiler`, `shared` and the optional `bedrockUi` directory are relative to the addon root (absolute paths also work).
 The default binary is `build/jsonuic` next to the filter's repository;
 `JSONUIC` can override it. Windows uses `.exe` by default. `filter.json`
 is also supplied for filter packaging; distribute/build the native executable
@@ -248,6 +249,13 @@ separately and configure its path.
 
 The filter:
 
+- Generates `.regolith/cache/jsonuic/bedrock.jxi` with `--interface` when any
+  file name or contents change under `bedrockUi`. Timestamp-only changes reuse
+  the catalog. Ordinary project `RP/ui/*.json` definitions form `project.jxi`.
+- Compiles sources to persistent `.jxo` files with `--compile`, then batch-links
+  them with `--link` and the native catalogs. Small literal changes can reuse
+  optimizer results; unchanged builds restore cached plans without compiler
+  calls. Removed exports and changed interfaces are checked before publication.
 - Compiles all `RP/**/*.jsonui` in the temporary build workspace to adjacent
   `.json` files, preserving numeric types, then removes only the build copies of
   `.jsonui`. Declaration-only files produce no game JSON.

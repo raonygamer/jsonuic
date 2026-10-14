@@ -698,6 +698,13 @@ source directive. Logging settings do not affect generated JSON or layouts.
 
 ### Incremental Regolith builds
 
+The filter compiles each source into a persistent `.jxo` and links the objects
+together against native declarations. Set `bedrockUi` to the bedrock-samples UI
+directory to cache `bedrock.jxi`; changed, added or removed files regenerate it
+with `--interface`. Project native UI JSON files produce a separate catalog.
+Link inputs and catalogs are fingerprinted together so removed symbols cannot
+hide behind an unchanged source's cached output.
+
 The filter caches successful compilation plans in the project's
 `.regolith/cache/jsonuic` directory. Unchanged files log `unchanged (cached)`
 and do not launch the compiler, even when Regolith recreates the temporary pack.

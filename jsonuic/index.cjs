@@ -23,12 +23,14 @@ function write(file, content) {
 async function run() {
     const settings = JSON.parse(process.argv[2] || '{}');
     for (const key of Object.keys(settings)) {
-        if (!['compiler', 'shared', 'register', 'compact', 'verbose'].includes(key)) throw new Error(`Unknown setting: ${key}`);
+        if (!['compiler', 'shared', 'register', 'compact', 'verbose', 'bedrockUi'].includes(key)) throw new Error(`Unknown setting: ${key}`);
     }
     if (settings.compact !== undefined && typeof settings.compact !== 'boolean')
         throw new Error('compact must be a boolean');
     if (settings.verbose !== undefined && typeof settings.verbose !== 'boolean')
         throw new Error('verbose must be a boolean');
+    if (settings.bedrockUi !== undefined && (typeof settings.bedrockUi !== 'string' || !settings.bedrockUi))
+        throw new Error('bedrockUi must be a nonempty directory path');
     const verbose = settings.verbose === true;
     const compact = settings.compact !== false;
     if (settings.register !== undefined && typeof settings.register !== 'boolean')
@@ -46,9 +48,15 @@ async function run() {
     const sharedSource = path.resolve(project, settings.shared || 'shared');
     const sharedOutput = path.join(workspace, 'data/jsonuic/shared');
     const inputs = files(path.join(workspace, 'RP')).filter(file => file.endsWith('.jsonui'));
+    for (const input of inputs)
+        if (fs.existsSync(input.replace(/\.jsonui$/, '.json')))
+            throw new Error(`Output collision: ${input.replace(/\.jsonui$/, '.json')}`);
     // Keep staged shared modules below the build workspace so ancestor import
     // scopes remain reachable (not under the unrelated OS temporary directory).
-    const scratch = fs.mkdtempSync(path.join(workspace, '.bedrock-ui-filter-'));
+    // Stable import IDs let objects survive Regolith workspace reconstruction.
+    const scratch = path.join(workspace, '.bedrock-ui-filter-stage');
+    fs.rmSync(scratch, { recursive: true, force: true });
+    fs.mkdirSync(scratch);
 
     const shared = path.join(scratch, 'shared');
     try {
@@ -58,23 +66,8 @@ async function run() {
         else fs.mkdirSync(shared);
         const cache = require('./cache.cjs')({ project, workspace, scratch, shared, sharedSource, compiler, compact, verbose });
         let compiledFiles = 0, cachedFiles = 0;
-        const compile = file => {
+        const report = (file, bundle) => {
             const name = path.relative(workspace, file).split(path.sep).join('/');
-            const cached = cache.get(file);
-            if (cached) {
-                ++cachedFiles;
-                console.info(`[jsonuic] ${name}: unchanged (cached)`);
-                return cached;
-            }
-            const started = Date.now();
-            const result = spawnSync(compiler, [file, '--shared', shared, '--plan', ...(compact ? ['--compact'] : [])], {
-                encoding: 'utf8', maxBuffer: 128 * 1024 * 1024
-            });
-            if (result.error) throw result.error;
-            if (result.status !== 0) throw new Error(result.stderr.trim() || `Compilation failed: ${file}`);
-            const bundle = JSON.parse(result.stdout);
-            ++compiledFiles;
-            cache.put(file, bundle, started);
             const fileVerbose = verbose || bundle.verbose === true;
             for (const stage of fileVerbose ? bundle.stages ?? [] : [])
                 console.info(`[jsonuic] ${name}: ${stage.name} (${stage.milliseconds.toFixed(2)} ms)`);
@@ -106,9 +99,31 @@ async function run() {
                     if (e) log(`Expressions: ${e.simplified} simplified, ${e.saved_bytes} bytes saved`);
                 }
             }
+        };
+        const compile = file => {
+            const name = path.relative(workspace, file).split(path.sep).join('/');
+            const cached = cache.get(file);
+            if (cached) {
+                ++cachedFiles;
+                console.info(`[jsonuic] ${name}: unchanged (cached)`);
+                return cached;
+            }
+            const started = Date.now();
+            const result = spawnSync(compiler, [file, '--shared', shared, '--plan', ...(compact ? ['--compact'] : [])], {
+                encoding: 'utf8', maxBuffer: 128 * 1024 * 1024
+            });
+            if (result.error) throw result.error;
+            if (result.status !== 0) throw new Error(result.stderr.trim() || `Compilation failed: ${file}`);
+            const bundle = JSON.parse(result.stdout);
+            ++compiledFiles;
+            cache.put(file, bundle, started);
+            report(file, bundle);
             return bundle;
         };
-        const bundles = inputs.map(file => ({ file, ...compile(file) }));
+        const objectBuild = require('./objects.cjs')({ project, workspace, compiler, shared, inputs, files, settings, cache, report });
+        const bundles = objectBuild.bundles;
+        compiledFiles += objectBuild.compiled;
+        cachedFiles += objectBuild.cached;
         const dependencies = new Set(bundles.flatMap(bundle => bundle.dependencies).map(file => path.resolve(file)));
         const outputs = new Map();
         const registered = [];
