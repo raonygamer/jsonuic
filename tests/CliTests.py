@@ -244,7 +244,7 @@ with tempfile.TemporaryDirectory(prefix="jsonuic-jobs-") as directory:
         return json.loads(subprocess.run(command + list(args), check=True, capture_output=True, text=True).stdout)
     result = compile_jobs()
     assert result["statistics"]["jobs"] == 3
-    assert str(config) in result["dependencies"]
+    assert config.resolve() in {pathlib.Path(path).resolve() for path in result["dependencies"]}
     assert compile_jobs("--threads", "1")["statistics"]["jobs"] == 1
     assert compile_jobs("--threads", "0")["statistics"]["jobs"] == 0
     local = nested / "jsonui.config.json"
