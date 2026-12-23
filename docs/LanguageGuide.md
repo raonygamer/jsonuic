@@ -522,8 +522,10 @@ The `trees` pass is enabled by default and can be disabled independently with
 compares siblings and specializations of the same template, shares their common
 structure in an ordinary JSONUI definition, and turns differing scalar leaves
 into parameters. Raw layout/grid arrays (`size`, `min_size`, `max_size`,
-`offset`, `grid_position`, `grid_dimensions`) parameterize the whole array;
-the native readers do not resolve variables inside its axes. Repeated combinations of differences reuse one parameter.
+`offset`, `grid_position`, `grid_dimensions`) and color arrays (`color` and
+every `*_color` property) parameterize the whole array; the native readers do
+not resolve variables inside its axes or channels, so a parameterized channel
+would draw black. Repeated combinations of differences reuse one parameter.
 Native `$name@$base` keys can parameterize child names and inheritance targets;
 instance names, order, collection indices and grid positions remain unchanged.
 

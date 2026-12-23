@@ -317,8 +317,12 @@ public:
         if (first.is_array()) {
             // Native layout/grid readers resolve the whole property, then read
             // raw axes. A parameter inside an axis array would remain a string.
+            // UIResolvedDef::getAsColor reads color, text_color, background_color
+            // and every other *_color channel the same way: a "$p" element reads
+            // as 0, so a parameterized channel draws black.
             if (field == "size" || field == "min_size" || field == "max_size" || field == "offset" ||
-                field == "grid_position" || field == "grid_dimensions")
+                field == "grid_position" || field == "grid_dimensions" || field == "color" ||
+                field.ends_with("_color"))
                 return hole(values, paths, true);
             Json result = Json::array();
             for (size_t index = 0; index < first.size(); ++index) {
