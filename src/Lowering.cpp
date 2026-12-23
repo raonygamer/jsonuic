@@ -9,10 +9,10 @@
 
 namespace jsonuic::detail {
 void view(Json& control, const std::string& expression, const std::string& target,
-          const std::string& source = {}) {
+          const std::string& source = {}, const NativeExpressionTypes& types = {}) {
     if (!control.contains("bindings"))
         control["bindings"] = Json::array();
-    auto safe = nativeExpression(expression);
+    auto safe = nativeExpression(expression, types);
     if (target == "#visible" || target == "#enabled")
         safe = "(" + safe + " = true)";
     Json binding = {
@@ -915,6 +915,7 @@ public:
                     definitionTime = false;
             if (definitionTime) {
                 std::string expression = "(";
+                NativeExpressionTypes types;
                 for (const auto& part : v["pieces"]) {
                     auto token = part.is_object() ? ref(part, added) : part.get<std::string>();
                     if (!part.is_object()) {
@@ -925,14 +926,16 @@ public:
                             // and strings during definition-time evaluation.
                             token = "$jx_literal_" + std::to_string(bindingId++);
                             added[token] = literal;
+                            types[token] = nativeType(literal);
                         }
                     }
                     expression += token + " ";
                 }
-                v = nativeExpression(expression + ")");
+                v = nativeExpression(expression + ")", types);
                 return;
             }
             std::string expression = "(";
+            NativeExpressionTypes types;
             for (auto& part : v["pieces"]) {
                 auto token = part.is_object() ? (part.value("__jx", "") == "static"
                                                      ? std::to_string(allocation(part.at("value")))
@@ -943,13 +946,14 @@ public:
                     if (number.is_number_float() || number.is_string()) {
                         token = "#jx_literal_" + std::to_string(bindingId++);
                         added["property_bag"][token] = number;
+                        types[token] = nativeType(number);
                     }
                 }
                 expression += token + " ";
             }
             expression += ")";
             auto target = property.empty() ? "#jx_value_" + std::to_string(bindingId++) : "#" + property;
-            view(added, expression, target);
+            view(added, expression, target, {}, types);
             v = target;
         } else
             lower(v, path);

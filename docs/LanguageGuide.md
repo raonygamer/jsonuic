@@ -494,7 +494,8 @@ integer. Boolean casts, unknown/string operands and float signed-zero behavior
 are preserved. Native zero division returns its left token, so possibly-zero
 divisors constrain type inference. Redundant boolean `= true` comparisons can
 collapse when the emitted result remains boolean. Native delimiter separators
-are applied after simplification, and only where still required.
+are applied after simplification, and only where still required: `+ 0` after
+numbers and booleans, `+ ''` after text.
 
 The analysis runs before and after binding fusion under the `bindings` option.
 It does not remove dependency reads or fold unknown runtime values.

@@ -5,7 +5,6 @@
 #include <functional>
 
 namespace jsonuic::detail {
-std::string nativeExpression(const std::string& expression);
 // Preserve quoted data and replace complete property/variable tokens only.
 std::string rewriteNativeTokens(const std::string& text,
                                 const std::function<std::string(const std::string&)>& replace) {
@@ -357,7 +356,11 @@ class Optimizer {
                 return substitutions.contains(token) ? substitutions.at(token) : token;
             });
             // Replacing a token with an expression can introduce adjacent closing groups.
-            combined = nativeExpression(combined);
+            // Literal types pick each group's separator: text must not gain "0".
+            NativeExpressionTypes literalTypes;
+            for (const auto& [token, value] : literals)
+                literalTypes[substitutions.at(token)] = nativeType(value);
+            combined = nativeExpression(combined, literalTypes);
             if (combined.size() > 131072)
                 continue;
             const auto target = binding["target_property_name"].get<std::string>();

@@ -554,7 +554,8 @@ rename or move.
 Generated expressions attach closing parentheses to their final operand, because
 UIEval can skip a group after committing that operand on whitespace. String
 contents retain their whitespace. Adjacent nested closing groups still receive
-a neutral arithmetic separator.
+a neutral separator typed by the operand it binds to: `+ 0` after numbers and
+booleans, `+ ''` after text, since text `+ 0` appends a "0".
 
 With constexpr disabled, constant-only expressions remain native definition-time
 expressions. Integer geometry entries still evaluate into JSON numbers as a mandatory

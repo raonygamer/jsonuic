@@ -10,7 +10,7 @@ NativeType nativeType(const Json& value);
 // evaluator. Unknown expressions are retained; types must come from provenance.
 std::string simplifyNativeExpression(const std::string& expression, const NativeExpressionTypes& types = {});
 NativeType nativeExpressionType(const std::string& expression, const NativeExpressionTypes& types = {});
-std::string nativeExpression(const std::string& expression);
+std::string nativeExpression(const std::string& expression, const NativeExpressionTypes& types = {});
 std::vector<std::pair<std::string, std::string>>
 extractNativeCommonExpressions(std::vector<std::string>& expressions,
                                const std::function<std::string()>& fresh, size_t limit,

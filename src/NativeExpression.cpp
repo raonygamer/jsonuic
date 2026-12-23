@@ -205,6 +205,27 @@ public:
         return result;
     }
 };
+// Text operators: + and - with a text operand concatenate or remove, and a text
+// left operand of * is a format string.
+bool textual(const Node& node) {
+    if (!node.right)
+        return node.type == NativeType::String;
+    if (node.token == "+" || node.token == "-")
+        return (node.left && textual(*node.left)) || textual(*node.right);
+    if (node.token == "*")
+        return node.left && textual(*node.left);
+    return false;
+}
+// Native UIEval can swallow adjacent closing groups, so a group ending in another
+// group's ')' gets a neutral operand before its own. The operand binds at +
+// precedence: to the whole group, or below a comparison, and or or to its rightmost
+// operand. 0 is neutral for numbers; text + 0 appends "0", so text takes ''.
+std::string separator(const Node& node) {
+    const Node* operand = &node;
+    while (operand->left && operand->right && precedence(operand->token) < precedence("+"))
+        operand = operand->right.get();
+    return textual(*operand) ? " + ''" : " + 0";
+}
 std::string emit(const Node& node, int parent = 0, bool right = false) {
     if (!node.right)
         return node.token;
@@ -219,9 +240,19 @@ std::string emit(const Node& node, int parent = 0, bool right = false) {
     std::string result = *node.serialized;
     // Equal-precedence right subtrees remain grouped: no reassociation, including
     // integer division, overflow, overloaded strings and float32 rounding.
-    if (priority < parent || (right && priority == parent))
+    if (priority < parent || (right && priority == parent)) {
+        if (result.back() == ')')
+            result += separator(node);
         result = "(" + result + ")";
+    }
     return result;
+}
+// A whole expression in its marker group, separated like any inner group.
+std::string group(const Node& node) {
+    auto result = emit(node);
+    if (result.back() == ')')
+        result += separator(node);
+    return "(" + result + ")";
 }
 std::string delimiters(const std::string& expression) {
     std::string safe;
@@ -407,7 +438,7 @@ extractNativeCommonExpressions(std::vector<std::string>& expressions,
     profile.step("Emit rewritten expressions");
     if (!helpers.empty())
         for (size_t i = 0; i < trees.size(); ++i)
-            expressions[i] = nativeExpression("(" + emit(*trees[i]) + ")");
+            expressions[i] = nativeExpression(group(*trees[i]));
     return helpers;
 }
 std::optional<size_t> nativeExpressionCost(const std::string& expression) {
@@ -485,7 +516,7 @@ parameterizeNativeExpressions(const std::vector<std::string>& expressions,
             unify(right);
         };
         unify(roots);
-        return nativeExpression("(" + emit(*roots.front()) + ")");
+        return nativeExpression(group(*roots.front()));
     } catch (const std::exception&) {
         return std::nullopt;
     }
@@ -494,7 +525,7 @@ std::string simplifyNativeExpression(const std::string& expression, const Native
     try {
         const auto tree = Analyzer(expression, types).tree(true);
         // Keep the native expression marker even when reduced to a single atom.
-        auto result = delimiters("(" + emit(*tree) + ")");
+        auto result = delimiters(group(*tree));
         // A delimiter separator on a unary boolean expression can itself be an
         // integer cast. Keep the original boolean result at the binding boundary.
         if (tree->type == NativeType::Boolean &&
@@ -512,9 +543,9 @@ NativeType nativeExpressionType(const std::string& expression, const NativeExpre
         return NativeType::Unknown;
     }
 }
-std::string nativeExpression(const std::string& expression) {
+std::string nativeExpression(const std::string& expression, const NativeExpressionTypes& types) {
     // A bare property import must remain a bare property (and notification source).
-    return expression.starts_with('(') ? simplifyNativeExpression(expression) : expression;
+    return expression.starts_with('(') ? simplifyNativeExpression(expression, types) : expression;
 }
 void optimizeGeneratedExpressions(Context& context, Json& document, const GeneratedBindingTargets& targets,
                                   const NativeExpressionTypes& rawTypes, const BindingSourceOwners& owners) {
