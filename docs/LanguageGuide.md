@@ -77,7 +77,7 @@ state or a substitute for the corresponding native screen controller.
 }
 ```
 
-Constants are signed 64-bit integers. They may use earlier constants, `+`, `-`,
+Numeric constants are signed 64-bit integers. They may use earlier constants, `+`, `-`,
 `*`, `/`, unary minus and parentheses; `!expr(...)` is optional. Division of
 integers truncates toward zero. Forward names, runtime references, floats,
 division by zero and overflow are errors. Type parameters always evaluate at
@@ -269,6 +269,49 @@ Conditions support `always`, `once`, `visible`, `always_when_visible`,
 react to their source dependencies. `once` consumes the first eligible attempt,
 which need not find a provider value. A screen must actually provide the chosen
 native producer. The fixed slot bus and pack groups require collection scope.
+
+### Inheritance and reflection (language 10)
+
+`!inherit(Base)` prepends the base's declarations in order, including nested types, array
+bounds and transforms. The base must be an earlier data structure without an explicit
+transport. Redeclaring an inherited member is an error. The derived structure receives its
+own layout when it is packed or embedded.
+
+```jsonui
+!structure TextRow { Text: ResizableString; }
+!structure TemperatureRow !inherit(TextRow) { Reading: Radix<1000>; }
+!structure Machine { Title: TextRow; }
+!structure Cooler !inherit(Machine) { Body: TemperatureRow; }
+!const MACHINES = !reflect(Machine).derived;
+!const COUNT = !length(MACHINES);
+!const NAMES = ["idle", "active"];
+!structure Settings { Flags: Array<Boolean, !length(NAMES)>; }
+```
+
+`!reflect(T)` accepts a declared structure or a template type argument. The result has
+`name`, `base` (empty for a root), `fields` and `derived`. Fields preserve declaration order
+and have `name`, `type`, `owner`, zero-based `index`, and `length` for fixed arrays. A nested
+structure remains one field. The `derived` array enumerates visible descendants, including
+indirect descendants, in declaration or import order at the point of reflection. Each
+descriptor includes its zero-based `index`, `name`, `base` and `fields`.
+
+Within a controls array, iterate over the descriptors and interpolate their scalar members
+into control or template names. For example, if the packet contains a frame named
+`Cooler`, and the row templates accept a string parameter, a panel can use
+
+```jsonui
+!for row in !reflect(Cooler).fields {
+    "${row.name}@hud.${row.type}<\"${row.name}\">": {
+        "property_bag": { "#line": !ref(p.Cooler.!name(row.name).Text) }
+    }
+}
+```
+
+`!name(value)` resolves a static identifier in a member access or type position. Invalid
+identifiers are rejected. Static arrays support zero-based indexing, including chained
+access such as `MACHINES[0].fields[1].type`. `!length` folds static arrays, string constants
+(Unicode code points), fixed array members such as `Settings.Flags`, and reflection arrays.
+The existing `!length(!ref(...))` packet syntax is unchanged.
 
 ## Item slots, offsets and metadata
 

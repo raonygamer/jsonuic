@@ -20,7 +20,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Field, name, kind, collection, scope, conditi
                                    transformReferences, offset, width, heap, section)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Structure, name, collection, fields, source, exported, aggressive,
                                    explicitCollection, nestedTypes, arrays, arraySources, slots, transport,
-                                   binding, explicitTransport, frame, packet)
+                                   binding, explicitTransport, frame, members, bases, packet)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(LayoutSelection, control, source)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(LayoutEmission, selections, destination, source)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Constant, value, source, exported)

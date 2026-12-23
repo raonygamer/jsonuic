@@ -311,6 +311,43 @@ int main() {
         check(placed.document.dump().find("#__jxrc_") == std::string::npos &&
                   placed.document.dump().find("#__jxc_") == std::string::npos,
               "No unused character count reads");
+        const auto reflected = ok(R"jx(!language 10;
+!structure Label { Text: ResizableString; }
+!structure Heat !inherit(Label) { Temperature: Radix<100>; }
+!structure Machine { Title: Label; }
+!structure Cooler !inherit Machine { Tank: Heat; }
+!structure Oven !inherit(Cooler) { Output: Label; }
+!structure Props { Bits: Array<Boolean, 4>; }
+!const TYPES = !reflect(Machine).derived;
+!const N = !length(TYPES);
+!const ITEMS = ["tank","valve","boiler"];
+!const WORD = "a🔧é";
+!structure Packet { Cooler: Cooler; Oven: Oven; } !transport(Binding, "#hud_title_text_string");
+{"namespace":"x",
+ !template<String Name> "Label": {"type":"label","text":Name},
+ !template<String Name> "Heat": {"type":"label","text":Name},
+ "root":{"type":"panel","size":[!length(Props.Bits),!length(WORD)],
+ "controls":[{"owner":{"type":"panel","controls":[!use Packet as p;
+ !for machine in TYPES {"panel_${machine.name}":{"type":"panel","count":!length(machine.fields),"controls":[
+   !for field in machine.fields {"${field.name}@x.${field.type}<\"${field.name}\">":{"property_bag":{"#line":!ref(p.!name(machine.name).!name(field.name).Text)}}}
+ ]}}]}}]},
+ "proof":{"item":ITEMS[2],"names":[!for item in ITEMS {"name":item}],"count":N,"field":!reflect(Oven).fields[1].type,"empty":[!for m in !reflect(Oven).derived {"name":m.name}]}}
+)jx");
+        const auto& proof = reflected.document.at("proof");
+        check(proof["count"] == 2 && proof["empty"].empty() && proof["field"] == "Heat" &&
+                  proof["item"] == "boiler" && proof["names"][1]["name"] == "valve",
+              "Reflect transitive descendants, ordered inherited fields and static arrays");
+        check(find(reflected.document, "panel_Cooler")["count"] == 2 &&
+                  find(reflected.document, "panel_Oven")["count"] == 3 &&
+                  reflected.document["root"]["size"] == Json({4, 3}),
+              "Reflected panel controls, fixed array length and Unicode code points");
+        check(reflected.layout["structures"]["Packet"]["packet"]["fields"].contains("Oven.Tank.Temperature"),
+              "Inherited nested packet leaves are addressable");
+        error(V10 + "!structure A { X: Boolean; } !structure B !inherit A { X: Boolean; } {}", "Duplicate member");
+        error(V10 + "!structure Bad !inherit Unknown {} {}", "Unknown base structure");
+        error(V10 + R"({"proof":!reflect(Missing)})", "Unknown structure");
+        error(V10 + R"(!const A = ["x"]; {"proof":A[1]})", "out of bounds");
+        error(V10 + R"(!structure T { N: Boolean; } {"proof":!reflect(T).unknown})", "Unknown static member");
         // A bounded packet sizes its addresses from the fixed part and heap capacity.
         const auto bounded = ok(V10 + R"(!structure P { A: ConstantString<4>; B: ResizableString<10>; C: Radix<10>; }
 !transport(Binding, "#b"); {"r":{"controls":[{"h":{"controls":[!use P as p;]}}]}})");

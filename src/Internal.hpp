@@ -78,6 +78,8 @@ struct Structure {
     std::string transport = "ItemSlot", binding;
     bool explicitTransport = false;
     Json frame; // Binding transport layout: a language 9 frame or a language 10 packet.
+    Json members = Json::array();
+    std::vector<std::string> bases;
     bool packet = false; // Language 10: header, heap size, frames, then the shared heap.
 };
 inline constexpr uint64_t FrameCeiling = 32768;
@@ -103,7 +105,7 @@ struct LayoutEmission {
     SourceSpan source;
 };
 struct Constant {
-    int64_t value;
+    Json value;
     SourceSpan source;
     bool exported;
 };

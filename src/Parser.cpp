@@ -32,6 +32,15 @@ private:
     std::string sourceText;
     Module module;
     std::map<std::string, int64_t> constants;
+    std::vector<std::string> structureOrder;
+    std::map<std::string, Json> iterations;
+    Json reflect(const std::string& name, const SourceSpan& span);
+    const Json* staticVariable(const std::string& name) const;
+    bool staticLength() const;
+    int64_t length();
+    Json staticValue(size_t depth = 0);
+    Token memberName();
+    void staticLoop(const Token& variable, Json& output, const std::string& path, size_t depth);
     size_t expandedValues = 0;
     size_t documentStart = 0;
     bool environmentReady = false;
@@ -219,7 +228,7 @@ void Parser::languageHeader() {
             token.text == "ResizableString" ||
             (token.text == "Instance" && tokens[i + 1].text == "<"))
             requireVersion(9, token.text == "Instance" ? "Instance template parameters" : token.text, token.span);
-        if (packetInfoToken(token.text))
+        if (packetInfoToken(token.text) || token.text == "!inherit" || token.text == "!reflect" || token.text == "!name")
             requireVersion(10, token.text, token.span);
         if (token.text == "#definition" || token.text == "!using" || token.text == "using" ||
             token.text == "!transform")
@@ -314,8 +323,173 @@ void Parser::expandDefinitions() {
     expanded.push_back(tokens.back());
     tokens = std::move(expanded);
 }
+// Keep the declaration shape for reflection. Packet and slot layout still use flattened leaves.
+Json Parser::reflect(const std::string& name, const SourceSpan& span) {
+    if (!module.structures.contains(name))
+        throw Failure("Unknown structure '" + name + "' in !reflect", span);
+    const auto& structure = module.structures.at(name);
+    c.result.references.push_back({span, structure.source});
+    const auto descriptor = [](const Structure& type) {
+        return Json{{"name", type.name},
+                    {"fields", type.members},
+                    {"base", type.bases.empty() ? "" : type.bases.front()}};
+    };
+    auto result = descriptor(structure);
+    auto& derived = result["derived"] = Json::array();
+    for (const auto& child : structureOrder) {
+        const auto& type = module.structures.at(child);
+        if (std::find(type.bases.begin(), type.bases.end(), name) != type.bases.end()) {
+            auto item = descriptor(type);
+            item["index"] = derived.size();
+            derived.push_back(std::move(item));
+        }
+    }
+    return result;
+}
+const Json* Parser::staticVariable(const std::string& name) const {
+    if (const auto it = iterations.find(name); it != iterations.end())
+        return &it->second;
+    if (const auto it = module.constants.find(name);
+        it != module.constants.end() && !it->second.value.is_number_integer())
+        return &it->second.value;
+    return nullptr;
+}
+bool Parser::staticLength() const {
+    return peek().text == "!length" && position + 2 < tokens.size() && tokens[position + 2].text != "!ref";
+}
+int64_t Parser::length() {
+    const auto start = expect("!length");
+    expect("(");
+    if (module.structures.contains(peek().text)) {
+        auto type = take();
+        expect(".");
+        std::string path = identifier().text;
+        while (accept("."))
+            path += "." + identifier().text;
+        expect(")");
+        const auto& arrays = module.structures.at(type.text).arrays;
+        if (!arrays.contains(path))
+            throw Failure("!length requires a fixed array member", type.span);
+        return arrays.at(path);
+    }
+    if (validIdentifier(peek().text) && !staticVariable(peek().text) &&
+        !templateArguments.contains(peek().text))
+        throw Failure("!length takes a packet field via !ref, a static array or a string", peek().span);
+    const auto data = staticValue();
+    expect(")");
+    if (data.is_array())
+        return static_cast<int64_t>(data.size());
+    if (!data.is_string())
+        throw Failure("!length takes a static array, string or packet field", start.span);
+    const auto& text = data.get_ref<const std::string&>();
+    return std::count_if(text.begin(), text.end(), [](unsigned char ch) { return (ch & 0xc0) != 0x80; });
+}
+Json Parser::staticValue(size_t depth) {
+    if (depth > 128)
+        fail("Static value nesting limit exceeded");
+    const auto start = peek();
+    Json result;
+    if (accept("!reflect")) {
+        expect("(");
+        std::string name;
+        if (staticVariable(peek().text) || templateArguments.contains(peek().text)) {
+            auto argument = staticValue(depth + 1);
+            if (!argument.is_string())
+                throw Failure("!reflect expects a structure type", start.span);
+            name = argument.get<std::string>();
+        } else
+            name = identifier().text;
+        expect(")");
+        result = reflect(name, start.span);
+    } else if (accept("[")) {
+        result = Json::array();
+        while (!accept("]")) {
+            if (result.size() >= 10000)
+                fail("Static array exceeds 10000 elements");
+            result.push_back(staticValue(depth + 1));
+            if (accept("]"))
+                break;
+            expect(",");
+        }
+    } else if (const auto* variable = staticVariable(start.text)) {
+        take();
+        result = *variable;
+    } else if (start.text.starts_with('"'))
+        result = string();
+    else if (templateArguments.contains(start.text))
+        result = templateArguments.at(take().text).value;
+    else if (start.text == "true" || start.text == "false")
+        result = take().text == "true";
+    else if (staticLength())
+        result = length();
+    else
+        result = integer();
+    while (peek().text == "." || peek().text == "[") {
+        if (accept(".")) {
+            const auto key = identifier();
+            if (!result.is_object() || !result.contains(key.text))
+                throw Failure("Unknown static member '" + key.text + "'", key.span);
+            result = Json(result.at(key.text));
+        } else {
+            expect("[");
+            const auto index = integer();
+            expect("]");
+            if (!result.is_array() || index < 0 || static_cast<size_t>(index) >= result.size())
+                throw Failure("Static array index out of bounds", start.span);
+            result = Json(result.at(static_cast<size_t>(index)));
+        }
+    }
+    return result;
+}
+Token Parser::memberName() {
+    if (peek().text != "!name")
+        return identifier();
+    auto name = take();
+    expect("(");
+    const auto result = staticValue();
+    name.span.end = expect(")").span.end;
+    if (!result.is_string() || !validIdentifier(result.get<std::string>()))
+        throw Failure("!name needs a static identifier", name.span);
+    name.text = result.get<std::string>();
+    return name;
+}
+void Parser::staticLoop(const Token& variable, Json& output, const std::string& path, size_t depth) {
+    requireVersion(10, "Static iteration", variable.span);
+    const auto values = staticValue();
+    if (!values.is_array())
+        throw Failure("!for expects a static array or range", variable.span);
+    if (values.size() > 10000)
+        throw Failure("Static iteration exceeds 10000 elements", variable.span);
+    if (staticVariable(variable.text) || templateArguments.contains(variable.text) ||
+        constants.contains(variable.text))
+        throw Failure("Static iteration variable already declared", variable.span);
+    if (values.empty()) {
+        // Empty derived lists have no field type with which to specialize the body.
+        size_t nesting = 0;
+        while (nesting || (peek().text != "," && peek().text != "]" && peek().text != ";")) {
+            if (peek().text.empty())
+                fail("Unterminated static loop body");
+            const auto token = take();
+            if (token.text == "{" || token.text == "(" || token.text == "[")
+                ++nesting;
+            if (token.text == "}" || token.text == ")" || token.text == "]") {
+                if (!nesting)
+                    throw Failure("Invalid static loop body", token.span);
+                --nesting;
+            }
+        }
+        return;
+    }
+    const auto body = position;
+    for (const auto& item : values) {
+        iterations[variable.text] = item;
+        position = body;
+        output.push_back(value(path + "/" + std::to_string(output.size()), depth + 1));
+    }
+    iterations.erase(variable.text);
+}
 Token Parser::typeIdentifier() {
-    auto type = identifier();
+    auto type = memberName();
     if (module.builtinAliases.contains(type.text)) {
         const auto& alias = module.builtinAliases.at(type.text);
         c.result.references.push_back({type.span, alias.source});
@@ -430,7 +604,20 @@ std::string Parser::string() {
                 const auto& argument = templateArguments.at(name).value;
                 replacement = argument.is_string() ? argument.get<std::string>() : argument.dump();
             } else if (constants.contains(name)) replacement = std::to_string(constants.at(name));
-            else continue;
+            else if (const auto* data = staticVariable(name.substr(0, name.find('.')))) {
+                size_t dot = name.find('.');
+                while (dot != std::string::npos) {
+                    const auto next = name.find('.', dot + 1);
+                    const auto key = name.substr(dot + 1, next - dot - 1);
+                    if (!data->is_object() || !data->contains(key))
+                        throw Failure("Unknown interpolation member '" + key + "'", token.span);
+                    data = &data->at(key);
+                    dot = next;
+                }
+                if (!data->is_primitive())
+                    throw Failure("Interpolation needs a scalar", token.span);
+                replacement = data->is_string() ? data->get<std::string>() : data->dump();
+            } else continue;
             const auto offset = static_cast<size_t>(it->position());
             interpolated += value.substr(cursor, offset - cursor) + replacement;
             cursor = offset + static_cast<size_t>(it->length());
@@ -454,6 +641,8 @@ std::string Parser::string() {
         }
         expanded += prefix.substr(cursor);
         return expanded + value.substr(limit);
+    } catch (const Failure&) {
+        throw;
     } catch (const std::exception&) {
         throw Failure("Invalid JSON string", token.span);
     }
@@ -476,6 +665,14 @@ Token Parser::constantToken() {
     return token;
 }
 int64_t Parser::integer() {
+    if (staticLength())
+        return length();
+    if (staticVariable(peek().text)) {
+        const auto number = staticValue();
+        if (!number.is_number_integer())
+            fail("Expected static integer");
+        return number.get<int64_t>();
+    }
     const bool negative = accept("-");
     auto token = constantToken();
     if (constants.contains(token.text)) {
@@ -503,6 +700,21 @@ int64_t Parser::integer() {
 void Parser::constant(bool exported) {
     auto name = identifier();
     expect("=");
+    if (module.constants.contains(name.text))
+        throw Failure("Duplicate or reserved declaration '" + name.text + "'", name.span);
+    if (peek().text == "[" || peek().text.starts_with('"') || peek().text == "!reflect" || staticVariable(peek().text)) {
+        requireVersion(10, "Static constants", name.span);
+        if (module.structures.contains(name.text) || module.enumerations.contains(name.text) ||
+            module.builtinAliases.contains(name.text) || constants.contains(name.text))
+            throw Failure("Duplicate declaration '" + name.text + "'", name.span);
+        auto data = staticValue();
+        expect(";");
+        if (data.is_number_integer())
+            constants[name.text] = data.get<int64_t>();
+        module.constants[name.text] = {data, name.span, exported};
+        c.result.symbols.push_back({name.text, "constant", "Static " + std::string(data.type_name()), name.span});
+        return;
+    }
     const auto source = peek().span;
     const auto start = position;
     const bool wrapped = accept("!expr");
@@ -518,7 +730,7 @@ void Parser::constant(bool exported) {
         throw Failure("Constant declarations require integer arithmetic using earlier constants", source);
     auto number = evaluated.get<int64_t>();
     expect(";");
-    if (constants.contains(name.text) || module.structures.contains(name.text) ||
+    if (constants.contains(name.text) || module.constants.contains(name.text) || module.structures.contains(name.text) ||
         module.enumerations.contains(name.text) || module.builtinAliases.contains(name.text) ||
         name.text == "Radix" || name.text == "Boolean" || name.text == "Array" || name.text == "Integer" || name.text == "Control" || name.text == "Type" || name.text == "String" ||
         name.text == "ItemSlot")
@@ -582,7 +794,7 @@ void Parser::compilerOptions() {
 void Parser::enumeration(bool exported) {
     auto name = identifier();
     requireVersion(6, "Enums", name.span);
-    if (constants.contains(name.text) || module.structures.contains(name.text) ||
+    if (constants.contains(name.text) || module.constants.contains(name.text) || module.structures.contains(name.text) ||
         module.enumerations.contains(name.text) || module.builtinAliases.contains(name.text) ||
         name.text == "Radix" || name.text == "Boolean" || name.text == "Array" || name.text == "Integer" || name.text == "Control" || name.text == "Type" || name.text == "String" ||
         name.text == "ItemSlot")
@@ -836,13 +1048,42 @@ void Parser::structure(bool exported) {
     s.source = name.span;
     s.exported = exported;
     if (module.builtinAliases.contains(name.text) || name.text == "Radix" || name.text == "Boolean" ||
-        name.text == "Array" || name.text == "Integer" || name.text == "Control" || name.text == "Type" || name.text == "String" || name.text == "ItemSlot" ||
-        name.text == "Instance" || name.text == "ConstantString" || name.text == "ResizableString" ||
-        name.text == "ResizableArray")
+        name.text == "Array" || name.text == "Integer" || name.text == "Control" || name.text == "Type" ||
+        name.text == "String" || name.text == "ItemSlot" || name.text == "Instance" ||
+        name.text == "ConstantString" || name.text == "ResizableString" || name.text == "ResizableArray")
         throw Failure("Reserved type name", name.span);
-    expect("{");
     std::map<std::string, size_t> fieldSymbols;
     std::set<std::string> memberNames;
+    if (accept("!inherit")) {
+        const bool wrapped = accept("(");
+        const auto parent = typeIdentifier();
+        if (wrapped)
+            expect(")");
+        if (!module.structures.contains(parent.text))
+            throw Failure("Unknown base structure '" + parent.text + "'", parent.span);
+        const auto& base = module.structures.at(parent.text);
+        if (base.explicitTransport)
+            throw Failure("Inherit a data structure before transport is attached", parent.span);
+        c.result.references.push_back({parent.span, base.source});
+        s.bases = base.bases;
+        s.bases.insert(s.bases.begin(), parent.text);
+        s.members = base.members;
+        s.nestedTypes = base.nestedTypes;
+        s.arrays = base.arrays;
+        s.arraySources = base.arraySources;
+        s.fields = base.fields;
+        for (const auto& field : s.members)
+            memberNames.insert(field.at("name").get<std::string>());
+        for (auto& field : s.fields) {
+            field.slot = 0;
+            field.multiplier = 1;
+            if (!field.explicitCollection)
+                field.collection.clear();
+            fieldSymbols[field.name] = c.result.symbols.size();
+            c.result.symbols.push_back({s.name + "." + field.name, "field", field.kind, field.source});
+        }
+    }
+    expect("{");
     while (!accept("}")) {
         auto member = identifier();
         if (!memberNames.insert(member.text).second)
@@ -851,7 +1092,14 @@ void Parser::structure(bool exported) {
         f.name = member.text;
         f.source = member.span;
         expect(":");
+        const auto startType = position;
+        const auto type = memberName().text;
+        position = startType;
         auto leaves = fieldType(f.name, f.source, s);
+        Json descriptor = {{"name", f.name}, {"type", type}, {"owner", s.name}, {"index", s.members.size()}};
+        if (s.arrays.contains(f.name))
+            descriptor["length"] = s.arrays.at(f.name);
+        s.members.push_back(std::move(descriptor));
         auto publish = [&](const std::string& path, const std::string& detail, const SourceSpan& source) {
             if (!fieldSymbols.contains(path)) {
                 fieldSymbols[path] = c.result.symbols.size();
@@ -999,7 +1247,7 @@ void Parser::structure(bool exported) {
         throw Failure("Text fields need !transport(Binding, ...); the item-slot bus carries numbers", s.source);
     else if (!text)
         pack(s); // A text section without its own transport is laid out by the frame that embeds it.
-    if (module.structures.contains(s.name) || constants.contains(s.name) ||
+    if (module.structures.contains(s.name) || module.constants.contains(s.name) || constants.contains(s.name) ||
         module.enumerations.contains(s.name))
         throw Failure("Duplicate structure '" + s.name + "'", s.source);
     c.result.symbols.push_back({s.name, "structure",
@@ -1016,6 +1264,7 @@ void Parser::structure(bool exported) {
                 "; collection " + f.collection + "; scope " + f.scope + "; condition " + f.condition +
                 "; slot offset " + std::to_string(f.slot) + "; multiplier " + std::to_string(f.multiplier),
             f.source};
+    structureOrder.push_back(s.name);
     module.structures[s.name] = std::move(s);
 }
 Json Parser::transformSelf() {
@@ -1581,6 +1830,8 @@ std::string Parser::specialize(const std::string& name, const std::vector<Templa
     pendingInstanceArguments = Json::array();
     specializing.insert(signature);
     const auto savedPosition = position;
+    auto savedIterations = std::move(iterations);
+    iterations.clear();
     auto savedConstants = std::move(constants);
     auto savedParameters = std::move(parameterSources);
     auto savedArguments = std::move(templateArguments);
@@ -1617,6 +1868,7 @@ std::string Parser::specialize(const std::string& name, const std::vector<Templa
     generatedTemplates[outputKey] = value("/" + pointerKey(outputKey), 1);
     pendingInstanceArguments = std::move(sitePending);
     position = savedPosition;
+    iterations = std::move(savedIterations);
     constants = std::move(savedConstants);
     parameterSources = std::move(savedParameters);
     templateArguments = std::move(savedArguments);
@@ -1809,7 +2061,7 @@ Json Parser::reference() {
             index = Json::array({std::to_string(index.get<int64_t>())});
     }
     expect(".");
-    auto member = identifier();
+    auto member = memberName();
     bool present = false;
     Json rowIndex;
     while (peek().text == "." || peek().text == "[") {
@@ -1833,7 +2085,7 @@ Json Parser::reference() {
             member.span.end = expect("]").span.end;
         } else {
             expect(".");
-            const auto segment = identifier();
+            const auto segment = memberName();
             if (segment.text == "present" && peek().text == ")") {
                 present = true;
                 break;
@@ -1964,7 +2216,14 @@ Json Parser::expression(int minimum, size_t depth) {
         parts.push_back(slotMetadata());
     else if (peek().text == "!ref")
         parts.push_back(reference());
-    else if (packetInfoToken(peek().text))
+    else if (staticLength())
+        parts.push_back(std::to_string(length()));
+    else if (peek().text == "!reflect" || staticVariable(peek().text)) {
+        auto data = staticValue();
+        if (!data.is_primitive())
+            fail("Expected a scalar static expression");
+        parts.push_back(data.dump());
+    } else if (packetInfoToken(peek().text))
         parts.push_back(packetInfo());
     else if (indexDepth && (peek().text == "this" || peek().text == "ancestor" || peek().text == "sibling"))
         parts.push_back(localReference());
@@ -2192,12 +2451,16 @@ Json Parser::valueUncached(const std::string& path, size_t depth) {
     const auto begin = peek().span;
     if (peek().text == "!ref" || peek().text == "!indexof" || peek().text == "!collectionof" ||
         peek().text == "!expr" || peek().text == "!use" || peek().text == "!packgroup" ||
-        packetInfoToken(peek().text))
+        (packetInfoToken(peek().text) && !staticLength()))
         module.directives.insert(path);
     Json result;
     if (peek().text == "{" && path.empty())
         discoverTemplates();
-    if (accept("{")) {
+    if (staticLength())
+        result = length();
+    else if (peek().text == "!reflect" || staticVariable(peek().text))
+        result = staticValue();
+    else if (accept("{")) {
         result = Json::object();
         while (!accept("}")) {
             if (peek().text == "!compiler_assert") {
@@ -2266,6 +2529,14 @@ Json Parser::valueUncached(const std::string& path, size_t depth) {
             } else if (accept("!for")) {
                 auto variable = identifier();
                 expect("in");
+                if (peek().text != "range") {
+                    staticLoop(variable, result, path, depth);
+                    if (accept("]"))
+                        break;
+                    if (!accept(";"))
+                        expect(",");
+                    continue;
+                }
                 expect("range");
                 expect("(");
                 auto first = integer(), start = int64_t{0}, end = first, step = int64_t{1};
@@ -2467,7 +2738,7 @@ Module Parser::parse() {
                     c.result.references.push_back({name.span, entry->second.source});
                     continue;
                 }
-                if (module.structures.contains(name.text) || constants.contains(name.text) ||
+                if (module.structures.contains(name.text) || module.constants.contains(name.text) || constants.contains(name.text) ||
                     module.enumerations.contains(name.text) || module.builtinAliases.contains(name.text))
                     throw Failure("Duplicate import", name.span);
                 if (auto entry = imported.builtinAliases.find(name.text);
@@ -2481,7 +2752,8 @@ Module Parser::parse() {
                     entry != imported.constants.end() && entry->second.exported) {
                     module.constants[name.text] = entry->second;
                     module.constants[name.text].exported = false;
-                    constants[name.text] = entry->second.value;
+                    if (entry->second.value.is_number_integer())
+                        constants[name.text] = entry->second.value.get<int64_t>();
                     c.result.references.push_back({name.span, entry->second.source});
                     continue;
                 }
@@ -2499,6 +2771,7 @@ Module Parser::parse() {
                     throw Failure("Declaration is not exported: " + name.text, name.span);
                 if (module.structures.contains(name.text))
                     throw Failure("Duplicate import", name.span);
+                structureOrder.push_back(name.text);
                 module.structures[name.text] = found->second;
                 module.structures[name.text].exported = false;
                 c.result.references.push_back({name.span, found->second.source});
