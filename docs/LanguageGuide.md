@@ -602,6 +602,9 @@ and then the heap:
 - Heap entries follow declaration order, arrays unrolled. Each is a W-digit
   length, then `§r` and the bytes; an absent string has length zero. W is the
   digit count of the heap budget, 32768 minus the fixed size.
+- No string may contain the header text `jsonuictv1:`. Every slice removes its
+  prefix with string `-`, which deletes every occurrence, and each prefix starts
+  with the header.
 - Frames never contain NUL. The `§r` lead keeps digit-only text a string,
   because a string `+`/`-` result that reads as a whole integer becomes a
   number.

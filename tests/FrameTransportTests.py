@@ -3,7 +3,7 @@
 The simulator follows the native rules the transport relies on:
 - '%.Ns' * text keeps the first N bytes; printf stops at NUL (frames never contain NUL).
 - string + / - string results are reparsed: whole-integer text becomes a number.
-- text - text removes the first occurrence.
+- text - text removes every non-overlapping occurrence, left to right (confirmed in game).
 """
 import json
 import pathlib
@@ -87,8 +87,7 @@ def binary(op, left, right):
     if op == "-":
         if isinstance(left, bytes) or isinstance(right, bytes):
             left, right = text(left), text(right)
-            index = left.find(right)
-            return reparse(left if index < 0 else left[:index] + left[index + len(right):])
+            return reparse(left.replace(right, b"") if right else left)
         return left - right
     if op == "+":
         if isinstance(left, bytes) or isinstance(right, bytes):
