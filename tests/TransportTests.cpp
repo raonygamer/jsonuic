@@ -311,6 +311,33 @@ int main() {
         check(placed.document.dump().find("#__jxrc_") == std::string::npos &&
                   placed.document.dump().find("#__jxc_") == std::string::npos,
               "No unused character count reads");
+        const std::string slots = R"jx(!language 10;
+!structure LiquidRow { Text: ResizableString; Red: Radix<256>; }
+!structure Inspect { Liquids: ResizableArray<LiquidRow, 11>; }
+!structure Packet { Frame: Inspect; } !transport(Binding, "#hud_title_text_string");
+{"root":{"controls":[{"owner":{"controls":[!use Packet as p;
+!for i in range(!max_length(Inspect.Liquids)) {
+ "slot_${i}":{"type":"panel","visible":!ref(p.Frame.Liquids[i].present),"enabled":!ref(p.Frame.Liquids[i].present),
+ "controls":[{"label":{"type":"label","text":!ref(p.Frame.Liquids[i].Text)}},{"tint":{"type":"image","alpha":!expr(!ref(p.Frame.Liquids[i].Red) / 255.0)}}]}
+}
+]}}]}}
+)jx";
+        const auto fixed = ok(slots);
+        const auto& slotOwner = find(fixed.document, "owner");
+        const auto& tenth = find(fixed.document, "slot_9");
+        check(slotOwner["controls"].size() == 12 && countReads(slotOwner, " > 9)") == 1 &&
+                  countReads(slotOwner, " > 10)") == 1,
+              "The compile-time maximum reserves all slots, and a tenth entry requires count > 9");
+        check(tenth.dump().find("#__jxp") == std::string::npos &&
+                  tenth.dump().find("#__jxdata_") != std::string::npos &&
+                  tenth.dump().find("#__jxrecord_") != std::string::npos &&
+                  tenth.dump().find("#enabled") != std::string::npos && tenth.dump().find("#visible") != std::string::npos,
+              "Only gated sources reach a static row and its children");
+        check(countReads(slotOwner, "* #__jxp)") == 1,
+              "Only the first packet gate watches the raw packet");
+        auto pastEnd = slots;
+        pastEnd.replace(pastEnd.find("!max_length(Inspect.Liquids)"), std::string("!max_length(Inspect.Liquids)").size(), "12");
+        error(pastEnd, "ResizableArray index out of bounds");
         const auto reflected = ok(R"jx(!language 10;
 !structure Label { Text: ResizableString; }
 !structure Heat !inherit(Label) { Temperature: Radix<100>; }

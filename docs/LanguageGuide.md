@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **10**, compiler **0.1.0-alpha.53**. The compiler produces ordinary
+Language version **10**, compiler **0.1.0-alpha.54**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -800,7 +800,28 @@ and strings (no `!transform` yet). The frame holds the row count and the offset 
 A digits. The rows sit back to back in the heap at a fixed stride: numbers as zero-padded
 digits, strings as pointers into the heap, as in frames.
 
-Rows are grid items, so a short list takes no space. A row field takes a runtime index; in a
+Use a static loop to keep controls instantiated. The type-level `!max_length` reads
+the capacity at compile time. The instance's `!length(!ref(p.Wrench.Rows))` is the runtime
+count. A constant index must fit the declared capacity. Its `.present` flag is true exactly
+when the current count exceeds the zero-based index.
+
+```jsonui
+!for i in range(!max_length(Wrench.Rows)) {
+    "slot_${i}": {
+        "type": "label",
+        "enabled": !ref(p.Wrench.Rows[i].present),
+        "visible": !ref(p.Wrench.Rows[i].present),
+        "text": !ref(p.Wrench.Rows[i].Label)
+    }
+}
+```
+
+The packet owner gates the packet and record address for each referenced static slot.
+An absent slot receives empty input. Use its values only while present. The first absent
+slot stops further packet changes from propagating to later slots. A shrinking array can
+still send a final clear to previously active controls.
+
+For dynamic grids, a row field can instead take a runtime index. In a
 grid item that is its `#collection_index`, from a `collection_details` binding on the array's
 own collection:
 

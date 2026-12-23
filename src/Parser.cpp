@@ -360,10 +360,11 @@ const Json* Parser::staticVariable(const std::string& name) const {
     return nullptr;
 }
 bool Parser::staticLength() const {
-    return peek().text == "!length" && position + 2 < tokens.size() && tokens[position + 2].text != "!ref";
+    return (peek().text == "!length" || peek().text == "!max_length") && position + 2 < tokens.size() &&
+           tokens[position + 2].text != "!ref";
 }
 int64_t Parser::length() {
-    const auto start = expect("!length");
+    const auto start = take();
     expect("(");
     if (module.structures.contains(peek().text)) {
         auto type = take();
@@ -372,9 +373,18 @@ int64_t Parser::length() {
         while (accept("."))
             path += "." + identifier().text;
         expect(")");
-        const auto& arrays = module.structures.at(type.text).arrays;
+        const auto& structure = module.structures.at(type.text);
+        if (start.text == "!max_length") {
+            for (const auto& field : structure.fields)
+                if (field.name == path && (arrayField(field) || textField(field)) && field.max >= 0) {
+                    c.result.references.push_back({type.span, structure.source});
+                    return field.max;
+                }
+        }
+        const auto& arrays = structure.arrays;
         if (!arrays.contains(path))
-            throw Failure("!length requires a fixed array member", type.span);
+            throw Failure(start.text == "!length" ? "!length requires a fixed array member"
+                                                  : "!max_length requires a bounded array or string member", type.span);
         return arrays.at(path);
     }
     if (validIdentifier(peek().text) && !staticVariable(peek().text) &&

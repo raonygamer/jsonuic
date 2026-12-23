@@ -38,7 +38,12 @@ public:
     struct PacketOwner {
         std::string declaration, instance, structure;
     };
-    std::vector<PacketOwner> packetOwners;
+    std::vector<PacketOwner> packetOwners, rowOwners;
+    struct StaticRow {
+        bool record = false;
+    };
+    // Only constant subscripts actually referenced by the document need gates.
+    std::map<std::string, std::map<std::string, std::map<uint64_t, StaticRow>>> staticRows;
     std::set<std::string> channels; // Language 10: one packet !use per channel.
     std::map<std::string, Instance> groupedInstances;
     std::map<std::string, std::string> groupOwners;
@@ -572,6 +577,7 @@ public:
     // Relay frame headers and the packet. Consumers extract only the fields they use.
     void relayPackets() {
         for (const auto& owner : packetOwners) {
+            rowOwners.push_back(owner);
             auto& node = module.document.at(Json::json_pointer(owner.declaration));
             const auto& structure = module.structures.at(owner.structure);
             std::vector<std::pair<std::string, Json>> properties = {{"#__jxhs", 0}};
@@ -602,6 +608,58 @@ public:
             }
         }
     }
+    static std::string rowProperty(const Field& field, uint64_t index, const std::string& kind) {
+        return packetString(kind, field) + "_" + std::to_string(index);
+    }
+    // Templates may be lowered after the owner. Install gates before the owner's readers
+    // once all constant subscripts are known. Each slot forwards the packet only while
+    // present. The first missing slot keeps an empty string, so subsequent views see no
+    // packet changes. Gate the address separately, since other heap entries can move.
+    void staticRowGates() {
+        for (const auto& owner : rowOwners) {
+            if (!staticRows.contains(owner.structure))
+                continue;
+            const auto& structure = module.structures.at(owner.structure);
+            auto& parent = module.document.at(Json::json_pointer(owner.declaration));
+            Json gates = Json::array();
+            const auto bind = [&](const std::string& target, const std::string& expression, const Json& initial) {
+                parent["property_bag"][target] = initial;
+                gates.push_back({{"binding_type", "view"}, {"source_property_name", expression},
+                                 {"target_property_name", target}});
+            };
+            const auto& used = staticRows.at(owner.structure);
+            for (const auto& field : structure.fields) {
+                if (!used.contains(field.name))
+                    continue;
+                const auto stride = structure.frame.at("fields").at(field.name).at("stride").get<uint64_t>();
+                std::string previous = "#__jxp";
+                for (const auto& [index, needs] : used.at(field.name)) {
+                    const auto live = rowProperty(field, index, "live");
+                    bind(live, "(" + packetString("n", field) + " > " + std::to_string(index) + ")", false);
+                    if (!needs.record)
+                        continue;
+                    const auto data = rowProperty(field, index, "data");
+                    const auto offset = rowProperty(field, index, "offset");
+                    bind(data, "(('%.' + (" + live + " * 99999) + 's') * " + previous + ")", "");
+                    bind(offset, "((" + packetString("a", field) + " + " + std::to_string(index * stride) +
+                                     ") * " + live + ")", 0);
+                    bind(rowProperty(field, index, "record"),
+                         "((':' + (('%.' + (" + offset + " + " + std::to_string(stride) + ") + 's') * " +
+                             data + ")) - (('%.' + " + offset + " + 's') * " + data + "))", ":");
+                    previous = data;
+                }
+            }
+            // Packet relays are already installed. Put their dependent gates immediately
+            // after them so same-control consumers see the new values in binding order.
+            auto& bindings = parent["bindings"];
+            auto at = bindings.begin();
+            for (auto it = bindings.begin(); it != bindings.end(); ++it)
+                if (it->value("source_control_name", "") == owner.instance &&
+                    it->value("target_property_name", "").starts_with("#__jx"))
+                    at = it + 1;
+            bindings.insert(at, gates.begin(), gates.end());
+        }
+    }
     static int64_t arrayLength(const Structure& structure, const std::string& member) {
         std::set<int64_t> indices;
         const auto prefix = member + "[";
@@ -619,6 +677,58 @@ public:
         if (info == "heap_size") {
             view(consumer, "#__jxhs", target, source);
             return target;
+        }
+        // Static rows start with a colon and address the packet heap. A variant starts
+        // with the three-byte text lead and carries its own heap after the record.
+        const auto recordField = [&](const Field& value, const std::string& record, uint64_t lead,
+                                     const std::string& heap, const std::string& id) {
+            c.result.references.push_back({getSpan(r.at("member_source")), value.source});
+            const auto at = lead + value.offset;
+            if (textField(value)) {
+                if (info == "max_length") {
+                    if (value.max < 0)
+                        throw Failure("Unbounded string has no !max_length", span);
+                    return std::to_string(value.max);
+                }
+                return packetText(consumer, value, info, target, source, id, packet.at("address_width").get<uint64_t>(),
+                                  [&](uint64_t b, uint64_t e) { return number(record, at + b, at + e); }, false, heap);
+            }
+            if (!info.empty())
+                throw Failure("!" + info + " takes a string or an array", span);
+            const auto digits = number(record, at, at + value.width);
+            if (!value.min)
+                return sliceInto(consumer, digits, target, source);
+            const auto raw = "#__jxr_" + std::to_string(bindingId++);
+            consumer["property_bag"][raw] = 0;
+            rawBinding(consumer, digits, raw, source);
+            view(consumer, "(" + raw + " + " + std::to_string(value.min) + ")", target);
+            return target;
+        };
+        if (member.find('[') != std::string::npos && !r.contains("row_index")) {
+            for (const auto& array : structure.fields) {
+                if (!arrayField(array) || !member.starts_with(array.name + "["))
+                    continue;
+                const auto end = member.find(']', array.name.size());
+                const auto index = std::stoull(member.substr(array.name.size() + 1, end - array.name.size() - 1));
+                if (index >= uint64_t(array.max))
+                    throw Failure("ResizableArray index out of bounds for '" + array.name + "'", span);
+                auto& needs = staticRows[structure.name][array.name][index];
+                if (r.value("present", false) && end + 1 == member.size() && info.empty()) {
+                    view(consumer, rowProperty(array, index, "live"), target, source);
+                    return target;
+                }
+                if (end + 1 == member.size() || member[end + 1] != '.' || r.value("present", false))
+                    throw Failure("Select a row field or .present after the index", span);
+                const auto key = member.substr(end + 2);
+                const auto leaf = std::find_if(array.rows.begin(), array.rows.end(),
+                                               [&](const auto& f) { return f.name == key; });
+                if (leaf == array.rows.end())
+                    throw Failure("Unknown row field '" + key + "'", span);
+                if (info != "max_length")
+                    needs.record = true;
+                return recordField(*leaf, rowProperty(array, index, "record"), 1, rowProperty(array, index, "data"),
+                                   nativeMember(member));
+            }
         }
         if (r.value("present", false)) {
             if (!info.empty())
@@ -651,32 +761,8 @@ public:
             const auto value = std::find_if(fields.begin(), fields.end(), [&](const auto& f) { return f.name == leaf; });
             if (value == fields.end())
                 throw Failure("Unknown variant member '" + key + "." + leaf + "'", span);
-            c.result.references.push_back({getSpan(r.at("member_source")), value->source});
             const auto prop = variantProperty(field, key);
-            // Each payload starts with the packet's three-byte text lead. Its digits use
-            // record-relative offsets, and its string pointers are relative to the payload.
-            const auto at = 3 + value->offset;
-            if (textField(*value)) {
-                if (info == "max_length") {
-                    if (value->max < 0)
-                        throw Failure("Unbounded variant string has no !max_length", span);
-                    return std::to_string(value->max);
-                }
-                return packetText(consumer, *value, info, target, source, nativeMember(field.name + "." + key + "." + leaf),
-                                  packet.at("address_width").get<uint64_t>(), [&](uint64_t b, uint64_t e) {
-                                      return number(prop, at + b, at + e);
-                                  }, false, prop);
-            }
-            if (!info.empty())
-                throw Failure("!" + info + " takes a string or an array", span);
-            const auto digits = number(prop, at, at + value->width);
-            if (!value->min)
-                return sliceInto(consumer, digits, target, source);
-            const auto raw = "#__jxr_" + std::to_string(bindingId++);
-            consumer["property_bag"][raw] = 0;
-            rawBinding(consumer, digits, raw, source);
-            view(consumer, "(" + raw + " + " + std::to_string(value->min) + ")", target);
-            return target;
+            return recordField(*value, prop, 3, prop, nativeMember(field.name + "." + key + "." + leaf));
         }
         const auto found = std::find_if(structure.fields.begin(), structure.fields.end(),
                                         [&](const auto& f) { return f.name == member; });
@@ -1993,6 +2079,7 @@ public:
             planPacketReads(root);
             lower(it.value(), root);
         }
+        staticRowGates();
         assertions();
         if (module.optimization.bindings) {
             if (c.options.onStage)
