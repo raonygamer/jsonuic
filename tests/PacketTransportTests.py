@@ -34,12 +34,12 @@ FIXTURE = r'''!language 10;
        "property_bag":{"#heap":!heap_size(F),"#tlen":!length(!ref(F.Wrench.Title)),
          "#tmax":!max_length(!ref(F.Wrench.Title)),"#rows":!length(!ref(F.Wrench.Rows)),
          "#rmax":!max_length(!ref(F.Wrench.Rows[0].Label))}}}]},
- "root":{"type":"panel","controls":[!use HudPacket as packet; {"w@hud.wrench<packet>":{}},
+ "root":{"type":"panel","controls":[{"holder":{"type":"panel","controls":[!use HudPacket as packet; {"w@hud.wrench<packet>":{}},
    {"ox":{"type":"label","text":!ref(packet.Note),"property_bag":{"#level":!ref(packet.Oxygen.Level),
       "#mode":!ref(packet.Oxygen.Mode),"#delta":!ref(packet.Oxygen.Delta),"#bias":!ref(packet.Oxygen.Bias),
       "#big":!ref(packet.Oxygen.Big),"#present":!ref(packet.Oxygen.present),"#tag":!ref(packet.Tag),
       "#note_len":!length(!ref(packet.Note)),"#note_bytes":!byte_length(!ref(packet.Note)),
-      "#heap":!heap_size(packet)}}}]}}
+      "#heap":!heap_size(packet)}}}]}}]}}
 !emitlayout(packet) to "layout.json";
 '''
 
@@ -117,7 +117,7 @@ def main():
         compiled = compile_fixture(root, FIXTURE)
         assert compiled.returncode == 0, compiled.stderr
         document = json.loads((root / "out.json").read_text(encoding="utf-8"))
-        layout = json.loads((root / "layout.json").read_text(encoding="utf-8"))["instances"]["root/packet"]
+        layout = json.loads((root / "layout.json").read_text(encoding="utf-8"))["instances"]["root/holder/packet"]
         packet = layout["packet"]
         width = packet["address_width"]
         assert width == 5 and packet["heap_capacity"] is None  # Note is unbounded: the ceiling sets A.
@@ -139,10 +139,10 @@ def main():
         # A recompilation gives the same layout and hash.
         again = compile_fixture(root, FIXTURE)
         assert again.returncode == 0
-        assert json.loads((root / "layout.json").read_text(encoding="utf-8"))["instances"]["root/packet"] == layout
+        assert json.loads((root / "layout.json").read_text(encoding="utf-8"))["instances"]["root/holder/packet"] == layout
 
         rng = random.Random(10)
-        decoders = ["packet", "wrench", "row_0", "row_1", "row_2", "title", "ox"]
+        decoders = ["packet", "holder", "wrench", "row_0", "row_1", "row_2", "title", "ox"]
         for trial in range(400):
             values = {"Wrench": True if rng.random() < 0.8 else None,
                       "Oxygen": True if rng.random() < 0.8 else None,
@@ -227,11 +227,11 @@ def main():
         small = compile_fixture(root, '''!language 10;
 !export structure P { A: ConstantString<4>; B: ResizableString<10>; C: Radix<10>; }
 !transport(Binding, "#hud_subtitle_text_string");
-{"namespace":"s","root":{"type":"panel","controls":[!use P as p;]}}
+{"namespace":"s","root":{"type":"panel","controls":[{"h":{"type":"panel","controls":[!use P as p;]}}]}}
 !emitlayout(p) to "layout.json";
 ''')
         assert small.returncode == 0, small.stderr
-        bounded = json.loads((root / "layout.json").read_text(encoding="utf-8"))["instances"]["root/p"]["packet"]
+        bounded = json.loads((root / "layout.json").read_text(encoding="utf-8"))["instances"]["root/h/p"]["packet"]
         assert bounded["address_width"] == 2 and bounded["heap_capacity"] == 7 + 13
         assert bounded["fixed_size"] + bounded["heap_capacity"] + 1 < 100
         encoded, _ = encode(bounded, {"A": True, "A": "abcd", "B": "0123456789", "C": True, "C": 7})

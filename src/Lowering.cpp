@@ -35,6 +35,10 @@ public:
     Context& c;
     Module& module;
     std::map<std::string, Instance> instances;
+    struct PacketOwner {
+        std::string declaration, instance, structure;
+    };
+    std::vector<PacketOwner> packetOwners;
     std::set<std::string> channels; // Language 10: one packet !use per channel.
     std::map<std::string, Instance> groupedInstances;
     std::map<std::string, std::string> groupOwners;
@@ -289,6 +293,19 @@ public:
                 Instance instance{s, name, 0, span, {}, {}, {}};
                 if (const auto at = path.rfind("/controls/"); at != std::string::npos)
                     instance.declaration = path.substr(0, at);
+                if (s.packet) {
+                    // Consumers read the decoded packet from the declaring control, their ancestor.
+                    if (instance.declaration.empty())
+                        throw Failure("A packet !use must be an entry of a control's controls array", span);
+                    // A definition's runtime name comes from its instantiation, so consumers could not find it.
+                    if (instance.declaration.find("/controls/") == std::string::npos)
+                        throw Failure("Declare a packet !use inside a named child control, not directly in a "
+                                      "namespace definition: consumers find the decoded packet by that name",
+                                      span);
+                    const auto ownerPath = controlPath(instance.declaration);
+                    instance.owner = ownerPath.substr(ownerPath.find_last_of('/') + 1);
+                    packetOwners.push_back({instance.declaration, name, s.name});
+                }
                 const auto instancePath = controlPath(path + "/" + pointerKey(name));
                 if (node.contains("alias"))
                     addAlias(node["alias"], instancePath, span);
@@ -522,6 +539,33 @@ public:
             binding.erase("__jx_verbatim");
         return control;
     }
+    // The owner copies what consumers read from the latch below it; the latch decodes once per
+    // packet, these copies are the small decoded values.
+    void relayPackets() {
+        for (const auto& owner : packetOwners) {
+            auto& node = module.document.at(Json::json_pointer(owner.declaration));
+            const auto& structure = module.structures.at(owner.structure);
+            std::vector<std::pair<std::string, Json>> properties = {{"#__jxhs", 0}};
+            for (const auto& frame : structure.frame.at("frames"))
+                properties.push_back({sectionProperty(frame.at("name")), ""});
+            for (const auto& field : structure.fields)
+                if (textField(field))
+                    for (const auto* kind : {"o", "e", "c"})
+                        properties.push_back({packetString(kind, field), 0});
+            for (const auto& field : structure.fields)
+                if (textField(field))
+                    properties.push_back({packetString("s", field), ""});
+            if (!node.contains("bindings"))
+                node["bindings"] = Json::array();
+            for (const auto& [property, initial] : properties) {
+                node["property_bag"][property] = initial;
+                node["bindings"].push_back({{"binding_type", "view"},
+                                            {"source_control_name", owner.instance},
+                                            {"source_property_name", property},
+                                            {"target_property_name", property}});
+            }
+        }
+    }
     static int64_t arrayLength(const Structure& structure, const std::string& member) {
         std::set<int64_t> indices;
         const auto prefix = member + "[";
@@ -609,8 +653,16 @@ public:
     }
     std::string frameRef(const Structure& structure, const Json& r, Json& consumer, const std::string& requestedTarget,
                          const std::string& source) {
-        if (structure.packet)
-            return packetRef(structure, r, consumer, requestedTarget, source);
+        if (structure.packet) {
+            const auto before = consumer.contains("bindings") ? consumer["bindings"].size() : size_t(0);
+            const auto result = packetRef(structure, r, consumer, requestedTarget, source);
+            // source names the owner, which declares the !use and is an ancestor of the consumer.
+            if (consumer.contains("bindings"))
+                for (auto b = before; b < consumer["bindings"].size(); ++b)
+                    if (consumer["bindings"][b].value("source_control_name", "") == source)
+                        consumer["bindings"][b]["resolve_ancestor_scope"] = true;
+            return result;
+        }
         const auto span = getSpan(r.at("source"));
         if (r.contains("info"))
             throw Failure("!" + r.at("info").get<std::string>() + " needs a language 10 packet structure", span);
@@ -1207,8 +1259,15 @@ public:
         if (r.contains("index"))
             return indexedRef(r, consumer, requestedTarget);
         if (const auto bound = instances.find(r.at("instance").get<std::string>());
-            bound != instances.end() && bound->second.structure.transport == "Binding")
-            return frameRef(bound->second.structure, r, consumer, requestedTarget, bound->second.name);
+            bound != instances.end() && bound->second.structure.transport == "Binding") {
+            const auto& i = bound->second;
+            if (!i.structure.packet)
+                return frameRef(i.structure, r, consumer, requestedTarget, i.name);
+            if (!currentPath.starts_with(i.declaration + "/controls/"))
+                throw Failure("!ref(" + i.name + ".…) must sit under the control that declares its !use",
+                              getSpan(r.at("source")));
+            return frameRef(i.structure, r, consumer, requestedTarget, i.owner);
+        }
         const auto [instance, found] = resolveReference(r);
         const auto& i = *instance;
         const auto span = getSpan(r["source"]);
@@ -1481,7 +1540,8 @@ public:
                                   span);
                 if (instance.declaration.empty() || !site.starts_with(instance.declaration + "/controls/"))
                     throw Failure("Instance '" + name + "' must be declared by an ancestor of this control", span);
-                node[variable] = name;
+                // Packet consumers read the decoded values from the control that declares the !use.
+                node[variable] = instance.structure.packet ? instance.owner : name;
             }
         }
     }
@@ -1557,7 +1617,9 @@ public:
                     for (const auto& entry : entries)
                         if (entry.contains("instance"))
                             exportedInstances.insert(entry.at("instance").get<std::string>());
+            packetOwners.clear();
             collect(it.value(), root);
+            relayPackets();
             for (const auto& [name, instance] : instances)
                 if (!groupedInstances.contains(name))
                     allocatedInstances[name].push_back(instance);

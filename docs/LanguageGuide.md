@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **10**, compiler **0.1.0-alpha.44**. The compiler produces ordinary
+Language version **10**, compiler **0.1.0-alpha.45**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -689,7 +689,11 @@ JSONUIC/10/68540/2:14:[[1450607],[1545902]]:[§rWrench§rHi]
 only while the channel holds a new packet with this header. Its visibility changes copy the
 packet into `#preserved_text` and decode it: one property per frame, then two pointer slices
 and one text slice per string. The packet-wide work runs once per packet, never per UI frame.
-Number fields are sliced from the small frame properties in the consumer, as in language 9.
+The control that declares the `!use` (its owner) copies the decoded values from `p`, and every
+consumer reads them from the owner with `resolve_ancestor_scope`, so consumers must sit under
+the owner. Declare the `!use` in a named child control, not directly in a namespace
+definition: a definition runs under the name its instantiation gives it. Number fields are
+sliced from the small frame properties in the consumer, as in language 9.
 
 | Intrinsic | Value | When |
 | --- | --- | --- |

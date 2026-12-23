@@ -171,7 +171,10 @@ class Screen:
                 if key.startswith("$"):
                     self.properties[name][key] = value
         # Definitions instantiated by a site inherit the site's variables.
-        for key, value in list(document["root"]["controls"][1].items()):
+        sites = document["root"]["controls"]
+        if len(sites) == 1 and "holder" in sites[0]:  # language 10: the !use sits in a named owner
+            sites = sites[0]["holder"]["controls"]
+        for key, value in list(sites[1].items()):
             self.properties["wrench"] = {**self.properties.get("wrench", {}), **value}
             for name in ("row_0", "row_1", "row_2", "title"):
                 self.properties[name] = {**value, **self.properties[name]}

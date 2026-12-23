@@ -224,11 +224,11 @@ int main() {
         // Language 10 packets.
         const std::string V10 = "!language 10;\n";
         const auto packet = ok(V10 + Frame + R"(!compiler_assert(!validate(HudFrame));
-{"namespace":"hud","root":{"type":"panel","controls":[!use HudFrame as p;
+{"namespace":"hud","root":{"type":"panel","controls":[{"holder":{"type":"panel","controls":[!use HudFrame as p;
  {"a":{"type":"label","text":!ref(p.Wrench.Rows[1].Label),"property_bag":{"#c":!ref(p.Wrench.Rows[0].Code),
    "#t":!ref(p.Wrench.Title),"#n":!ref(p.Note),"#len":!length(!ref(p.Note)),"#bytes":!byte_length(!ref(p.Note)),
    "#max":!max_length(!ref(p.Wrench.Title)),"#rows":!length(!ref(p.Wrench.Rows)),"#heap":!heap_size(p),
-   "#e":!expr(!length(!ref(p.Wrench.Rows[0].Label)) + !max_length(!ref(p.Wrench.Rows[0].Label)))}}}]}})");
+   "#e":!expr(!length(!ref(p.Wrench.Rows[0].Label)) + !max_length(!ref(p.Wrench.Rows[0].Label)))}}}]}}]}})");
         const auto& packetLayout = packet.layout["structures"]["HudFrame"]["packet"];
         const auto header = packetLayout["header"].get<std::string>();
         check(header.size() == 19 && header.starts_with("JSONUIC/10/") && header.ends_with("/5:"),
@@ -249,6 +249,25 @@ int main() {
                   !packetRoot.contains("controls") && packetRoot.dump().find("#__jxp") == std::string::npos,
               "The instance control is the latch; packet-wide decoding runs only when a packet arrives");
         const auto& packetConsumer = find(packet.document, "a");
+        check(std::all_of(packetConsumer["bindings"].begin(), packetConsumer["bindings"].end(),
+                          [](const Json& b) {
+                              return !b.contains("source_control_name") ||
+                                     (b["source_control_name"] == "holder" && b["resolve_ancestor_scope"] == true);
+                          }),
+              "Packet consumers read the declaring control, an ancestor, with ancestor scope");
+        const auto& packetOwner = find(packet.document, "holder");
+        check(packetOwner["bindings"].size() > 0 &&
+                  std::all_of(packetOwner["bindings"].begin(), packetOwner["bindings"].end(),
+                              [](const Json& b) {
+                                  return b["source_control_name"] == "p" && !b.contains("resolve_ancestor_scope") &&
+                                         !b.contains("resolve_sibling_scope");
+                              }),
+              "The declaring control relays the decoded packet from the !use control below it");
+        error(V10 + Frame + R"({"namespace":"hud","root":{"type":"panel","controls":[
+ {"holder":{"type":"panel","controls":[!use HudFrame as p;]}},{"other":{"type":"label","text":!ref(p.Note)}}]}})",
+              "must sit under the control that declares its !use");
+        error(V10 + Frame + R"({"namespace":"hud","root":{"type":"panel","controls":[!use HudFrame as p;]}})",
+              "inside a named child control");
         check(packetConsumer["property_bag"]["#max"] == 5 && packetConsumer["property_bag"]["#rows"] == 2,
               "!max_length and array !length fold at compile time");
         const auto packetText = packetConsumer.dump();
@@ -257,7 +276,7 @@ int main() {
               "!heap_size, !length and !byte_length read the packet control");
         // A bounded packet sizes its addresses from the fixed part and heap capacity.
         const auto bounded = ok(V10 + R"(!structure P { A: ConstantString<4>; B: ResizableString<10>; C: Radix<10>; }
-!transport(Binding, "#b"); {"r":{"controls":[!use P as p;]}})");
+!transport(Binding, "#b"); {"r":{"controls":[{"h":{"controls":[!use P as p;]}}]}})");
         check(bounded.layout["structures"]["P"]["packet"]["address_width"] == 2 &&
                   bounded.layout["structures"]["P"]["packet"]["heap_capacity"] == 20,
               "Bounded address width");
@@ -265,17 +284,17 @@ int main() {
         check(ok(V9 + Frame + R"({"r":{"controls":[!use HudFrame as f;]}})").layout["structures"]["HudFrame"].contains("frame"),
               "Language 9 keeps frames");
 
-        error(V10 + Frame + R"({"r":{"controls":[!use HudFrame as a; {"x":{"controls":[!use HudFrame as b;]}}]}})",
+        error(V10 + Frame + R"({"r":{"controls":[{"h":{"controls":[!use HudFrame as a; {"x":{"controls":[!use HudFrame as b;]}}]}}]}})",
               "a channel carries one packet");
         error(V10 + Frame + R"({"r":{"controls":[!use HudFrame as f at(3);]}})", "A packet has no slot allocation");
-        error(V10 + Frame + R"({"r":{"controls":[!use HudFrame as f; {"x":{"text":!length(!ref(f.Seq))}}]}})",
+        error(V10 + Frame + R"({"r":{"controls":[{"h":{"controls":[!use HudFrame as f; {"x":{"text":!length(!ref(f.Seq))}}]}}]}})",
               "is a number");
-        error(V10 + Frame + R"({"r":{"controls":[!use HudFrame as f; {"x":{"text":!max_length(!ref(f.Note))}}]}})",
+        error(V10 + Frame + R"({"r":{"controls":[{"h":{"controls":[!use HudFrame as f; {"x":{"text":!max_length(!ref(f.Note))}}]}}]}})",
               "unbounded ResizableString");
-        error(V10 + Frame + R"({"r":{"controls":[!use HudFrame as f; {"x":{"text":!byte_length(!ref(f.Wrench.Rows))}}]}})",
+        error(V10 + Frame + R"({"r":{"controls":[{"h":{"controls":[!use HudFrame as f; {"x":{"text":!byte_length(!ref(f.Wrench.Rows))}}]}}]}})",
               "is an array");
-        error(V10 + Frame + R"({"r":{"controls":[!use HudFrame as f; {"x":{"text":!length(f.Note)}}]}})", "takes a packet field");
-        error(V10 + Frame + R"({"r":{"controls":[!use HudFrame as f; {"x":{"text":!length(!ref(f.Oxygen.present))}}]}})",
+        error(V10 + Frame + R"({"r":{"controls":[{"h":{"controls":[!use HudFrame as f; {"x":{"text":!length(f.Note)}}]}}]}})", "takes a packet field");
+        error(V10 + Frame + R"({"r":{"controls":[{"h":{"controls":[!use HudFrame as f; {"x":{"text":!length(!ref(f.Oxygen.present))}}]}}]}})",
               "not .present");
         error(V10 + R"(!structure D { a: Radix<4>; } {"r":{"controls":[!use D as d; {"x":{"text":!length(!ref(d.a))}}]}})",
               "needs a language 10 packet structure");
