@@ -10,7 +10,7 @@ contracts. Hosts can use `jsonuic/LanguageDocumentation.hpp` for the same
 feature documentation supplied by the editor's hover and completion UI.
 
 Every `.jsonui` file and imported module must start with `!language N;`, where
-`N` is **1..5** or **`latest`** (the highest version supported by the compiler). Newer features produce a source-located error in older versions;
+`N` is **1..9** or **`latest`** (the highest version supported by the compiler). Newer features produce a source-located error in older versions;
 imports cannot declare a newer version than their importer. See the
 [version feature table](docs/LanguageGuide.md#language-version-declaration).
 Code snippets below are fragments to place after that header unless shown otherwise.
@@ -437,8 +437,10 @@ its inherited base after `@`; the instance itself is an ordinary control name.
 ```
 
 `!template<>` is supported and instantiated with `"instance@base<>"`.
-Templates currently belong to their declaring document and take integer literals
-or compile-time constants. Identical arguments reuse one generated definition;
+Language 8 adds typed `String`, `Boolean`, `Radix<N>`, enum, `Control` and
+`Type` parameters; language 9 adds `Instance<S>` (below). Templates are
+specialized in their declaring document; only templates whose parameters are
+all `Instance` can be imported by other files. Identical arguments reuse one generated definition;
 recursive specialization is rejected. A loop index cannot shadow a template
 parameter. Template source metadata identifies authored declarations and uses,
 including parameters in unused template bodies.
@@ -669,6 +671,64 @@ The CLI prints short `compile`, `link`, `interface`, and `cached` lines.
 The filter adds stage timings and a total duration.
 Use CLI `--verbose` or filter `settings.verbose: true` for stages and detailed statistics.
 See [tree anti-unification and statistics](docs/LanguageGuide.md#control-tree-anti-unification).
+
+## Language 9: instances, requirements and text frames
+
+**Instance parameters.** `Instance<S> F` passes a `!use` instance from an
+ancestor into a template; the argument is the instance name. Templates whose
+parameters are all `Instance` compile once, under their own name, and other
+files instantiate them after `!import { panel } from "file.jsonui";`.
+
+```jsonui
+// wrench_hud.jsonui
+!import { HudFrame } from "hud_frame.jsonui";
+{ "namespace": "wrench_hud",
+  !requires(!ancestor_uses<HudFrame>, "the wrench panel belongs under the HUD frame root")
+  !template<Instance<HudFrame> F> "panel": { "type": "label", "text": !ref(F.Wrench.Title) } }
+
+// hud_root.jsonui
+!import { HudFrame } from "hud_frame.jsonui";
+!import { panel } from "wrench_hud.jsonui";
+{ "namespace": "hud_root", "root": { "controls": [
+    !use HudFrame as frame;
+    { "wrench@wrench_hud.panel<frame>": {} } ] } }
+```
+
+The site becomes `"wrench@wrench_hud.panel": {"$jx_instance_F": "frame"}`. The
+compiler checks that the instance exists, that an ancestor declares it and that
+its structure is the parameter's declaration.
+
+**Requirements.** `!requires(condition[, "message"])` sits above a root
+definition, above `!template`, or between `!template<...>` and its key. Every
+compiled site must satisfy it. Conditions are compile-time integers and
+booleans with `!ancestor_uses<S>`. A requirement a definition cannot settle
+passes up to templates, derived definitions and definitions that declare it;
+elsewhere it fails the build at the site. Nested controls take no `!requires`.
+
+**Assertions.** `!compiler_assert(condition[, "message"])` runs after
+allocation and fails the build, so Regolith stops before export. It accepts
+`!sizeof`, `!offsetof` and `!validate(Frame)`.
+
+**Transports.** A structure ends with `!transport(ItemSlot, "collection")`
+(the item-slot bus, and the default) or `!transport(Binding, "#global_binding")`.
+Language 9 rejects the structure-level `!collection("name")`; language 1–8
+files keep it.
+
+```jsonui
+!structure Row { Code: Radix<100>; Label: ResizableString<40>; }
+!structure Wrench { Rows: Array<Row, 4>; Title: ConstantString<12>; }
+!export structure HudFrame { Wrench: Wrench; Seq: Radix<10000>; }
+!transport(Binding, "#hud_subtitle_text_string");
+!compiler_assert(!validate(HudFrame));
+```
+
+A Binding structure travels as one text frame: a `jsonuictv1:<hash>:` header,
+one fixed-width `[presence fields]` section per top-level field, then a heap of
+length-prefixed strings. `ConstantString<N>` and `ResizableString[<Max>]` are
+only valid there. `!use` emits the HUD's preserved-text latch, one slice
+property per section and a heap walker. Each `!ref` is one slice in its
+consumer. The emitted layout.json holds every offset, width and limit for the
+script-side encoder. See [transports](docs/LanguageGuide.md#transports-language-9).
 
 ## CLI profiler
 
