@@ -692,13 +692,13 @@ JSONUIC/10/68540/2:14:[[1450607],[1545902]]:[§rWrench§rHi]
 
 `!use HudPacket as p` emits a zero-size control named `p` that is also the latch: it is visible
 only while the channel holds a new packet with this header. Its visibility changes copy the
-packet into `#preserved_text` and decode it: one property per frame, then two pointer slices
-and one text slice per string. The packet-wide work runs once per packet, never per UI frame.
-The control that declares the `!use` (its owner) copies the decoded values from `p`, and every
-consumer reads them from the owner with `resolve_ancestor_scope`, so consumers must sit under
-the owner. Declare the `!use` in a named child control, not directly in a namespace
-definition: a definition runs under the name its instantiation gives it. Number fields are
-sliced from the small frame properties in the consumer, as in language 9.
+packet into `#preserved_text` and extract the frame headers. Declare the `!use` in a named child
+control. Consumers must sit under that owner, which relays the frame headers and heap data.
+With placement enabled, a single consumer decodes its own field. Multiple consumers of the
+same field share a decoder at their nearest statically addressable common ancestor. Separate
+runtime scopes and dynamic control names keep independent decoders. A string read extracts
+its start and end. Character counts are decoded only for `!length` and byte length needs no
+text slice.
 
 | Intrinsic | Value | When |
 | --- | --- | --- |
@@ -749,8 +749,9 @@ own collection:
   rows stay blank. Grid cells are fixed: the template has a fixed size, and the grid is one
   template wide for one column.
 - The index is any runtime expression. The row reads the packet and the array offset from
-  the owner and slices each field at `offset + index * stride`; reads with the same index
-  share one row base.
+  the owner and extracts one record at `offset + index * stride`. Reads with the same index
+  share the record and slice numeric fields locally. Only string payloads need further
+  full-packet slices.
 - The row template takes the packet as an `Instance` parameter; grid items see the variables
   of the grid's scope, so each row inherits `$jx_instance_F`.
 - `!length` of the array is the runtime count, `!max_length` is Max, and `!collectionof` is

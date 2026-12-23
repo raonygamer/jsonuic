@@ -534,35 +534,11 @@ public:
             decode(number(frame, at, at + width), packetString("n", field));
             decode(number(frame, at + width, at + 2 * width), packetString("a", field));
         }
-        for (const auto& field : i.structure.fields) {
-            if (!textField(field))
-                continue;
-            // Pointer digits become numbers; the text is one slice of the packet at those addresses.
-            const auto frame = sectionProperty(field.section);
-            const auto at = field.offset - frameStart(field);
-            const auto o = packetString("o", field), e = packetString("e", field), n = packetString("c", field),
-                       text = packetString("s", field);
-            control["property_bag"][o] = 0;
-            control["property_bag"][e] = 0;
-            control["property_bag"][n] = 0;
-            control["property_bag"][text] = "";
-            decode(number(frame, at, at + width), o);
-            if (field.kind == "string") {
-                decode("(" + o + " + " + std::to_string(3 + field.max) + ")", e);
-                decode(number(frame, at + width, at + 2 * width), n);
-            } else {
-                decode(number(frame, at + width, at + 2 * width), e);
-                decode(number(frame, at + 2 * width, at + 3 * width), n);
-            }
-            decode("((('%.' + " + e + " + 's') * #__jxp) - (('%.' + " + o + " + 's') * #__jxp))",
-                   text);
-        }
         for (auto& binding : control["bindings"])
             binding.erase("__jx_verbatim");
         return control;
     }
-    // The owner copies what consumers read from the latch below it; the latch decodes once per
-    // packet, these copies are the small decoded values.
+    // Relay frame headers and the packet. Consumers extract only the fields they use.
     void relayPackets() {
         for (const auto& owner : packetOwners) {
             auto& node = module.document.at(Json::json_pointer(owner.declaration));
@@ -570,22 +546,15 @@ public:
             std::vector<std::pair<std::string, Json>> properties = {{"#__jxhs", 0}};
             for (const auto& frame : structure.frame.at("frames"))
                 properties.push_back({sectionProperty(frame.at("name")), ""});
-            for (const auto& field : structure.fields)
-                if (textField(field))
-                    for (const auto* kind : {"o", "e", "c"})
-                        properties.push_back({packetString(kind, field), 0});
-            for (const auto& field : structure.fields)
-                if (textField(field))
-                    properties.push_back({packetString("s", field), ""});
-            bool rows = false;
+            bool needsPacket = false;
             for (const auto& field : structure.fields)
                 if (arrayField(field)) {
-                    rows = true;
+                    needsPacket = true;
                     properties.push_back({packetString("n", field), 0});
                     properties.push_back({packetString("a", field), 0});
-                }
-            // Rows slice the whole packet at runtime offsets, so they read the packet itself.
-            if (rows)
+                } else if (textField(field))
+                    needsPacket = true;
+            if (needsPacket)
                 properties.push_back({"#__jxp", ""});
             if (!node.contains("bindings"))
                 node["bindings"] = Json::array();
@@ -658,19 +627,10 @@ public:
                 throw Failure("!" + info + " takes a string or an array; '" + member + "' is a number", span);
             if (info == "max_length") {
                 if (found->max < 0)
-                    throw Failure("'" + member + "' is an unbounded ResizableString; it has no !max_length", span);
+                    throw Failure("'" + member + "' is an unbounded ResizableString; it has no !max_length",
+                                  span);
                 return std::to_string(found->max);
             }
-            if (info == "length")
-                view(consumer, packetString("c", *found), target, source);
-            else
-                view(consumer, "(" + packetString("e", *found) + " - " + packetString("o", *found) + " - 3)", target,
-                     source);
-            return target;
-        }
-        if (textField(*found)) {
-            view(consumer, packetString("s", *found), target, source);
-            return target;
         }
         const auto frameStart = [&](const Field& field) {
             for (const auto& frame : packet.at("frames"))
@@ -678,6 +638,13 @@ public:
                     return frame.at("offset").get<uint64_t>();
             throw Failure("Missing packet frame", field.source);
         };
+        if (textField(*found)) {
+            const auto at = found->offset - frameStart(*found);
+            return packetText(consumer, *found, info, target, source, nativeMember(found->name),
+                              packet.at("address_width").get<uint64_t>(), [&](uint64_t begin, uint64_t end) {
+                                  return number(sectionProperty(found->section), at + begin, at + end);
+                              });
+        }
         const auto direct = [&](const Field& field) {
             const auto begin = field.offset - frameStart(field);
             return number(sectionProperty(field.section), begin, begin + field.width);
@@ -701,16 +668,57 @@ public:
     static std::string rowCollection(const Structure& structure, const Field& field) {
         return "jx_rows_" + structure.name + "_" + nativeMember(field.name);
     }
-    // A factory row of a ResizableArray: its index comes from its collection, the packet and the
-    // array offset from the owner; each field is one slice of the packet at the row's offsets.
-    std::string rowRef(const Structure& structure, const Json& r, const std::string& arrayName, std::string rowMember,
-                       Json& consumer, const std::string& target, const std::string& source) {
+    // Decode only the pointers the reader needs. A length-only read never touches the heap.
+    template <typename Slice>
+    std::string packetText(Json& consumer, const Field& field, const std::string& info,
+                           const std::string& target, const std::string& source, const std::string& id,
+                           uint64_t width, Slice digits, bool row = false) {
+        const std::string prefix = row ? "#__jxr" : "#__jx";
+        const auto o = prefix + "o_" + id, e = prefix + "e_" + id, n = prefix + "c_" + id;
+        if (!consumer.contains("bindings"))
+            consumer["bindings"] = Json::array();
+        auto& bag = consumer["property_bag"];
+        const auto read = [&](const std::string& property, uint64_t offset) {
+            if (!bag.contains(property)) {
+                bag[property] = 0;
+                rawBinding(consumer, digits(offset, offset + width), property, row ? "" : source);
+            }
+        };
+        if (info == "length") {
+            read(n, field.kind == "string" ? width : width * 2);
+            view(consumer, n, target);
+            return target;
+        }
+        read(o, 0);
+        if (field.kind != "string")
+            read(e, width);
+        else if (!bag.contains(e)) {
+            bag[e] = 0;
+            rawBinding(consumer, "(" + o + " + " + std::to_string(3 + field.max) + ")", e);
+        }
+        if (info == "byte_length") {
+            view(consumer, "(" + e + " - " + o + " - 3)", target);
+            return target;
+        }
+        if (!source.empty() && !bag.contains("#__jxp")) {
+            bag["#__jxp"] = "";
+            rawBinding(consumer, "#__jxp", "#__jxp", source);
+        }
+        const auto begin = target == "#texture" ? "(" + o + " + 3)" : o;
+        rawBinding(consumer,
+                   "((('%.' + " + e + " + 's') * #__jxp) - (('%.' + " + begin + " + 's') * #__jxp))", target);
+        return target;
+    }
+    std::string rowRef(const Structure& structure, const Json& r, const std::string& arrayName,
+                       std::string rowMember, Json& consumer, const std::string& target,
+                       const std::string& source) {
         const auto span = getSpan(r.at("source"));
         const std::string info = r.value("info", "");
         const auto array = std::find_if(structure.fields.begin(), structure.fields.end(),
                                         [&](const auto& f) { return f.name == arrayName; });
         if (array == structure.fields.end() || !arrayField(*array))
-            throw Failure("A runtime index selects a row of a ResizableArray; '" + arrayName + "' is not one", span);
+            throw Failure("A runtime index selects a row of a ResizableArray; '" + arrayName + "' is not one",
+                          span);
         if (!rowMember.starts_with("."))
             throw Failure("Name a row field: " + arrayName + "[index].Field", span);
         rowMember.erase(0, 1);
@@ -732,7 +740,7 @@ public:
             hash ^= byte;
             hash *= 1099511628211ull;
         }
-        const auto key = std::to_string(hash % 1000000);
+        const auto key = std::to_string(hash);
         const auto base = packetString("b", *array) + "_" + key;
         // Both keys exist before the reference is taken: ordered_map insertions move its entries.
         if (!consumer.contains("bindings"))
@@ -740,7 +748,7 @@ public:
         if (!consumer.contains("property_bag"))
             consumer["property_bag"] = Json::object();
         auto& bag = consumer["property_bag"];
-        if (!bag.contains("#__jxp")) {
+        if (!source.empty() && !bag.contains("#__jxp")) {
             bag["#__jxp"] = "";
             rawBinding(consumer, "#__jxp", "#__jxp", source);
         }
@@ -750,16 +758,26 @@ public:
         }
         if (!bag.contains(base)) {
             bag[base] = 0;
-            view(consumer, "(" + packetString("a", *array) + " + (" + index + " * " + std::to_string(stride) + "))",
+            view(consumer,
+                 "(" + packetString("a", *array) + " + (" + index + " * " + std::to_string(stride) + "))",
                  base);
         }
-        const auto at = [&](uint64_t offset) { return "(" + base + " + " + std::to_string(offset) + ")"; };
+        const auto record = packetString("row", *array) + "_" + key;
+        if (!bag.contains(record)) {
+            // The colon keeps all-digit records as text and makes each prefix unique even in runs of zeros.
+            bag[record] = "";
+            rawBinding(consumer,
+                       "((':' + (('%.' + (" + base + " + " + std::to_string(stride) +
+                           ") + 's') * #__jxp)) - (('%.' + " + base + " + 's') * #__jxp))",
+                       record);
+        }
         const auto rowSlice = [&](uint64_t begin, uint64_t end) {
-            return "((('%.' + " + at(end) + " + 's') * #__jxp) - (('%.' + " + at(begin) + " + 's') * #__jxp) + 0)";
+            return number(record, begin + 1, end + 1);
         };
         if (field->kind == "radix") {
             if (!info.empty())
-                throw Failure("!" + info + " takes a string or an array; '" + rowMember + "' is a number", span);
+                throw Failure("!" + info + " takes a string or an array; '" + rowMember + "' is a number",
+                              span);
             const auto raw = field->min == 0 ? target : "#__jxr_" + std::to_string(bindingId++);
             rawBinding(consumer, rowSlice(field->offset, field->offset + field->width), raw);
             if (field->min != 0) {
@@ -770,49 +788,141 @@ public:
         }
         if (info == "max_length") {
             if (field->max < 0)
-                throw Failure("'" + rowMember + "' is an unbounded ResizableString; it has no !max_length", span);
+                throw Failure("'" + rowMember + "' is an unbounded ResizableString; it has no !max_length",
+                              span);
             return std::to_string(field->max);
         }
-        // A row string's pointers are sliced once per consumer, however many reads share them.
         const auto id = nativeMember(array->name + "." + field->name) + "_" + key;
-        const auto o = "#__jxro_" + id, e = "#__jxre_" + id, n = "#__jxrc_" + id;
-        if (!bag.contains(o)) {
-            bag[o] = 0;
-            bag[e] = 0;
-            bag[n] = 0;
-            rawBinding(consumer, rowSlice(field->offset, field->offset + width), o);
-            if (field->kind == "string") {
-                rawBinding(consumer, "(" + o + " + " + std::to_string(3 + field->max) + ")", e);
-                rawBinding(consumer, rowSlice(field->offset + width, field->offset + 2 * width), n);
-            } else {
-                rawBinding(consumer, rowSlice(field->offset + width, field->offset + 2 * width), e);
-                rawBinding(consumer, rowSlice(field->offset + 2 * width, field->offset + 3 * width), n);
-            }
-        }
-        if (info == "length")
-            view(consumer, n, target);
-        else if (info == "byte_length")
-            view(consumer, "(" + e + " - " + o + " - 3)", target);
-        else {
-            // A texture is a path, never shown as text: it starts after the `§r` lead.
-            const auto begin = target == "#texture" ? "(" + o + " + 3)" : o;
-            rawBinding(consumer, "((('%.' + " + e + " + 's') * #__jxp) - (('%.' + " + begin + " + 's') * #__jxp))",
-                       target);
-        }
-        return target;
+        return packetText(
+            consumer, *field, info, target, source, id, width,
+            [&](uint64_t begin, uint64_t end) {
+                return rowSlice(field->offset + begin, field->offset + end);
+            },
+            true);
     }
-    std::string frameRef(const Structure& structure, const Json& r, Json& consumer, const std::string& requestedTarget,
-                         const std::string& source) {
-        if (structure.packet) {
-            const auto before = consumer.contains("bindings") ? consumer["bindings"].size() : size_t(0);
-            const auto result = packetRef(structure, r, consumer, requestedTarget, source);
-            // source names the owner, which declares the !use and is an ancestor of the consumer.
-            if (consumer.contains("bindings"))
-                for (auto b = before; b < consumer["bindings"].size(); ++b)
-                    if (consumer["bindings"][b].value("source_control_name", "") == source)
-                        consumer["bindings"][b]["resolve_ancestor_scope"] = true;
-            return result;
+    struct PacketPlan {
+        std::string owner, property;
+        size_t reads = 0;
+        bool sameControl = true;
+    };
+    std::map<std::string, PacketPlan> packetPlans;
+    std::map<std::string, Json> packetDecoders;
+
+    // A local index is relative to the current control. Two different grids can both spell it
+    // #collection_index, so their reads must never be merged by expression text alone.
+    static std::string packetKey(const Json& reference, const std::string& path) {
+        Json key = {reference.at("instance"), reference.value("parameter", ""), reference.at("member"),
+                    reference.value("info", ""), reference.value("present", false)};
+        if (reference.contains("row_index")) {
+            auto index = reference.at("row_index");
+            for (auto& part : index)
+                if (part.is_object()) {
+                    part.erase("source");
+                    part.erase("member_source");
+                    part.erase("context_source");
+                }
+            key.push_back(path);
+            key.push_back(index);
         }
+        return key.dump();
+    }
+    static std::string parentControl(const std::string& path) {
+        const auto at = path.rfind("/controls/");
+        return at == std::string::npos ? "" : path.substr(0, at);
+    }
+    void planPacketReads(const std::string& root) {
+        packetPlans.clear();
+        packetDecoders.clear();
+        if (!module.optimization.placement || module.languageVersion < 10)
+            return;
+        for (auto it = module.directives.lower_bound(root + "/");
+             it != module.directives.end() && it->starts_with(root + "/"); ++it) {
+            const auto& path = *it;
+            const auto ptr = Json::json_pointer(path);
+            if (!module.document.contains(ptr))
+                continue;
+            const auto& directive = module.document.at(ptr);
+            if (!directive.is_object())
+                continue;
+            const auto at = path.rfind("/controls/");
+            const auto key = at == std::string::npos ? at : path.find('/', at + 10);
+            const auto control = key == std::string::npos ? root : path.substr(0, path.find('/', key + 1));
+            const auto record = [&](const Json& r) {
+                if (!r.is_object() || r.value("__jx", "") != "ref" || !r.contains("instance"))
+                    return;
+                auto& plan = packetPlans[packetKey(r, control)];
+                if (plan.reads++ == 0)
+                    plan.owner = control;
+                if (plan.owner != control)
+                    plan.sameControl = false;
+                while (!plan.owner.empty() && plan.owner != control &&
+                       !control.starts_with(plan.owner + "/controls/"))
+                    plan.owner = parentControl(plan.owner);
+            };
+            if (directive.value("__jx", "") == "expr") {
+                for (const auto& part : directive.at("pieces"))
+                    record(part);
+            } else
+                record(directive);
+        }
+    }
+    std::string placedPacketRef(const Structure& structure, const Json& r, Json& consumer,
+                                const std::string& target, const std::string& source) {
+        const auto emit = [&](Json& node, const std::string& result, const std::string& from) {
+            const auto first = node.contains("bindings") ? node["bindings"].size() : 0;
+            auto decoded = packetRef(structure, r, node, result, from);
+            if (!from.empty() && node.contains("bindings"))
+                for (auto i = first; i < node["bindings"].size(); ++i)
+                    if (node["bindings"][i].value("source_control_name", "") == from)
+                        node["bindings"][i]["resolve_ancestor_scope"] = true;
+            return decoded;
+        };
+        const auto it = packetPlans.find(packetKey(r, currentPath));
+        const std::string member = r.at("member"), info = r.value("info", "");
+        if (it == packetPlans.end() || it->second.reads < 2 || target == "#texture" || info == "max_length" ||
+            info == "heap_size" || (info == "length" && arrayLength(structure, member) >= 0))
+            return emit(consumer, target, source);
+        auto& plan = it->second;
+        const bool local = currentPath == plan.owner;
+        // A definition has no stable runtime name. Stay local across dynamic definition boundaries.
+        if (plan.owner.empty() || (!local && parentControl(plan.owner).empty()))
+            return emit(consumer, target, source);
+        auto owner = controlPath(plan.owner);
+        owner = owner.substr(owner.rfind('/') + 1);
+        if (owner.empty() || owner.starts_with('$'))
+            return emit(consumer, target, source);
+        for (auto p = parentControl(currentPath); !local && p != plan.owner; p = parentControl(p)) {
+            const auto path = controlPath(p);
+            if (p.empty() || path.substr(path.rfind('/') + 1) == owner)
+                return emit(consumer, target, source);
+        }
+        if (plan.property.empty() && plan.sameControl && !target.empty() && target != "#visible" &&
+            target != "#enabled") {
+            plan.property = emit(consumer, target, source);
+            return plan.property;
+        }
+        if (plan.property.empty()) {
+            plan.property = "#__jxshared_" + std::to_string(bindingId++);
+            auto& decoder = plan.sameControl ? consumer : packetDecoders[plan.owner];
+            if (decoder.is_null())
+                decoder = Json::object();
+            decoder["property_bag"][plan.property] = 0;
+            const bool onOwner = !r.contains("parameter") &&
+                                 instances.at(r.at("instance").get<std::string>()).declaration == plan.owner;
+            emit(decoder, plan.property, onOwner ? "" : source);
+        }
+        if (local && target.empty())
+            return plan.property;
+        const auto result = target.empty() ? "#jx_ref_" + std::to_string(bindingId++) : target;
+        view(consumer, plan.property, result, local ? "" : owner);
+        if (!local)
+            consumer["bindings"].back()["resolve_ancestor_scope"] = true;
+        return result;
+    }
+    std::string frameRef(const Structure& structure, const Json& r, Json& consumer,
+                         const std::string& requestedTarget, const std::string& source) {
+        if (structure.packet)
+            return placedPacketRef(structure, r, consumer, requestedTarget, source);
         const auto span = getSpan(r.at("source"));
         if (r.contains("info"))
             throw Failure("!" + r.at("info").get<std::string>() + " needs a language 10 packet structure", span);
@@ -1605,6 +1715,15 @@ public:
                 lowerValue(it.value(), added, path + "/" + pointerKey(it.key()),
                            it.key().starts_with('#') ? "" : it.key());
         }
+        if (const auto shared = packetDecoders.find(path); shared != packetDecoders.end()) {
+            auto& decoders = shared->second;
+            if (added.contains("bindings"))
+                for (const auto& binding : added["bindings"])
+                    decoders["bindings"].push_back(binding);
+            if (added.contains("property_bag"))
+                decoders["property_bag"].update(added["property_bag"]);
+            added.update(decoders);
+        }
         if (added.contains("bindings")) {
             if (!node.contains("bindings"))
                 node["bindings"] = Json::array();
@@ -1790,6 +1909,7 @@ public:
                 if (!groupedInstances.contains(name))
                     allocatedInstances[name].push_back(instance);
             bindInstanceArguments(root);
+            planPacketReads(root);
             lower(it.value(), root);
         }
         assertions();

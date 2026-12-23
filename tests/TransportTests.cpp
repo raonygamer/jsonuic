@@ -276,6 +276,41 @@ int main() {
         check(packetText.find("#__jxhs") != std::string::npos && packetText.find("#__jxc_") != std::string::npos &&
                   packetText.find("- 3)") != std::string::npos,
               "!heap_size, !length and !byte_length read the packet control");
+        const auto placed = ok(V10 + R"(
+!structure Row { Kind: Radix<10>; Icon: ResizableString; }
+!structure D { Temperature: Radix<10>; Solo: Radix<100>; Title: ResizableString; Rows: ResizableArray<Row, 8>; }
+!structure P { Frame: D; } !transport(Binding, "#hud_title_text_string");
+{"root":{"controls":[{"owner":{"controls":[!use P as p;
+  {"group":{"type":"panel","controls":[
+    {"left":{"type":"label","text":!ref(p.Frame.Title),"property_bag":{"#a":!ref(p.Frame.Temperature)}}},
+    {"right":{"type":"label","text":!ref(p.Frame.Title),"property_bag":{"#b":!ref(p.Frame.Temperature),"#c":!ref(p.Frame.Solo)}}}
+  ]}},
+  {"row":{"type":"panel","property_bag":{
+    "#one":!ref(p.Frame.Rows[!ref(this.property.index)].Kind),
+    "#two":!ref(p.Frame.Rows[!ref(this.property.index)].Kind),
+    "#size":!byte_length(!ref(p.Frame.Rows[!ref(this.property.index)].Icon)),
+    "#different":!ref(p.Frame.Rows[!ref(this.property.other)].Kind)
+  }}}
+]}}]}})");
+        const auto countReads = [](const Json& node, const std::string& token) {
+            const auto bindings = node.value("bindings", Json::array());
+            return std::count_if(bindings.begin(), bindings.end(), [&](const Json& b) {
+                return b.value("source_property_name", "").find(token) != std::string::npos;
+            });
+        };
+        const auto& group = find(placed.document, "group");
+        const auto& right = find(placed.document, "right");
+        check(countReads(group, "* #__jxf_Frame") == 3 && countReads(group, "* #__jxp") == 1,
+              "Shared temperature and title decode once at the nearest common panel");
+        check(countReads(right, "* #__jxf_Frame") == 1 && countReads(right, "* #__jxp") == 0 &&
+                  countReads(find(placed.document, "left"), "* #__jxf_Frame") == 0,
+              "A single consumer decodes directly");
+        const auto& row = find(placed.document, "row");
+        check(countReads(row, "* #__jxp") == 2 && countReads(row, "* #__jxrow_") == 4,
+              "Separate row records per index, one kind decode and no heap read for byte length");
+        check(placed.document.dump().find("#__jxrc_") == std::string::npos &&
+                  placed.document.dump().find("#__jxc_") == std::string::npos,
+              "No unused character count reads");
         // A bounded packet sizes its addresses from the fixed part and heap capacity.
         const auto bounded = ok(V10 + R"(!structure P { A: ConstantString<4>; B: ResizableString<10>; C: Radix<10>; }
 !transport(Binding, "#b"); {"r":{"controls":[{"h":{"controls":[!use P as p;]}}]}})");
