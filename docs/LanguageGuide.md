@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **10**, compiler **0.1.0-alpha.46**. The compiler produces ordinary
+Language version **10**, compiler **0.1.0-alpha.47**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -714,8 +714,9 @@ and strings (no `!transform` yet). The frame holds the row count and the offset 
 A digits. The rows sit back to back in the heap at a fixed stride: numbers as zero-padded
 digits, strings as pointers into the heap, as in frames.
 
-Rows are factory generated, so a short list takes no space. The factory's collection is the
-array's own; its length is the runtime count:
+Rows are factory generated, so a short list takes no space. A row field takes a runtime
+index; in a factory row that is its `#collection_index`, from a `collection_details` binding
+on the array's own collection:
 
 ```jsonui
 !structure Row { Code: Radix<100>; Label: ResizableString<20>; }
@@ -723,8 +724,10 @@ array's own; its length is the runtime count:
 ...
 !template<Instance<HudPacket> F> "row": {
     "type": "label",
-    "text": !ref(F.Wrench.Rows[*].Label),
-    "property_bag": { "#code": !ref(F.Wrench.Rows[*].Code) }
+    "text": !ref(F.Wrench.Rows[!ref(this.property.collection_index)].Label),
+    "property_bag": { "#code": !ref(F.Wrench.Rows[!ref(this.property.collection_index)].Code) },
+    "bindings": [ { "binding_type": "collection_details",
+                    "binding_collection_name": !collectionof(!ref(F.Wrench.Rows)) } ]
 },
 !template<Instance<HudPacket> F> "rows": {
     "type": "stack_panel",
@@ -735,9 +738,9 @@ array's own; its length is the runtime count:
 }
 ```
 
-- `[*]` is the factory row the reference sits in. The row reads `#collection_index` from the
-  array's collection, the packet and the array offset from the owner, and slices each field
-  at `offset + index * stride`.
+- The index is any runtime expression. The row reads the packet and the array offset from
+  the owner and slices each field at `offset + index * stride`; reads with the same index
+  share one row base.
 - The row template takes the packet as an `Instance` parameter; list `$jx_instance_F` in
   `factory_variables` so each row inherits it.
 - `!length` of the array is the runtime count, `!max_length` is Max, and `!collectionof` is

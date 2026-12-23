@@ -620,8 +620,8 @@ public:
                 }
             throw Failure("Packet presence belongs to a frame: !ref(packet.Frame.present)", span);
         }
-        if (const auto star = member.find("[*]"); star != std::string::npos)
-            return rowRef(structure, r, member.substr(0, star), member.substr(star + 3), consumer, target, source);
+        if (const auto row = member.find("[#]"); row != std::string::npos)
+            return rowRef(structure, r, member.substr(0, row), member.substr(row + 3), consumer, target, source);
         const auto found = std::find_if(structure.fields.begin(), structure.fields.end(),
                                         [&](const auto& f) { return f.name == member; });
         if (found != structure.fields.end() && arrayField(*found)) {
@@ -633,8 +633,8 @@ public:
                 view(consumer, packetString("n", *found), target, source);
                 return target;
             }
-            throw Failure("'" + member + "' is a ResizableArray; read a row field as " + member +
-                              "[*].Field inside its factory, or take its !length",
+            throw Failure("'" + member + "' is a ResizableArray; read a row as " + member +
+                              "[index].Field, or take its !length",
                           span);
         }
         if (found == structure.fields.end()) {
@@ -704,9 +704,9 @@ public:
         const auto array = std::find_if(structure.fields.begin(), structure.fields.end(),
                                         [&](const auto& f) { return f.name == arrayName; });
         if (array == structure.fields.end() || !arrayField(*array))
-            throw Failure("[*] selects the current row of a ResizableArray; '" + arrayName + "' is not one", span);
+            throw Failure("A runtime index selects a row of a ResizableArray; '" + arrayName + "' is not one", span);
         if (!rowMember.starts_with("."))
-            throw Failure("Name a row field: " + arrayName + "[*].Field", span);
+            throw Failure("Name a row field: " + arrayName + "[index].Field", span);
         rowMember.erase(0, 1);
         const auto field = std::find_if(array->rows.begin(), array->rows.end(),
                                         [&](const auto& f) { return f.name == rowMember; });
@@ -716,26 +716,36 @@ public:
             {r.contains("member_source") ? getSpan(r.at("member_source")) : span, field->source});
         const auto width = structure.frame.at("address_width").get<uint64_t>();
         const auto stride = structure.frame.at("fields").at(array->name).at("stride").get<uint64_t>();
-        const auto base = packetString("b", *array);
+        // The index is any runtime expression; reads with the same index share one row base.
+        std::string index = "(";
+        for (const auto& part : r.at("row_index"))
+            index += (part.is_object() ? ref(part, consumer) : part.get<std::string>()) + " ";
+        index += ")";
+        uint64_t hash = 14695981039346656037ull;
+        for (unsigned char byte : array->name + index) {
+            hash ^= byte;
+            hash *= 1099511628211ull;
+        }
+        const auto key = std::to_string(hash % 1000000);
+        const auto base = packetString("b", *array) + "_" + key;
         // Both keys exist before the reference is taken: ordered_map insertions move its entries.
         if (!consumer.contains("bindings"))
             consumer["bindings"] = Json::array();
         if (!consumer.contains("property_bag"))
             consumer["property_bag"] = Json::object();
         auto& bag = consumer["property_bag"];
-        if (!bag.contains(base)) {
-            bag["#collection_index"] = 0;
+        if (!bag.contains("#__jxp")) {
             bag["#__jxp"] = "";
-            bag[packetString("a", *array)] = 0;
-            bag[base] = 0;
-            consumer["bindings"].push_back({{"binding_type", "collection_details"},
-                                            {"binding_collection_name", rowCollection(structure, *array)},
-                                            {"__jx_verbatim", true}});
             rawBinding(consumer, "#__jxp", "#__jxp", source);
+        }
+        if (!bag.contains(packetString("a", *array))) {
+            bag[packetString("a", *array)] = 0;
             rawBinding(consumer, packetString("a", *array), packetString("a", *array), source);
-            rawBinding(consumer,
-                       "(" + packetString("a", *array) + " + (#collection_index * " + std::to_string(stride) + "))",
-                       base);
+        }
+        if (!bag.contains(base)) {
+            bag[base] = 0;
+            view(consumer, "(" + packetString("a", *array) + " + (" + index + " * " + std::to_string(stride) + "))",
+                 base);
         }
         const auto at = [&](uint64_t offset) { return "(" + base + " + " + std::to_string(offset) + ")"; };
         const auto rowSlice = [&](uint64_t begin, uint64_t end) {
@@ -758,7 +768,7 @@ public:
             return std::to_string(field->max);
         }
         // A row string's pointers are sliced once per consumer, however many reads share them.
-        const auto id = nativeMember(array->name + "." + field->name);
+        const auto id = nativeMember(array->name + "." + field->name) + "_" + key;
         const auto o = "#__jxro_" + id, e = "#__jxre_" + id, n = "#__jxrc_" + id;
         if (!bag.contains(o)) {
             bag[o] = 0;

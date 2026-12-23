@@ -1811,20 +1811,22 @@ Json Parser::reference() {
     expect(".");
     auto member = identifier();
     bool present = false;
+    Json rowIndex;
     while (peek().text == "." || peek().text == "[") {
         if (accept("[")) {
             requireVersion(6, "Structure array references", tokens[position - 1].span);
             const auto source = peek().span;
-            if (peek().text == "*") {
-                // The current factory row of a ResizableArray.
-                requireVersion(10, "ResizableArray rows", source);
-                take();
-                member.text += "[*]";
+            auto parts = expression();
+            const auto index = IntegerExpression(parts, source).lower(true, true);
+            if (!index.is_number_integer() && module.languageVersion >= 10) {
+                // A runtime row of a ResizableArray, such as a factory row's #collection_index.
+                if (!rowIndex.is_null())
+                    throw Failure("A reference takes one runtime row index", source);
+                rowIndex = index;
+                member.text += "[#]";
                 member.span.end = expect("]").span.end;
                 continue;
             }
-            auto parts = expression();
-            const auto index = IntegerExpression(parts, source).lower(true, true);
             if (!index.is_number_integer() || index.get<int64_t>() < 0)
                 throw Failure("Structure array indices must be nonnegative compile-time integers", source);
             member.text += "[" + std::to_string(index.get<int64_t>()) + "]";
@@ -1850,6 +1852,8 @@ Json Parser::reference() {
         result["index"] = std::move(index);
     if (!range.is_null())
         result["range"] = std::move(range);
+    if (!rowIndex.is_null())
+        result["row_index"] = std::move(rowIndex);
     if (instanceParameter) {
         c.result.references.push_back({instance.span, parameterSources.at(instance.text)});
         result["parameter"] = parameter->second.value.at("variable");

@@ -1,7 +1,7 @@
 """Language 10 ResizableArray: encode rows from layout.json, decode by simulating factory rows.
 
-A row is a copy of the row template whose #collection_index the factory's collection sets; the
-simulator presets it, because collection_details bindings are native. Rows read the packet and the
+A row is a copy of the row template whose #collection_index its collection_details binding sets;
+the simulator presets it, because that binding is native. Rows read the packet and the
 array offset from the owner, then slice their fields at offset + index * stride.
 """
 import copy
@@ -26,11 +26,12 @@ FIXTURE = r'''!language 10;
 !transport(Binding, "#hud_title_text_string");
 !compiler_assert(!validate(HudPacket));
 {"namespace":"hud",
- !template<Instance<HudPacket> F> "row":{"type":"label","text":!ref(F.Wrench.Rows[*].Label),
-   "property_bag":{"#kind":!ref(F.Wrench.Rows[*].Kind),"#bias":!ref(F.Wrench.Rows[*].Bias),
-     "#code":!ref(F.Wrench.Rows[*].Code),"#tag":!ref(F.Wrench.Rows[*].Tag),
-     "#len":!length(!ref(F.Wrench.Rows[*].Label)),"#bytes":!byte_length(!ref(F.Wrench.Rows[*].Label)),
-     "#lmax":!max_length(!ref(F.Wrench.Rows[*].Label))}},
+ !template<Instance<HudPacket> F> "row":{"type":"label","text":!ref(F.Wrench.Rows[!ref(this.property.collection_index)].Label),
+   "bindings":[{"binding_type":"collection_details","binding_collection_name":!collectionof(!ref(F.Wrench.Rows))}],
+   "property_bag":{"#kind":!ref(F.Wrench.Rows[!ref(this.property.collection_index)].Kind),"#bias":!ref(F.Wrench.Rows[!ref(this.property.collection_index)].Bias),
+     "#code":!ref(F.Wrench.Rows[!ref(this.property.collection_index)].Code),"#tag":!ref(F.Wrench.Rows[!ref(this.property.collection_index)].Tag),
+     "#len":!length(!ref(F.Wrench.Rows[!ref(this.property.collection_index)].Label)),"#bytes":!byte_length(!ref(F.Wrench.Rows[!ref(this.property.collection_index)].Label)),
+     "#lmax":!max_length(!ref(F.Wrench.Rows[!ref(this.property.collection_index)].Label))}},
  !template<Instance<HudPacket> F> "rows":{"type":"stack_panel",
    "collection_name":!collectionof(!ref(F.Wrench.Rows)),
    "factory":{"name":"row_factory","control_name":"hud.row","factory_variables":["$jx_instance_F"]},
@@ -165,6 +166,9 @@ def main():
         assert tree["rows"]["property_bag"]["#max"] == 5 and tree["row"]["property_bag"]["#lmax"] == 12
         details = [b for b in tree["row"]["bindings"] if b.get("binding_type") == "collection_details"]
         assert details == [{"binding_type": "collection_details", "binding_collection_name": collection}]
+        # Every read with the same index shares one row base.
+        bases = [b for b in tree["row"]["bindings"] if b.get("target_property_name", "").startswith("#__jxb")]
+        assert len(bases) == 1 and "#collection_index" in bases[0]["source_property_name"], bases
         # One set of pointer slices per row string, however many reads share it.
         assert sum(1 for b in tree["row"]["bindings"] if b.get("target_property_name", "").startswith("#__jxro_")) == 2
 
@@ -200,11 +204,11 @@ def main():
         # Misuse is a compile error.
         for bad, message in [
             ('"#x":!ref(F.Wrench.Rows)', "is a ResizableArray"),
-            ('"#x":!ref(F.Wrench.IsActive[*].Code)', "[*] selects the current row"),
-            ('"#x":!ref(F.Wrench.Rows[*].Missing)', "Unknown row field"),
+            ('"#x":!ref(F.Wrench.IsActive[!ref(this.property.i)].Code)', "selects a row of a ResizableArray"),
+            ('"#x":!ref(F.Wrench.Rows[!ref(this.property.collection_index)].Missing)', "Unknown row field"),
             ('"#x":!indexof(!ref(F.Wrench.Rows))', "collection name, not a slot index"),
         ]:
-            source = FIXTURE.replace('"#kind":!ref(F.Wrench.Rows[*].Kind)', bad)
+            source = FIXTURE.replace('"#kind":!ref(F.Wrench.Rows[!ref(this.property.collection_index)].Kind)', bad)
             failed = compile_fixture(root, source)
             assert failed.returncode != 0 and message in failed.stderr, (bad, failed.stderr)
         for bad, message in [
