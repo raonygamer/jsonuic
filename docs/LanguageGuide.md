@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **10**, compiler **0.1.0-alpha.51**. The compiler produces ordinary
+Language version **10**, compiler **0.1.0-alpha.50**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -609,8 +609,6 @@ and then the heap:
 - Frames never contain NUL. The `§r` lead keeps digit-only text a string,
   because a string `+`/`-` result that reads as a whole integer becomes a
   number.
-- A row string read into `#texture` is a path, never shown as text, so it is
-  sliced from after its `§r` lead.
 
 `!use HudFrame as frame` emits an instance control named `frame` holding:
 
