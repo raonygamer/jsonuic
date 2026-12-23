@@ -360,12 +360,19 @@ ancestor that declares it.
 !import { HudFrame } from "hud_frame.jsonui";
 {
     "namespace": "wrench_hud",
-    !template<Instance<HudFrame> F> "panel": {
+    !template<Instance<HudFrame> F>
+    "panel": {
         "type": "label",
         "text": !ref(F.Rate),
-        "controls": [{ "detail@wrench_hud.detail<F>": {} }]
+        "controls": [
+            { "detail@wrench_hud.detail<F>": {} }
+        ]
     },
-    !template<Instance<HudFrame> D> "detail": { "type": "label", "text": !ref(D.Level) }
+    !template<Instance<HudFrame> D>
+    "detail": {
+        "type": "label",
+        "text": !ref(D.Level)
+    }
 }
 
 // hud_root.jsonui
@@ -374,18 +381,30 @@ ancestor that declares it.
 !import { panel } from "wrench_hud.jsonui";
 {
     "namespace": "hud_root",
-    "root": { "controls": [
-        !use HudFrame as frame;
-        { "wrench@wrench_hud.panel<frame>": {} }
-    ]}
+    "root": {
+        "type": "panel",
+        "controls": [
+            !use HudFrame as frame;
+            { "wrench@wrench_hud.panel<frame>": {} }
+        ]
+    }
 }
 ```
 
 A template whose parameters are all `Instance` compiles once, under its own
 name, in its own file, whether or not that file instantiates it. Importing it
 lets another file instantiate it; the imported name may be written with or
-without its namespace. The site becomes `"wrench@wrench_hud.panel":
-{"$jx_instance_F": "frame"}`. The template's bindings read from the control
+without its namespace. The site becomes:
+
+```json
+{
+    "wrench@wrench_hud.panel": {
+        "$jx_instance_F": "frame"
+    }
+}
+```
+
+The template's bindings read from the control
 named by that variable, and the instance control relays every raw data leaf
 for them. Field transforms are still inlined in the consumer. Forwarding to a
 parameter with another name assigns `$jx_instance_D` from `$jx_instance_F`;
@@ -412,8 +431,12 @@ they stand, so a parent already decides whether they exist.
 {
     "namespace": "wrench_hud",
     !requires(!ancestor_uses<HudFrame>, "wrench_hud.panel belongs under the HUD frame root")
-    !template<Instance<HudFrame> F> !requires(true)
-    "panel": { "type": "label", "text": !ref(F.Rate) }
+    !template<Instance<HudFrame> F>
+    !requires(true)
+    "panel": {
+        "type": "label",
+        "text": !ref(F.Rate)
+    }
 }
 ```
 
@@ -552,9 +575,20 @@ no transport can be embedded in a frame as a section, but not `!use`d on the
 item bus.
 
 ```jsonui
-!structure Row { Code: Radix<100>; Bar: Radix<1001> !transform(/1000.0); Label: ResizableString<40>; }
-!structure Wrench { Background: Boolean; Rows: Array<Row, 4>; }
-!export structure HudFrame { Wrench: Wrench; Oxygen: Oxygen; } !transport(Binding, "#hud_subtitle_text_string");
+!structure Row {
+    Code: Radix<100>;
+    Bar: Radix<1001> !transform(/1000.0);
+    Label: ResizableString<40>;
+}
+!structure Wrench {
+    Background: Boolean;
+    Rows: Array<Row, 4>;
+}
+!export structure HudFrame {
+    Wrench: Wrench;
+    Oxygen: Oxygen;
+} !transport(Binding, "#hud_subtitle_text_string");
+
 !compiler_assert(!validate(HudFrame));
 ```
 

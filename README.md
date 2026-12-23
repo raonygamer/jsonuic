@@ -681,22 +681,48 @@ files instantiate them after `!import { panel } from "file.jsonui";`.
 
 ```jsonui
 // wrench_hud.jsonui
+!language 9;
 !import { HudFrame } from "hud_frame.jsonui";
-{ "namespace": "wrench_hud",
-  !requires(!ancestor_uses<HudFrame>, "the wrench panel belongs under the HUD frame root")
-  !template<Instance<HudFrame> F> "panel": { "type": "label", "text": !ref(F.Wrench.Title) } }
-
-// hud_root.jsonui
-!import { HudFrame } from "hud_frame.jsonui";
-!import { panel } from "wrench_hud.jsonui";
-{ "namespace": "hud_root", "root": { "controls": [
-    !use HudFrame as frame;
-    { "wrench@wrench_hud.panel<frame>": {} } ] } }
+{
+    "namespace": "wrench_hud",
+    !requires(!ancestor_uses<HudFrame>, "the wrench panel belongs under the HUD frame root")
+    !template<Instance<HudFrame> F>
+    "panel": {
+        "type": "label",
+        "text": !ref(F.Wrench.Title)
+    }
+}
 ```
 
-The site becomes `"wrench@wrench_hud.panel": {"$jx_instance_F": "frame"}`. The
-compiler checks that the instance exists, that an ancestor declares it and that
-its structure is the parameter's declaration.
+```jsonui
+// hud_root.jsonui
+!language 9;
+!import { HudFrame } from "hud_frame.jsonui";
+!import { panel } from "wrench_hud.jsonui";
+{
+    "namespace": "hud_root",
+    "root": {
+        "type": "panel",
+        "controls": [
+            !use HudFrame as frame;
+            { "wrench@wrench_hud.panel<frame>": {} }
+        ]
+    }
+}
+```
+
+The site compiles to:
+
+```json
+{
+    "wrench@wrench_hud.panel": {
+        "$jx_instance_F": "frame"
+    }
+}
+```
+
+The compiler checks that the instance exists, that an ancestor declares it and
+that its structure is the parameter's declaration.
 
 **Requirements.** `!requires(condition[, "message"])` sits above a root
 definition, above `!template`, or between `!template<...>` and its key. Every
@@ -715,10 +741,21 @@ Language 9 rejects the structure-level `!collection("name")`; language 1–8
 files keep it.
 
 ```jsonui
-!structure Row { Code: Radix<100>; Label: ResizableString<40>; }
-!structure Wrench { Rows: Array<Row, 4>; Title: ConstantString<12>; }
-!export structure HudFrame { Wrench: Wrench; Seq: Radix<10000>; }
-!transport(Binding, "#hud_subtitle_text_string");
+// hud_frame.jsonui
+!language 9;
+!structure Row {
+    Code: Radix<100>;
+    Label: ResizableString<40>;
+}
+!structure Wrench {
+    Rows: Array<Row, 4>;
+    Title: ConstantString<12>;
+}
+!export structure HudFrame {
+    Wrench: Wrench;
+    Seq: Radix<10000>;
+} !transport(Binding, "#hud_subtitle_text_string");
+
 !compiler_assert(!validate(HudFrame));
 ```
 
