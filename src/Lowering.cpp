@@ -130,6 +130,8 @@ public:
                 const std::string type = member["type"], instanceName = member["name"];
                 if (!module.structures.contains(type))
                     throw Failure("Unknown structure '" + type + "'", memberSpan);
+                if (module.structures.at(type).transport == "Binding")
+                    throw Failure("Binding transport frames cannot join a pack group", memberSpan);
                 if (groupedInstances.contains(instanceName) ||
                     std::any_of(members.begin(), members.end(),
                                 [&](const auto& i) { return i.name == instanceName; }))
@@ -272,6 +274,29 @@ public:
             if (instances.contains(name))
                 throw Failure("Duplicate instance '" + name + "' in control definition", span);
             auto s = module.structures.at(type);
+            if (s.transport == "Binding") {
+                if (node.contains("start"))
+                    throw Failure("A Binding transport frame has no slot allocation; remove at(...)", span);
+                Instance instance{s, name, 0, span, {}, {}, {}};
+                if (const auto at = path.rfind("/controls/"); at != std::string::npos)
+                    instance.declaration = path.substr(0, at);
+                const auto instancePath = controlPath(path + "/" + pointerKey(name));
+                if (node.contains("alias"))
+                    addAlias(node["alias"], instancePath, span);
+                c.instanceSources[instancePath] = span;
+                c.result.layout["instances"][instancePath] = {
+                    {"structure", type}, {"transport", "Binding"}, {"frame", s.frame}};
+                c.result.symbols.push_back({name, "instance", type + "; frame in " + s.binding, span});
+                c.result.references.push_back({span, s.source});
+                instances.emplace(name, instance);
+                node = Json{{name, frameControl(instance)}};
+                c.result.mappings.push_back({path + "/" + pointerKey(name), span, name, {}});
+                return;
+            }
+            if (std::any_of(s.fields.begin(), s.fields.end(), [](const Field& f) { return textField(f); }))
+                throw Failure("Structure '" + type + "' has text fields; give it !transport(Binding, ...) or embed it "
+                              "in a structure that has",
+                              span);
             auto automatic = next[s.collection];
             for (const auto& field : s.fields)
                 automatic = std::max(automatic, next[field.collection]);
@@ -326,6 +351,149 @@ public:
         else if (node.is_array())
             for (size_t i = 0; i < node.size(); ++i)
                 collect(node[i], path + "/" + std::to_string(i));
+    }
+    static std::string slice(const std::string& property, uint64_t begin, uint64_t end) {
+        // One slice pair per binding: nested slices inside further arithmetic are mangled natively.
+        return "(('%." + std::to_string(end) + "s' * " + property + ") - ('%." + std::to_string(begin) + "s' * " +
+               property + "))";
+    }
+    static std::string sectionProperty(const std::string& section) {
+        return "#__jxf_" + nativeMember(section);
+    }
+    static std::string heapText(int64_t entry) {
+        return "#__jxh_t" + std::to_string(entry);
+    }
+    static void rawBinding(Json& control, const std::string& expression, const std::string& target,
+                           const std::string& source = {}) {
+        // Hand-written native slices: the expression analyzer has no string-format semantics.
+        if (!control.contains("bindings"))
+            control["bindings"] = Json::array();
+        Json binding = {{"binding_type", "view"}, {"source_property_name", expression}, {"target_property_name", target},
+                        {"__jx_verbatim", true}};
+        if (!source.empty())
+            binding["source_control_name"] = source;
+        control["bindings"].push_back(std::move(binding));
+    }
+    // Slices go to a raw property first when the target needs a converted value.
+    std::string sliceInto(Json& consumer, const std::string& expression, const std::string& target,
+                          const std::string& source) {
+        if (target != "#visible" && target != "#enabled") {
+            rawBinding(consumer, expression, target, source);
+            return target;
+        }
+        const auto raw = "#__jxr_" + std::to_string(bindingId++);
+        rawBinding(consumer, expression, raw, source);
+        consumer["property_bag"][raw] = 0;
+        view(consumer, raw, target);
+        return target;
+    }
+    Json frameControl(const Instance& i) {
+        const auto& frame = i.structure.frame;
+        const std::string binding = frame.at("binding"), header = frame.at("header");
+        const auto latchName = "__jx_" + i.name + "_latch";
+        // The HUD's own latch: visible only while the binding holds a new frame, and a
+        // visibility_changed copy keeps the last one when other text replaces it.
+        Json latch = {{"type", "panel"},
+                      {"size", {0, 0}},
+                      {"property_bag", {{"#preserved_text", ""}}},
+                      {"bindings",
+                       {{{"binding_name", binding}, {"binding_condition", "always"}},
+                        {{"binding_name", binding},
+                         {"binding_name_override", "#preserved_text"},
+                         {"binding_condition", "visibility_changed"}},
+                        {{"binding_type", "view"},
+                         {"source_property_name", "((not (" + binding + " = #preserved_text)) and (('%." +
+                                                      std::to_string(header.size()) + "s' * " + binding + ") = '" +
+                                                      header + "'))"},
+                         {"target_property_name", "#visible"},
+                         {"binding_condition", "always"}}}}};
+        Json control = {{"type", "panel"}, {"size", {0, 0}}, {"controls", {{{latchName, latch}}}},
+                        {"property_bag", Json::object()}};
+        for (const auto& section : frame.at("sections")) {
+            const auto property = sectionProperty(section.at("name"));
+            control["property_bag"][property] = "";
+            rawBinding(control,
+                       slice("#preserved_text", section.at("offset").get<uint64_t>(), section.at("end").get<uint64_t>()),
+                       property, latchName);
+        }
+        const auto entries = frame.at("heap").size();
+        if (entries) {
+            // The heap copy starts at the last fixed byte (']' or ':'), so it stays text.
+            const auto fixed = frame.at("fixed_size").get<uint64_t>();
+            const auto width = frame.at("heap_length_width").get<uint64_t>();
+            rawBinding(control, "(#preserved_text - ('%." + std::to_string(fixed - 1) + "s' * #preserved_text))",
+                       "#__jxh", latchName);
+            control["property_bag"]["#__jxh"] = "";
+            control["property_bag"]["#__jxh_o0"] = 1;
+            control["property_bag"]["#__jxh_f0"] = "%.1s";
+            for (size_t k = 0; k < entries; ++k) {
+                const auto n = std::to_string(k), next = std::to_string(k + 1);
+                // offset(k+1) = offset(k) + W + len(k); each format string is its own property.
+                rawBinding(control, "('%.' + (#__jxh_o" + n + " + " + std::to_string(width) + ") + 's')", "#__jxh_g" + n);
+                rawBinding(control, "((#__jxh_g" + n + " * #__jxh) - (#__jxh_f" + n + " * #__jxh))", "#__jxh_l" + n);
+                rawBinding(control, "(#__jxh_o" + n + " + " + std::to_string(width) + " + #__jxh_l" + n + ")",
+                           "#__jxh_o" + next);
+                rawBinding(control, "('%.' + #__jxh_o" + next + " + 's')", "#__jxh_f" + next);
+                rawBinding(control, "((#__jxh_f" + next + " * #__jxh) - (#__jxh_g" + n + " * #__jxh))", heapText(int64_t(k)));
+                control["property_bag"][heapText(int64_t(k))] = "";
+            }
+        }
+        for (auto& binding : control["bindings"])
+            binding.erase("__jx_verbatim");
+        return control;
+    }
+    std::string frameRef(const Structure& structure, const Json& r, Json& consumer, const std::string& requestedTarget,
+                         const std::string& source) {
+        const auto span = getSpan(r.at("source"));
+        const std::string member = r.at("member");
+        auto target = requestedTarget.empty() ? "#jx_ref_" + std::to_string(bindingId++) : requestedTarget;
+        const auto& frame = structure.frame;
+        if (r.value("present", false)) {
+            for (const auto& section : frame.at("sections"))
+                if (section.at("name") == member) {
+                    const auto relative = section.at("presence_offset").get<uint64_t>() - section.at("offset").get<uint64_t>();
+                    return sliceInto(consumer, slice(sectionProperty(member), relative, relative + 1), target, source);
+                }
+            throw Failure("Frame presence belongs to a section: !ref(frame.Section.present)", span);
+        }
+        const auto found = std::find_if(structure.fields.begin(), structure.fields.end(),
+                                        [&](const auto& f) { return f.name == member; });
+        if (found == structure.fields.end())
+            throw Failure("Unknown member '" + member + "'", span);
+        c.result.references.push_back(
+            {r.contains("member_source") ? getSpan(r.at("member_source")) : span, found->source});
+        const auto sectionStart = [&](const Field& field) {
+            for (const auto& section : frame.at("sections"))
+                if (section.at("name") == field.section)
+                    return section.at("offset").get<uint64_t>();
+            throw Failure("Missing frame section", field.source);
+        };
+        const auto direct = [&](const Field& field) {
+            if (field.kind == "heap")
+                return heapText(field.heap);
+            const auto begin = field.offset - sectionStart(field);
+            return slice(sectionProperty(field.section), begin, begin + field.width);
+        };
+        if (found->kind != "radix" || (!found->transform.is_array() && found->min == 0)) {
+            if (found->kind == "heap") {
+                view(consumer, direct(*found), target, source);
+                return target;
+            }
+            return sliceInto(consumer, direct(*found), target, source);
+        }
+        // Decode raw digits first; offsets and transforms apply in a second binding.
+        const Instance generic{structure, "", 0, span, {}, {}, {}};
+        const auto expression = fieldTransform(
+            generic, *found,
+            [&](const Field& field) {
+                const auto raw = "#__jxr_" + std::to_string(bindingId++);
+                rawBinding(consumer, direct(field), raw, source);
+                consumer["property_bag"][raw] = 0;
+                return field.min == 0 ? raw : "(" + raw + " + " + std::to_string(field.min) + ")";
+            },
+            consumer);
+        view(consumer, expression, target);
+        return target;
     }
     std::string readerName(const Instance& i, const Field& f) const {
         return "__jx_" + i.name + "_slot_" + std::to_string(f.slot);
@@ -535,6 +703,8 @@ public:
     std::string parameterRef(const Json& r, Json& consumer, const std::string& requestedTarget) {
         const auto span = getSpan(r.at("source"));
         const auto& structure = module.structures.at(r.at("structure").get<std::string>());
+        if (structure.transport == "Binding")
+            return frameRef(structure, r, consumer, requestedTarget, r.at("parameter").get<std::string>());
         const std::string member = r.at("member");
         const auto found = std::find_if(structure.fields.begin(), structure.fields.end(),
                                         [&](const auto& f) { return f.name == member; });
@@ -559,6 +729,9 @@ public:
         auto span = getSpan(r["source"]);
         if (r.contains("parameter"))
             throw Failure("Instance parameter fields have no compile-time slot", span);
+        if (instances.contains(r.at("instance").get<std::string>()) &&
+            instances.at(r.at("instance").get<std::string>()).structure.transport == "Binding")
+            throw Failure("Binding transport fields have no collection slot", span);
         const std::string name = r["instance"], member = r["member"];
         if (!instances.contains(name))
             throw Failure("Unknown instance '" + name + "'", span);
@@ -858,6 +1031,9 @@ public:
             return parameterRef(r, consumer, requestedTarget);
         if (r.contains("index"))
             return indexedRef(r, consumer, requestedTarget);
+        if (const auto bound = instances.find(r.at("instance").get<std::string>());
+            bound != instances.end() && bound->second.structure.transport == "Binding")
+            return frameRef(bound->second.structure, r, consumer, requestedTarget, bound->second.name);
         const auto [instance, found] = resolveReference(r);
         const auto& i = *instance;
         const auto span = getSpan(r["source"]);
@@ -1034,10 +1210,13 @@ public:
                 node["bindings"] = Json::array();
             if (!node["bindings"].is_array())
                 throw Failure("bindings must be an array", {});
-            for (auto& binding : added["bindings"])
+            for (auto& binding : added["bindings"]) {
+                const bool verbatim = binding.value("__jx_verbatim", false);
+                binding.erase("__jx_verbatim");
                 node["bindings"].push_back(binding);
-            for (const auto& binding : added["bindings"])
-                generatedBindings[path].insert(binding.at("target_property_name").get<std::string>());
+                if (!verbatim)
+                    generatedBindings[path].insert(binding.at("target_property_name").get<std::string>());
+            }
         }
         if (added.contains("property_bag")) {
             if (!node.contains("property_bag"))
@@ -1077,6 +1256,16 @@ public:
             const auto result = Condition(assertion.at("condition"), source, [&](const Json& piece) -> Condition::Value {
                 if (piece.value("__jx", "") == "static")
                     return allocation(piece.at("value"));
+                if (piece.value("__jx", "") == "validate") {
+                    const auto failures = validateFrame(module.structures.at(piece.at("structure").get<std::string>()));
+                    if (failures.empty())
+                        return 1;
+                    std::string list;
+                    for (const auto& failure : failures)
+                        list += (list.empty() ? "" : "; ") + failure;
+                    throw Failure("!validate(" + piece.at("structure").get<std::string>() + ") failed: " + list,
+                                  getSpan(piece.at("source")));
+                }
                 throw Failure("!compiler_assert takes compile-time integers, booleans, !sizeof and !offsetof", source);
             }).evaluate();
             if (!result || !*result) {
@@ -1143,6 +1332,10 @@ public:
                     fields[f.name]["enum"] = f.enumInfo;
                 if (f.transform.is_array())
                     fields[f.name]["transform"] = f.transform;
+            }
+            if (s.transport == "Binding") {
+                c.result.layout["structures"][name] = {{"transport", "Binding"}, {"frame", s.frame}};
+                continue;
             }
             c.result.layout["structures"][name] = {{"slot_count", s.slots},
                                                    {"packing", s.aggressive ? "aggressive" : "sequential"},

@@ -17,9 +17,10 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(EnumMember, value, source)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Enumeration, name, min, max, source, exported, members)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Field, name, kind, collection, scope, condition, min, max, radix,
                                    multiplier, slot, source, explicitCollection, enumInfo, transform,
-                                   transformReferences)
+                                   transformReferences, offset, width, heap, section)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Structure, name, collection, fields, source, exported, aggressive,
-                                   explicitCollection, nestedTypes, arrays, arraySources, slots)
+                                   explicitCollection, nestedTypes, arrays, arraySources, slots, transport,
+                                   binding, explicitTransport, frame)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(LayoutSelection, control, source)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(LayoutEmission, selections, destination, source)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Constant, value, source, exported)

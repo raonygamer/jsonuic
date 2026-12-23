@@ -58,7 +58,7 @@ private:
     std::map<std::string, ControlTemplate> templates;
     std::map<std::string, TemplateSignature> importedTemplates;
     Json pendingInstanceArguments = Json::array();
-    bool requirementActive = false;
+    bool requirementActive = false, assertionActive = false;
     std::vector<size_t> pendingTemplateRequirements;
     Json condition(const std::string& directive);
     Json conditionAt(size_t at);
@@ -211,6 +211,8 @@ void Parser::languageHeader() {
         if (token.text == "!compiler" || token.text == "!alias")
             requireVersion(2, token.text, token.span);
         if (token.text == "!requires" || token.text == "!compiler_assert" || token.text == "!ancestor_uses" ||
+            token.text == "!transport" || token.text == "!validate" || token.text == "ConstantString" ||
+            token.text == "ResizableString" ||
             (token.text == "Instance" && tokens[i + 1].text == "<"))
             requireVersion(9, token.text == "Instance" ? "Instance template parameters" : token.text, token.span);
         if (token.text == "#definition" || token.text == "!using" || token.text == "using" ||
@@ -747,9 +749,25 @@ std::vector<Field> Parser::fieldType(const std::string& name, const SourceSpan& 
             field.enumInfo["members"][member] = data.value;
         c.result.references.push_back({type.span, enumeration.source});
         field.kind = "radix";
+    } else if (type.text == "ConstantString" || type.text == "ResizableString") {
+        requireVersion(9, type.text, type.span);
+        field.kind = type.text == "ConstantString" ? "string" : "heap";
+        field.max = -1;
+        if (accept("<")) {
+            field.max = typeInteger();
+            expect(">");
+            if (field.max < 1 || field.max > int64_t(FrameCeiling))
+                throw Failure(type.text + " byte count must be in 1.." + std::to_string(FrameCeiling), type.span);
+        } else if (type.text == "ConstantString")
+            throw Failure("ConstantString<N> needs its byte count", type.span);
+        field.radix = 1;
+        c.result.symbols.push_back({type.text, "builtin type", "Binding transport text", type.span});
+        return {field};
     } else if (module.structures.contains(type.text)) {
         requireVersion(5, "Nested structures", type.span);
         const auto& nested = module.structures.at(type.text);
+        if (nested.transport == "Binding")
+            throw Failure("A Binding transport structure is a whole frame; embed its sections instead", type.span);
         c.result.references.push_back({type.span, nested.source});
         owner.nestedTypes[name] = {type.text, source};
         for (const auto& [path, info] : nested.nestedTypes)
@@ -782,7 +800,8 @@ void Parser::structure(bool exported) {
     s.source = name.span;
     s.exported = exported;
     if (module.builtinAliases.contains(name.text) || name.text == "Radix" || name.text == "Boolean" ||
-        name.text == "Array" || name.text == "Integer" || name.text == "Control" || name.text == "Type" || name.text == "String" || name.text == "ItemSlot")
+        name.text == "Array" || name.text == "Integer" || name.text == "Control" || name.text == "Type" || name.text == "String" || name.text == "ItemSlot" ||
+        name.text == "Instance" || name.text == "ConstantString" || name.text == "ResizableString")
         throw Failure("Reserved type name", name.span);
     expect("{");
     std::map<std::string, size_t> fieldSymbols;
@@ -886,9 +905,35 @@ void Parser::structure(bool exported) {
         }
     }
     while (peek().text == "!collection" || peek().text == "!pack_aggressive" ||
-           peek().text == "!aggressive" || peek().text == "!pack_sequential_radixes") {
+           peek().text == "!aggressive" || peek().text == "!pack_sequential_radixes" || peek().text == "!transport") {
         auto modifier = take();
-        if (modifier.text == "!collection") {
+        if (modifier.text == "!transport") {
+            requireVersion(9, "!transport", modifier.span);
+            if (s.explicitTransport)
+                throw Failure("Duplicate !transport", modifier.span);
+            expect("(");
+            const auto kind = identifier();
+            if (kind.text != "ItemSlot" && kind.text != "Binding")
+                throw Failure("!transport takes ItemSlot or Binding", kind.span);
+            s.transport = kind.text;
+            s.explicitTransport = true;
+            if (kind.text == "Binding") {
+                expect(",");
+                const auto binding = peek();
+                s.binding = string();
+                if (!s.binding.starts_with('#') || s.binding.size() < 2 ||
+                    s.binding.find_first_of(" '()") != std::string::npos)
+                    throw Failure("!transport(Binding, ...) takes a global binding name such as \"#hud_subtitle_text_string\"",
+                                  binding.span);
+            } else if (accept(",")) {
+                s.collection = string();
+                s.explicitCollection = true;
+            }
+            expect(")");
+        } else if (modifier.text == "!collection") {
+            if (module.languageVersion >= 9)
+                throw Failure("Language 9 replaces !collection(\"name\") with !transport(ItemSlot, \"name\")",
+                              modifier.span);
             expect("(");
             s.collection = string();
             s.explicitCollection = true;
@@ -898,11 +943,29 @@ void Parser::structure(bool exported) {
     }
     accept(";");
     validateTransforms(s);
-    pack(s);
+    const bool text = std::any_of(s.fields.begin(), s.fields.end(), [](const Field& f) { return textField(f); });
+    if (s.transport == "Binding") {
+        if (s.aggressive)
+            throw Failure("Packing modifiers do not apply to a Binding transport", s.source);
+        for (const auto& f : s.fields) {
+            if (f.kind == "ItemSlot")
+                throw Failure("ItemSlot fields cannot travel in a Binding transport", f.source);
+            if (f.explicitCollection || f.scope != "collection" || f.condition != "always")
+                throw Failure("Field collection, scope and condition modifiers do not apply to a Binding transport",
+                              f.source);
+        }
+        frameLayout(s);
+    } else if (text && s.explicitTransport)
+        throw Failure("Text fields need !transport(Binding, ...); the item-slot bus carries numbers", s.source);
+    else if (!text)
+        pack(s); // A text section without its own transport is laid out by the frame that embeds it.
     if (module.structures.contains(s.name) || constants.contains(s.name) ||
         module.enumerations.contains(s.name))
         throw Failure("Duplicate structure '" + s.name + "'", s.source);
-    c.result.symbols.push_back({s.name, "structure", std::to_string(s.slots) + " slots", s.source});
+    c.result.symbols.push_back({s.name, "structure",
+                                s.transport == "Binding" ? std::to_string(s.slots) + "-byte frame in " + s.binding
+                                                         : std::to_string(s.slots) + " slots",
+                                s.source});
     for (auto& f : s.fields)
         c.result.symbols[fieldSymbols.at(f.name)] = {
             s.name + "." + f.name, "field",
@@ -1359,14 +1422,15 @@ Json Parser::condition(const std::string& directive) {
     expect("(");
     const auto first = peek().span.begin;
     requirementActive = directive == "!requires";
+    assertionActive = directive == "!compiler_assert";
     Json pieces;
     try {
         pieces = expression();
     } catch (...) {
-        requirementActive = false;
+        requirementActive = assertionActive = false;
         throw;
     }
-    requirementActive = false;
+    requirementActive = assertionActive = false;
     const auto last = tokens[position - 1].span.end;
     std::string message;
     if (accept(","))
@@ -1802,6 +1866,17 @@ Json Parser::expression(int minimum, size_t depth) {
                          {"structure", resolved},
                          {"structure_source", spanJson(module.structures.at(resolved).source)},
                          {"source", spanJson(begin.span)}});
+    } else if (peek().text == "!validate") {
+        auto begin = take();
+        if (!assertionActive)
+            throw Failure("!validate is only valid in !compiler_assert", begin.span);
+        expect("(");
+        const auto type = typeIdentifier();
+        if (!module.structures.contains(type.text) || module.structures.at(type.text).transport != "Binding")
+            throw Failure("!validate takes a Binding transport structure", type.span);
+        c.result.references.push_back({type.span, module.structures.at(type.text).source});
+        begin.span.end = expect(")").span.end;
+        parts.push_back({{"__jx", "validate"}, {"structure", type.text}, {"source", spanJson(begin.span)}});
     } else if (peek().text == "!indexof" || peek().text == "!collectionof")
         parts.push_back(slotMetadata());
     else if (peek().text == "!ref")

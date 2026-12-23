@@ -34,7 +34,7 @@ Each feature requires its introduction version or newer:
 | 6 | Enums, Boolean, fixed structure arrays, inline transforms, token macros and aliases |
 | 7 | Lexical structure self references in transforms, including nested/indexed leaves |
 | 8 | String, Control, Boolean, Radix, enum and Type template parameters; sizeof of storage types |
-| 9 | `Instance<S>` template parameters, template imports, `!requires`, `!ancestor_uses<S>` and `!compiler_assert` |
+| 9 | `Instance<S>` template parameters, template imports, `!requires`, `!ancestor_uses<S>`, `!compiler_assert`, `!transport`, `ConstantString`, `ResizableString` and `!validate`; structure-level `!collection` is replaced by `!transport(ItemSlot, ...)` |
 
 Builtin types use PascalCase: `Radix`, `Boolean`, `Array`, `ItemSlot` `Integer`, `String`, `Control`, `Type` and `Instance`.
 `Radix<B>` has a zero origin and B possible values. The old lowercase/two-bound
@@ -522,6 +522,81 @@ with maximum stack size 64 and maximum durability 4. Zero still occupies a slot
 one expression; field extraction accounts for the sign bit without float
 arithmetic. Runtime scripts store the equivalent unsigned word. Schema version
 3 emits no transport choice metadata. `!carrier` is removed, not deprecated.
+
+### Transports (language 9)
+
+A structure states how it travels with a trailing `!transport`:
+
+- `!transport(ItemSlot)` or `!transport(ItemSlot, "collection")` is the item
+  slot bus above. It is the default, on the `container_items` collection.
+  Language 9 rejects the structure-level `!collection("name")`; write
+  `!transport(ItemSlot, "name")`. Language 1–8 files keep `!collection`. Leaf
+  `collection(...)`, `scope(...)` and `condition(...)` still override per leaf.
+- `!transport(Binding, "#global_binding")` carries the structure as one text
+  frame in a global string binding, such as the HUD subtitle. ItemSlot fields,
+  leaf modifiers, packing modifiers and pack groups are errors there. Embedded
+  structures take the transport of the frame; a Binding structure cannot be
+  embedded itself.
+
+Binding frames add two text types. Both count UTF-8 bytes.
+
+| Type | Frame storage | Width |
+| --- | --- | --- |
+| `Radix<N>`, enums, `Boolean` | Zero-padded decimal, inline | digits of N−1 |
+| `ConstantString<N>` | `§r` + N bytes, space padded, inline | N + 3 |
+| `ResizableString` | Heap entry `[len][§r + bytes]` | W + len |
+| `ResizableString<Max>` | Heap entry, at most Max bytes of text | at most W + 3 + Max |
+
+Text types are only valid in a Binding frame: a structure with text fields and
+no transport can be embedded in a frame as a section, but not `!use`d on the
+item bus.
+
+```jsonui
+!structure Row { Code: Radix<100>; Bar: Radix<1001> !transform(/1000.0); Label: ResizableString<40>; }
+!structure Wrench { Background: Boolean; Rows: Array<Row, 4>; }
+!export structure HudFrame { Wrench: Wrench; Oxygen: Oxygen; } !transport(Binding, "#hud_subtitle_text_string");
+!compiler_assert(!validate(HudFrame));
+```
+
+The frame is `jsonuictv1:<hash>:` followed by one section per top-level field
+and then the heap:
+
+- The 17-byte header holds the transport version and a five-digit hash of the
+  frame layout and binding. A frame from another layout is ignored.
+- A section is `[`, a presence digit, its fields at fixed offsets, and `]`. An
+  absent section has presence `0`, zero digits and space-padded strings.
+- Heap entries follow declaration order, arrays unrolled. Each is a W-digit
+  length, then `§r` and the bytes; an absent string has length zero. W is the
+  digit count of the heap budget, 32768 minus the fixed size.
+- Frames never contain NUL. The `§r` lead keeps digit-only text a string,
+  because a string `+`/`-` result that reads as a whole integer becomes a
+  number.
+
+`!use HudFrame as frame` emits an instance control named `frame` holding:
+
+- `__jx_frame_latch`, the HUD's latch. It is visible only while the binding
+  holds a new frame with this header, and its `visibility_changed` copy into
+  `#preserved_text` keeps the last frame when vanilla text replaces it.
+- One property per section, each a single slice of `#preserved_text`.
+- When the frame has heap entries, a walker that copies the heap and decodes
+  each entry with `offset(k+1) = offset(k) + W + len(k)`.
+
+`!ref(frame.Wrench.Rows[0].Bar)` is one slice of the section property, in the
+consumer. Every slice binding is written as `(('%.Bs' * #s) - ('%.As' * #s))`
+and is never rewritten by the expression optimizer. Transforms read the raw
+digits from a second property. `!ref(frame.Wrench.present)` reads a section's
+presence digit. Consumers in other files take the frame through an
+`Instance<HudFrame>` parameter. Frame fields have no collection slot, so
+`!indexof`, `!collectionof` and `at(...)` are errors.
+
+`!sizeof<HudFrame>` is the fixed size in bytes. `!validate(Frame)` is valid in
+`!compiler_assert` and lists every failed check: the fixed size fits the
+ceiling with room for the heap, W counts the heap budget, every Radix width
+holds N−1, sections are ordered without overlap, the header carries the
+version and hash, and, when every `ResizableString` has a Max, the worst-case
+frame fits. layout.json carries the whole frame under the structure and the
+instance: header, hash, ceiling, fixed size, W, sections, field offsets and
+widths, and the heap order with each Max.
 
 ## Layout artifacts, aliases and editor support
 

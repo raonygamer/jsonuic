@@ -264,8 +264,8 @@ int main() {
                 "Owner relays still address independent reader instances");
         require(compile(packed).document == packedOn.document, "Reader sharing is deterministic");
         const auto differentChannels = compile(R"jx(
-            !structure A { V: Radix<2147483648>; } !collection("first_items");
-            !structure B { V: Radix<2147483648>; } !collection("second_items");
+            !structure A { V: Radix<2147483648>; } !transport(ItemSlot, "first_items");
+            !structure B { V: Radix<2147483648>; } !transport(ItemSlot, "second_items");
             {"root":{"controls":[!packgroup First [!use A as A1];
                                   !packgroup Second [!use B as B1];]}}
         )jx");

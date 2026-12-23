@@ -1,0 +1,227 @@
+#include "jsonuic/ObjectFile.hpp"
+#include <iostream>
+#include <map>
+#include <stdexcept>
+using namespace jsonuic;
+namespace {
+void check(bool condition, const std::string& message) {
+    if (!condition)
+        throw std::runtime_error(message);
+}
+const std::map<std::string, std::string> library = {
+    {"frame.jsonui", R"(!language latest;
+!structure Section { Level: Radix<100>; Label: ResizableString<10>; }
+!export structure HudFrame { Main: Section; Title: ConstantString<6>; } !transport(Binding, "#hud_subtitle_text_string");)"},
+    {"panel.jsonui", R"(!language latest; !import { HudFrame } from "frame.jsonui";
+{"namespace":"panels", !template<Instance<HudFrame> F> "panel":{"type":"label","text":!ref(F.Main.Label),
+ "property_bag":{"#level":!ref(F.Main.Level)}}})"},
+};
+Options options() {
+    Options result;
+    result.resolveImport = [](const std::string&, const std::string& specifier) {
+        if (!library.contains(specifier))
+            throw std::runtime_error("No such import: " + specifier);
+        return Source{specifier, library.at(specifier)};
+    };
+    return result;
+}
+Result ok(const std::string& source) {
+    const Compiler compiler(options());
+    auto direct = compiler.compileText("entry.jsonui", source);
+    if (!direct.ok())
+        throw std::runtime_error("Unexpected error: " + direct.diagnostics.front().message + "\n" + source);
+    auto build = compiler.compileObject("entry.jsonui", source);
+    std::vector<ObjectFile> objects{build.object};
+    if (source.find("panel.jsonui") != std::string::npos)
+        objects.push_back(compiler.compileObject("panel.jsonui", library.at("panel.jsonui")).object);
+    const auto linked = compiler.linkObjects(objects);
+    check(linked.front().ok() && linked.front().document == direct.document && linked.front().layout == direct.layout,
+          "Object path differs\n" + source);
+    auto warm = compiler.compileObject("entry.jsonui", source, &build.object);
+    objects.front() = warm.object;
+    check(compiler.linkObjects(objects).front().document == direct.document, "Warm path differs\n" + source);
+    check(compiler.compileText("entry.jsonui", source).document == direct.document, "Nondeterministic\n" + source);
+    return direct;
+}
+void error(const std::string& source, const std::string& expected) {
+    const auto result = Compiler(options()).compileText("entry.jsonui", source);
+    check(!result.ok(), "Expected error '" + expected + "' for\n" + source);
+    check(result.diagnostics.front().message.find(expected) != std::string::npos,
+          "Expected '" + expected + "', received '" + result.diagnostics.front().message + "'");
+}
+const Json& find(const Json& node, const std::string& name) {
+    if (node.is_object())
+        for (auto it = node.begin(); it != node.end(); ++it) {
+            if (it.key().substr(0, it.key().find('@')) == name && it.value().is_object())
+                return it.value();
+            try {
+                return find(it.value(), name);
+            } catch (const std::out_of_range&) {
+            }
+        }
+    if (node.is_array())
+        for (const auto& item : node)
+            try {
+                return find(item, name);
+            } catch (const std::out_of_range&) {
+            }
+    throw std::out_of_range(name);
+}
+const std::string V9 = "!language latest;\n";
+const std::string Frame = R"(!structure Row { Code: Radix<100>; Label: ResizableString<20>; }
+!structure Wrench { Rows: Array<Row, 2>; Title: ConstantString<5>; }
+!structure Oxygen { Level: Radix<1000> !transform(/10.0); Mode: Boolean; }
+!structure HudFrame { Wrench: Wrench; Oxygen: Oxygen; Note: ResizableString; Seq: Radix<10000>; }
+!transport(Binding, "#hud_subtitle_text_string");
+)";
+} // namespace
+int main() {
+    try {
+        // ItemSlot transport is today's bus: identical output to language 8 !collection.
+        const auto oldBus = Compiler().compileText("bus", R"(!language 8;
+!structure D { a: Radix<16>; b: Boolean; s: ItemSlot; } !collection("my_items");
+{"root":{"controls":[!use D as d; {"x":{"text":!ref(d.a),"alpha":!ref(d.b)}}]}})");
+        const auto newBus = ok(V9 + R"(!structure D { a: Radix<16>; b: Boolean; s: ItemSlot; } !transport(ItemSlot, "my_items");
+{"root":{"controls":[!use D as d; {"x":{"text":!ref(d.a),"alpha":!ref(d.b)}}]}})");
+        check(oldBus.ok() && oldBus.document == newBus.document, "!transport(ItemSlot, c) equals !collection(c)");
+        const auto defaultBus = ok(V9 + R"(!structure D { a: Radix<16>; } {"root":{"controls":[!use D as d;]}})");
+        const auto namedDefault = ok(V9 + R"(!structure D { a: Radix<16>; } !transport(ItemSlot);
+{"root":{"controls":[!use D as d;]}})");
+        check(defaultBus.document == namedDefault.document, "!transport(ItemSlot) keeps the default collection");
+        check(defaultBus.document.dump().find("container_items") != std::string::npos, "Default collection");
+        const auto layoutBus = ok(V9 + R"(!structure D { a: Radix<16>; } !transport(ItemSlot, "c");
+{"root":{"controls":[!use D as d;]}})");
+        check(layoutBus.layout["instances"]["root/d"]["fields"]["a"]["collection_name"] == "c", "Collection layout");
+
+        // Frame layout.
+        const auto frame = ok(V9 + Frame + R"(!compiler_assert(!validate(HudFrame));
+!compiler_assert(!sizeof<HudFrame> = 49, "fixed size");
+{"namespace":"hud","root":{"type":"panel","controls":[!use HudFrame as frame;
+ {"a":{"type":"label","text":!ref(frame.Wrench.Rows[1].Label),"property_bag":{"#c":!ref(frame.Wrench.Rows[0].Code),
+   "#l":!ref(frame.Oxygen.Level),"#m":!ref(frame.Oxygen.Mode),"#p":!ref(frame.Oxygen.present),"#t":!ref(frame.Wrench.Title),
+   "#n":!ref(frame.Note),"#s":!ref(frame.Seq)}}}]}}
+!emitlayout(frame) to "layout.json";)");
+        const auto& layout = frame.layout["structures"]["HudFrame"]["frame"];
+        check(layout["header"].get<std::string>().size() == 17 && layout["header"].get<std::string>().starts_with("jsonuictv1:"),
+              "Header carries version and five hash digits");
+        check(layout["fixed_size"] == 49, "Fixed size: header 17 + Wrench 2+2+2+8+1 + Oxygen 2+3+1+1 + Note 3 + Seq 2+4+1");
+        check(layout["heap"] == Json({"Wrench.Rows[0].Label", "Wrench.Rows[1].Label", "Note"}), "Heap in declaration order");
+        check(layout["heap_length_width"] == 5, "Heap length width counts the budget");
+        check(layout["fields"]["Wrench.Title"]["width"] == 8 && layout["fields"]["Oxygen.Level"]["width"] == 3 &&
+                  layout["fields"]["Oxygen.Mode"]["width"] == 1 && layout["fields"]["Seq"]["width"] == 4,
+              "Field widths: digits of N-1, 3 + N for constant strings");
+        check(layout["sections"][0]["offset"] == 17 && layout["sections"][1]["offset"] == 32 &&
+                  layout["sections"][3]["end"] == 49,
+              "Sections are contiguous");
+        check(frame.layout["instances"]["root/frame"]["frame"] == layout, "Instance carries the frame layout");
+        check(frame.artifacts.size() == 1 && frame.artifacts[0].content["instances"]["root/frame"]["transport"] == "Binding",
+              "Emitted layout");
+        const auto& root = find(frame.document, "frame");
+        const auto latch = find(root, "__jx_frame_latch");
+        check(latch["bindings"].size() == 3 && latch["bindings"][1]["binding_name_override"] == "#preserved_text" &&
+                  latch["bindings"][1]["binding_condition"] == "visibility_changed",
+              "The latch keeps the HUD's preserved-text pattern");
+        check(latch["bindings"][2]["source_property_name"].get<std::string>().find(layout["header"].get<std::string>()) !=
+                  std::string::npos,
+              "The latch matches the whole header");
+        size_t sections = 0, walker = 0;
+        for (const auto& binding : root["bindings"]) {
+            const auto target = binding["target_property_name"].get<std::string>();
+            sections += target.starts_with("#__jxf_");
+            walker += target.starts_with("#__jxh");
+        }
+        check(sections == 4 && walker == 1 + 5 * 3, "One slice per section, five bindings per heap entry");
+        const auto& consumer = find(frame.document, "a");
+        for (const auto& binding : consumer["bindings"]) {
+            const auto expression = binding["source_property_name"].get<std::string>();
+            if (expression.find("%.") != std::string::npos)
+                check(expression.starts_with("(('%.") && expression.find(") - ('%.") != std::string::npos,
+                      "Consumer slices stay in the confirmed parenthesized form: " + expression);
+        }
+        check(consumer["property_bag"].dump().find("#__jxr_") != std::string::npos, "Transforms decode raw digits first");
+
+        // The same frame through optimizations off.
+        const auto plain = ok(V9 + "!compiler optimize disable;\n" + Frame +
+                              R"({"namespace":"hud","root":{"controls":[!use HudFrame as frame;
+ {"a":{"type":"label","text":!ref(frame.Note)}}]}})");
+        check(find(plain.document, "frame") == find(ok(V9 + Frame + R"({"namespace":"hud","root":{"controls":[!use HudFrame as frame;
+ {"a":{"type":"label","text":!ref(frame.Note)}}]}})").document, "frame"),
+              "Optimizations never touch the frame control");
+
+        // Hash changes with the layout, not with unrelated source.
+        const auto hashOf = [](const Result& result) {
+            return result.layout["structures"]["HudFrame"]["frame"]["layout_hash"].get<std::string>();
+        };
+        const auto base = ok(V9 + Frame + "{}");
+        check(hashOf(base) == hashOf(ok(V9 + "\n// comment\n" + Frame + R"({"x":{}})")), "Stable hash");
+        auto widened = Frame;
+        widened.replace(widened.find("Radix<10000>"), 12, "Radix<100000>");
+        check(hashOf(base) != hashOf(ok(V9 + widened + "{}")), "Layout change changes the hash");
+        auto renamed = Frame;
+        renamed.replace(renamed.find("#hud_subtitle_text_string"), 25, "#hud_title_text_string");
+        check(hashOf(base) != hashOf(ok(V9 + renamed + "{}")), "Binding change changes the hash");
+
+        // Cross-file consumers through Instance parameters.
+        const auto cross = ok(V9 + R"(!import { HudFrame } from "frame.jsonui"; !import { panel } from "panel.jsonui";
+{"namespace":"hud","root":{"controls":[!use HudFrame as frame; {"p@panels.panel<frame>":{}}]}})");
+        check(find(cross.document, "p")["$jx_instance_F"] == "frame", "Frame instance passed by name");
+        const auto panel = Compiler(options()).compileText("panel.jsonui", library.at("panel.jsonui"));
+        check(panel.ok() && panel.document["panel"].dump().find("$jx_instance_F") != std::string::npos &&
+                  panel.document["panel"].dump().find("#__jxf_Main") != std::string::npos &&
+                  panel.document["panel"].dump().find("#__jxh_t0") != std::string::npos,
+              "A frame consumer compiles in its own file against the section and heap names");
+
+        // Validation.
+        error(V9 + R"(!structure Big { a: ConstantString<32760>; b: ResizableString<10>; } !transport(Binding, "#b");
+!compiler_assert(!validate(Big)); {})",
+              "!validate(Big) failed: fixed size");
+        error(V9 + R"(!structure Heavy { a: ResizableString<20000>; b: ResizableString<20000>; } !transport(Binding, "#b");
+!compiler_assert(!validate(Heavy)); {})",
+              "worst-case frame");
+        ok(V9 + R"(!structure Open { a: ResizableString; b: ResizableString; } !transport(Binding, "#b");
+!compiler_assert(!validate(Open)); {})");
+        error(V9 + R"(!structure D { a: Radix<4>; } !compiler_assert(!validate(D)); {})",
+              "!validate takes a Binding transport structure");
+        error(V9 + R"(!structure D { a: Radix<4>; } !transport(Binding, "#b"); {"x":{"visible":!expr(!validate(D))}})",
+              "only valid in !compiler_assert");
+
+        // Rules.
+        error(V9 + R"(!structure D { a: Radix<4>; } !collection("x"); {})", "Language 9 replaces !collection");
+        error(V9 + R"(!structure D { a: ItemSlot; } !transport(Binding, "#b"); {})", "ItemSlot fields cannot travel");
+        error(V9 + R"(!structure D { a: Radix<4>, collection("x"); } !transport(Binding, "#b"); {})",
+              "modifiers do not apply to a Binding transport");
+        error(V9 + R"(!structure D { a: Radix<4>, scope(global); } !transport(Binding, "#b"); {})",
+              "modifiers do not apply to a Binding transport");
+        error(V9 + R"(!structure D { a: Radix<4>; } !transport(Binding, "#b") !aggressive; {})", "Packing modifiers");
+        error(V9 + R"(!structure D { a: ConstantString<4>; } !transport(ItemSlot); {})", "Text fields need !transport(Binding");
+        error(V9 + R"(!structure D { a: ConstantString<4>; } {"r":{"controls":[!use D as d;]}})", "has text fields");
+        error(V9 + R"(!structure S { a: ConstantString<4>; } !structure D { s: S; } !transport(ItemSlot); {})",
+              "Text fields need !transport(Binding");
+        error(V9 + R"(!structure F { a: Radix<4>; } !transport(Binding, "#b"); !structure G { f: F; } {})",
+              "whole frame");
+        error(V9 + R"(!structure D { a: Radix<4>; } !transport(Binding, "b"); {})", "global binding name");
+        error(V9 + R"(!structure D { a: Radix<4>; } !transport(Binding); {})", "Expected ','");
+        error(V9 + R"(!structure D { a: Radix<4>; } !transport(Collection, "x"); {})", "ItemSlot or Binding");
+        error(V9 + R"(!structure D { a: Radix<4>; } !transport(ItemSlot) !transport(ItemSlot); {})", "Duplicate !transport");
+        error(V9 + R"(!structure D { a: ConstantString; } {})", "needs its byte count");
+        error(V9 + R"(!structure D { a: ConstantString<0>; } {})", "byte count must be in");
+        error(V9 + R"(!structure D { a: ResizableString<40000>; } {})", "byte count must be in");
+        error(V9 + R"(!structure ResizableString { a: Radix<2>; } {})", "Reserved type name");
+        error(V9 + Frame + R"({"r":{"controls":[!use HudFrame as f at(3);]}})", "no slot allocation");
+        error(V9 + Frame + R"({"r":{"controls":[!packgroup g [!use HudFrame as f];]}})", "cannot join a pack group");
+        error(V9 + Frame + R"({"r":{"controls":[!use HudFrame as f; {"x":{"property_bag":{"#i":!indexof(!ref(f.Seq))}}}]}})",
+              "no collection slot");
+        error(V9 + Frame + R"({"r":{"controls":[!use HudFrame as f; {"x":{"text":!ref(f.Oxygen.Level.present)}}]}})",
+              "presence belongs to a section");
+        error(V9 + Frame + R"({"r":{"controls":[!use HudFrame as f; {"x":{"text":!ref(f.Missing)}}]}})", "Unknown member");
+        for (const auto* type : {"ConstantString<4>", "ResizableString"})
+            error("!language 8;\n!structure D { a: " + std::string(type) + "; } {}", "requires !language 9");
+        error("!language 8;\n!structure D { a: Radix<4>; } !transport(ItemSlot); {}", "requires !language 9");
+        check(Compiler().compileText("v8", "!language 8;\n!structure D { a: Radix<4>; } !collection(\"x\"); {}").ok(),
+              "Language 8 keeps !collection");
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+    std::cout << "Transport tests passed\n";
+}

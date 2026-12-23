@@ -58,6 +58,10 @@ struct Field {
     Json enumInfo;
     Json transform;
     std::vector<std::pair<SourceSpan, std::string>> transformReferences;
+    // Binding transport: absolute frame offset and width; heap entry index for ResizableString.
+    uint64_t offset = 0, width = 0;
+    int64_t heap = -1;
+    std::string section;
 };
 struct Structure {
     std::string name, collection = "container_items";
@@ -68,8 +72,19 @@ struct Structure {
     std::map<std::string, std::pair<std::string, SourceSpan>> nestedTypes;
     std::map<std::string, int64_t> arrays;
     std::map<std::string, SourceSpan> arraySources;
-    uint64_t slots = 0;
+    uint64_t slots = 0; // Binding transport: the fixed frame size in bytes.
+    std::string transport = "ItemSlot", binding;
+    bool explicitTransport = false;
+    Json frame; // Binding transport frame layout.
 };
+inline constexpr uint64_t FrameCeiling = 32768;
+inline constexpr int FrameVersion = 1;
+inline bool textField(const Field& field) {
+    return field.kind == "string" || field.kind == "heap";
+}
+uint64_t decimalDigits(uint64_t value);
+void frameLayout(Structure& structure);
+std::vector<std::string> validateFrame(const Structure& structure);
 struct LayoutSelection {
     std::string control;
     SourceSpan source;
