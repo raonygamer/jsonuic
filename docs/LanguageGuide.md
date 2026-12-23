@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **10**, compiler **0.1.0-alpha.47**. The compiler produces ordinary
+Language version **10**, compiler **0.1.0-alpha.48**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -670,6 +670,9 @@ JSONUIC/10/68540/2:14:[[1450607],[1545902]]:[§rWrench§rHi]
 - The 19-byte header holds the language version, a five-digit hash of the layout and the
   address width A. The HUD latch ignores packets with any other header.
 - `HEAP_SIZE` is A digits; `!heap_size(p)` reads it at runtime.
+- Every number is decoded as `(slice - prefix + 0)`: a slice is still a string, and only
+  `+ 0` in the same expression makes it an integer. Comparisons coerce strings, but
+  `#collection_length` and sizes need the integer.
 - A frame is `[`, a presence digit, its fields and `]`. Frames hold only digits and
   brackets.
 - Numbers are zero-padded decimal, as in language 9.

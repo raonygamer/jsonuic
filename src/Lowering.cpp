@@ -384,6 +384,12 @@ public:
         return "(('%." + std::to_string(end) + "s' * " + property + ") - ('%." + std::to_string(begin) + "s' * " +
                property + "))";
     }
+    // Digits for a number: the slice is still a string, and only `+ 0` in the same expression
+    // makes it an integer. Comparisons coerce a string, #collection_length and sizes do not.
+    static std::string number(const std::string& property, uint64_t begin, uint64_t end) {
+        return "(('%." + std::to_string(end) + "s' * " + property + ") - ('%." + std::to_string(begin) + "s' * " +
+               property + ") + 0)";
+    }
     static std::string sectionProperty(const std::string& section) {
         return "#__jxf_" + nativeMember(section);
     }
@@ -504,7 +510,7 @@ public:
                "#__jxp");
         const auto heapSize = packet.at("heap_size_offset").get<uint64_t>();
         control["property_bag"]["#__jxhs"] = 0;
-        decode(slice("#__jxp", heapSize, heapSize + width), "#__jxhs");
+        decode(number("#__jxp", heapSize, heapSize + width), "#__jxhs");
         for (const auto& frame : packet.at("frames")) {
             const auto property = sectionProperty(frame.at("name"));
             control["property_bag"][property] = "";
@@ -525,8 +531,8 @@ public:
             const auto at = field.offset - frameStart(field);
             control["property_bag"][packetString("n", field)] = 0;
             control["property_bag"][packetString("a", field)] = 0;
-            decode(slice(frame, at, at + width), packetString("n", field));
-            decode(slice(frame, at + width, at + 2 * width), packetString("a", field));
+            decode(number(frame, at, at + width), packetString("n", field));
+            decode(number(frame, at + width, at + 2 * width), packetString("a", field));
         }
         for (const auto& field : i.structure.fields) {
             if (!textField(field))
@@ -540,13 +546,13 @@ public:
             control["property_bag"][e] = 0;
             control["property_bag"][n] = 0;
             control["property_bag"][text] = "";
-            decode(slice(frame, at, at + width), o);
+            decode(number(frame, at, at + width), o);
             if (field.kind == "string") {
                 decode("(" + o + " + " + std::to_string(3 + field.max) + ")", e);
-                decode(slice(frame, at + width, at + 2 * width), n);
+                decode(number(frame, at + width, at + 2 * width), n);
             } else {
-                decode(slice(frame, at + width, at + 2 * width), e);
-                decode(slice(frame, at + 2 * width, at + 3 * width), n);
+                decode(number(frame, at + width, at + 2 * width), e);
+                decode(number(frame, at + 2 * width, at + 3 * width), n);
             }
             decode("((('%.' + " + e + " + 's') * #__jxp) - (('%.' + " + o + " + 's') * #__jxp))",
                    text);
@@ -674,7 +680,7 @@ public:
         };
         const auto direct = [&](const Field& field) {
             const auto begin = field.offset - frameStart(field);
-            return slice(sectionProperty(field.section), begin, begin + field.width);
+            return number(sectionProperty(field.section), begin, begin + field.width);
         };
         if (!found->transform.is_array() && found->min == 0)
             return sliceInto(consumer, direct(*found), target, source);
@@ -749,7 +755,7 @@ public:
         }
         const auto at = [&](uint64_t offset) { return "(" + base + " + " + std::to_string(offset) + ")"; };
         const auto rowSlice = [&](uint64_t begin, uint64_t end) {
-            return "((('%.' + " + at(end) + " + 's') * #__jxp) - (('%.' + " + at(begin) + " + 's') * #__jxp))";
+            return "((('%.' + " + at(end) + " + 's') * #__jxp) - (('%.' + " + at(begin) + " + 's') * #__jxp) + 0)";
         };
         if (field->kind == "radix") {
             if (!info.empty())
