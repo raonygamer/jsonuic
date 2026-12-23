@@ -685,10 +685,11 @@ JSONUIC/10/68540/2:14:[[1450607],[1545902]]:[§rWrench§rHi]
   deletes every occurrence, and each prefix starts with the header.
 - An absent frame has presence `0` and carries default values: zeros and empty strings.
 
-`!use HudPacket as p` emits a control named `p`. It holds the latch, one copy of the packet,
-one property per frame and three or four bindings per string: two pointer slices, and the
-text as one slice of the packet at the decoded addresses. Number fields are sliced in the
-consumer, as in language 9.
+`!use HudPacket as p` emits a zero-size control named `p` that is also the latch: it is visible
+only while the channel holds a new packet with this header. Its visibility changes copy the
+packet into `#preserved_text` and decode it: one property per frame, then two pointer slices
+and one text slice per string. The packet-wide work runs once per packet, never per UI frame.
+Number fields are sliced from the small frame properties in the consumer, as in language 9.
 
 | Intrinsic | Value | When |
 | --- | --- | --- |

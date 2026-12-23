@@ -1,4 +1,5 @@
 #include "jsonuic/ObjectFile.hpp"
+#include <algorithm>
 #include <iostream>
 #include <map>
 #include <stdexcept>
@@ -240,9 +241,13 @@ int main() {
               "ConstantString keeps offset and characters; ResizableString adds its end");
         check(!packet.layout["structures"]["HudFrame"].contains("frame"), "Packets replace the language 9 frame");
         const auto& packetRoot = find(packet.document, "p");
-        check(find(packetRoot, "__jx_p_latch")["bindings"][2]["source_property_name"].get<std::string>().find(
+        check(packetRoot["bindings"][2]["source_property_name"].get<std::string>().find(
                   "('%.19s' * #hud_subtitle_text_string) = '" + header + "'") != std::string::npos,
               "Latch compares the packet header");
+        check(std::all_of(packetRoot["bindings"].begin() + 3, packetRoot["bindings"].end(),
+                          [](const Json& b) { return b["binding_condition"] == "visibility_changed"; }) &&
+                  !packetRoot.contains("controls") && packetRoot.dump().find("#__jxp") == std::string::npos,
+              "The instance control is the latch; packet-wide decoding runs only when a packet arrives");
         const auto& packetConsumer = find(packet.document, "a");
         check(packetConsumer["property_bag"]["#max"] == 5 && packetConsumer["property_bag"]["#rows"] == 2,
               "!max_length and array !length fold at compile time");

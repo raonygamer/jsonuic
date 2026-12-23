@@ -459,35 +459,35 @@ public:
         const auto& packet = i.structure.frame;
         const std::string binding = packet.at("binding"), header = packet.at("header");
         const auto width = packet.at("address_width").get<uint64_t>();
-        const auto latchName = "__jx_" + i.name + "_latch";
-        // The HUD's own latch: visible only while the channel holds a new packet with this header,
-        // and a visibility_changed copy keeps the last one when other text replaces it.
-        Json latch = {{"type", "panel"},
-                      {"size", {0, 0}},
-                      {"property_bag", {{"#preserved_text", ""}}},
-                      {"bindings",
-                       {{{"binding_name", binding}, {"binding_condition", "always"}},
-                        {{"binding_name", binding},
-                         {"binding_name_override", "#preserved_text"},
-                         {"binding_condition", "visibility_changed"}},
-                        {{"binding_type", "view"},
-                         {"source_property_name", "((not (" + binding + " = #preserved_text)) and (('%." +
-                                                      std::to_string(header.size()) + "s' * " + binding + ") = '" +
-                                                      header + "'))"},
-                         {"target_property_name", "#visible"},
-                         {"binding_condition", "always"}}}}};
-        Json control = {{"type", "panel"}, {"size", {0, 0}}, {"controls", {{{latchName, latch}}}},
-                        {"property_bag", {{"#__jxp", ""}}}};
-        // One copy of the packet on this control, so every slice below reads a local property.
-        rawBinding(control, "#preserved_text", "#__jxp", latchName);
+        // The instance control is the HUD latch: visible only while the channel holds a new packet
+        // with this header. Its visibility changes copy the packet and decode it, so the whole-packet
+        // work runs once per packet, never per UI frame. Consumers read the decoded properties.
+        Json control = {{"type", "panel"},
+                        {"size", {0, 0}},
+                        {"property_bag", {{"#preserved_text", ""}}},
+                        {"bindings",
+                         {{{"binding_name", binding}, {"binding_condition", "always"}},
+                          {{"binding_name", binding},
+                           {"binding_name_override", "#preserved_text"},
+                           {"binding_condition", "visibility_changed"}},
+                          {{"binding_type", "view"},
+                           {"source_property_name", "((not (" + binding + " = #preserved_text)) and (('%." +
+                                                        std::to_string(header.size()) + "s' * " + binding + ") = '" +
+                                                        header + "'))"},
+                           {"target_property_name", "#visible"},
+                           {"binding_condition", "always"}}}}};
+        const auto decode = [&](const std::string& expression, const std::string& target) {
+            rawBinding(control, expression, target);
+            control["bindings"].back()["binding_condition"] = "visibility_changed";
+        };
         const auto heapSize = packet.at("heap_size_offset").get<uint64_t>();
         control["property_bag"]["#__jxhs"] = 0;
-        rawBinding(control, slice("#__jxp", heapSize, heapSize + width), "#__jxhs");
+        decode(slice("#preserved_text", heapSize, heapSize + width), "#__jxhs");
         for (const auto& frame : packet.at("frames")) {
             const auto property = sectionProperty(frame.at("name"));
             control["property_bag"][property] = "";
-            rawBinding(control, slice("#__jxp", frame.at("offset").get<uint64_t>(), frame.at("end").get<uint64_t>()),
-                       property);
+            decode(slice("#preserved_text", frame.at("offset").get<uint64_t>(), frame.at("end").get<uint64_t>()),
+                   property);
         }
         const auto frameStart = [&](const Field& field) {
             for (const auto& frame : packet.at("frames"))
@@ -507,16 +507,16 @@ public:
             control["property_bag"][e] = 0;
             control["property_bag"][n] = 0;
             control["property_bag"][text] = "";
-            rawBinding(control, slice(frame, at, at + width), o);
+            decode(slice(frame, at, at + width), o);
             if (field.kind == "string") {
-                rawBinding(control, "(" + o + " + " + std::to_string(3 + field.max) + ")", e);
-                rawBinding(control, slice(frame, at + width, at + 2 * width), n);
+                decode("(" + o + " + " + std::to_string(3 + field.max) + ")", e);
+                decode(slice(frame, at + width, at + 2 * width), n);
             } else {
-                rawBinding(control, slice(frame, at + width, at + 2 * width), e);
-                rawBinding(control, slice(frame, at + 2 * width, at + 3 * width), n);
+                decode(slice(frame, at + width, at + 2 * width), e);
+                decode(slice(frame, at + 2 * width, at + 3 * width), n);
             }
-            rawBinding(control,
-                       "((('%.' + " + e + " + 's') * #__jxp) - (('%.' + " + o + " + 's') * #__jxp))", text);
+            decode("((('%.' + " + e + " + 's') * #preserved_text) - (('%.' + " + o + " + 's') * #preserved_text))",
+                   text);
         }
         for (auto& binding : control["bindings"])
             binding.erase("__jx_verbatim");

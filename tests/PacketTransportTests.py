@@ -168,7 +168,7 @@ def main():
             assert len(encoded) <= packet["ceiling"]
 
             screen = Screen(document)
-            screen.properties["__jx_packet_latch"]["#preserved_text"] = encoded.decode("utf-8")
+            screen.properties["packet"]["#preserved_text"] = encoded.decode("utf-8")
             screen.run(decoders)
             props = screen.properties
             context = f"trial {trial}: {values}"
@@ -203,7 +203,7 @@ def main():
             assert ox["#tag"] == LEAD + tag + b" " * (4 - len(tag)), context
 
         # Latch: packets survive vanilla text; other headers, widths and plain text never copy.
-        latch = controls(document)["__jx_packet_latch"]
+        latch = controls(document)["packet"]
         binding = latch["bindings"][0]["binding_name"]
         visible_expression = latch["bindings"][2]["source_property_name"]
         preserved, visible = "", False
