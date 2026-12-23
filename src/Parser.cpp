@@ -36,6 +36,7 @@ private:
     struct TemplateParameter : Token {
         std::string kind;
         int64_t radix = 0;
+        std::string structure; // Instance<S>
     };
     struct TemplateArgument {
         std::string kind;
@@ -54,6 +55,18 @@ private:
         SourceSpan keySource;
     };
     std::map<std::string, ControlTemplate> templates;
+    std::map<std::string, TemplateSignature> importedTemplates;
+    Json pendingInstanceArguments = Json::array();
+    static std::string instanceVariable(const std::string& parameter) {
+        return "$jx_instance_" + parameter;
+    }
+    static bool instanceOnly(const std::vector<TemplateParameter>& parameters) {
+        return !parameters.empty() && std::all_of(parameters.begin(), parameters.end(),
+                                                  [](const auto& p) { return p.kind == "Instance"; });
+    }
+    std::string importedInstantiation(const std::string& key, size_t at, const std::string& qualified,
+                                      const TemplateSignature& signature, const std::string& argumentsText,
+                                      size_t argumentsBegin, const SourceSpan& source);
     std::map<size_t, size_t> templateEnds;
     std::map<std::string, SourceSpan> parameterSources;
     std::map<std::string, std::string> specializations;
@@ -1023,7 +1036,18 @@ Parser::TemplateArgument Parser::templateArgument(const TemplateParameter& param
                              argument.value.is_number_integer();
         if (argument.kind != parameter.kind && !numeric)
             throw Failure("Template argument requires " + parameter.kind + ", received " + argument.kind, source);
+        if (parameter.kind == "Instance") {
+            if (argument.value.at("structure") != parameter.structure)
+                throw Failure("Instance argument requires Instance<" + parameter.structure + ">, received Instance<" +
+                                  argument.value.at("structure").get<std::string>() + ">",
+                              source);
+            argument.value = {{"forward", argument.value.at("variable")}, {"source", spanJson(source)}};
+        }
         argument.kind = parameter.kind;
+    } else if (parameter.kind == "Instance") {
+        if (!validIdentifier(text))
+            throw Failure("Instance template argument requires the name of an ancestor's !use instance", source);
+        argument.value = {{"instance", text}, {"source", spanJson(source)}};
     } else if (parameter.kind == "String") {
         argument.value = Json::parse(text, nullptr, false);
         if (!argument.value.is_string())
@@ -1037,7 +1061,13 @@ Parser::TemplateArgument Parser::templateArgument(const TemplateParameter& param
         static const std::regex control("[A-Za-z_][A-Za-z_0-9]*(\\.[A-Za-z_][A-Za-z_0-9]*)?(<.*>)?");
         if (!std::regex_match(text, control) || text == "true" || text == "false" || text == "null")
             throw Failure("Control template argument requires a control reference", source);
+        auto outer = std::move(pendingInstanceArguments);
+        pendingInstanceArguments = Json::array();
         argument.value = specializeKey("_@" + text, source).substr(2);
+        const bool nested = !pendingInstanceArguments.empty();
+        pendingInstanceArguments = std::move(outer);
+        if (nested)
+            throw Failure("Control template arguments cannot pass Instance arguments", source);
     } else {
         auto savedTokens = std::move(tokens);
         const auto savedPosition = position;
@@ -1105,10 +1135,19 @@ void Parser::controlTemplate() {
                 expect(">");
                 if (parameter.radix < 1 || parameter.radix > 2147483648LL)
                     throw Failure("Radix base must be in 1..2147483648", type.span);
+            } else if (type.text == "Instance") {
+                requireVersion(9, "Instance template parameters", type.span);
+                expect("<");
+                const auto structure = typeIdentifier();
+                expect(">");
+                if (!module.structures.contains(structure.text))
+                    throw Failure("Instance requires a structure type", structure.span);
+                c.result.references.push_back({structure.span, module.structures.at(structure.text).source});
+                parameter.structure = structure.text;
             } else if (module.enumerations.contains(type.text)) {
                 c.result.references.push_back({type.span, module.enumerations.at(type.text).source});
             } else if (type.text != "Integer" && type.text != "Boolean" && type.text != "String" &&
-                       type.text != "Control" && type.text != "Type")
+                       type.text != "Control" && type.text != "Type" && type.text != "Instance")
                 throw Failure("Unknown template parameter type: " + type.text, type.span);
             if (!module.enumerations.contains(type.text))
                 c.result.symbols.push_back({type.text, "builtin type", "Compile-time parameter type", type.span});
@@ -1236,9 +1275,14 @@ std::string Parser::specializeKey(std::string key, const SourceSpan& source) {
     auto name = reference.substr(0, angle);
     const auto dot = name.find('.');
     std::string prefix;
+    if (const auto imported = importedTemplates.find(name);
+        imported != importedTemplates.end() && (dot != std::string::npos || !templates.contains(name)))
+        return importedInstantiation(key, at, name, imported->second,
+                                     reference.substr(angle + 1, reference.size() - angle - 2),
+                                     referenceBegin + angle + 1, source);
     if (dot != std::string::npos) {
         if (name.substr(0, dot) != currentNamespace)
-            throw Failure("Template must belong to this document's namespace", source);
+            throw Failure("Template must belong to this document's namespace; import it with !import", source);
         prefix = name.substr(0, dot + 1);
         name.erase(0, dot + 1);
     }
@@ -1273,6 +1317,53 @@ std::string Parser::specializeKey(std::string key, const SourceSpan& source) {
                name, arguments,
                {source.file, referenceBegin + prefix.size(), referenceBegin + prefix.size() + name.size()});
 }
+std::string Parser::importedInstantiation(const std::string& key, size_t at, const std::string& qualified,
+                                          const TemplateSignature& signature, const std::string& argumentsText,
+                                          size_t argumentsBegin, const SourceSpan& source) {
+    std::vector<std::pair<std::string, SourceSpan>> arguments;
+    size_t begin = 0;
+    for (size_t i = 0; i <= argumentsText.size(); ++i) {
+        if (i < argumentsText.size() && argumentsText[i] != ',')
+            continue;
+        auto first = argumentsText.find_first_not_of(" \t\r\n", begin);
+        auto last = argumentsText.find_last_not_of(" \t\r\n", i == 0 ? 0 : i - 1);
+        if (first == std::string::npos || first >= i)
+            throw Failure("Template argument count mismatch for " + qualified, source);
+        arguments.push_back({argumentsText.substr(first, last - first + 1),
+                             {source.file, argumentsBegin + first, argumentsBegin + last + 1}});
+        begin = i + 1;
+    }
+    if (arguments.size() != signature.parameters.size())
+        throw Failure("Template argument count mismatch for " + qualified, source);
+    const auto sameSource = [](const SourceSpan& a, const SourceSpan& b) {
+        return a.file == b.file && a.begin == b.begin && a.end == b.end;
+    };
+    for (size_t i = 0; i < arguments.size(); ++i) {
+        const auto& parameter = signature.parameters[i];
+        const auto& [text, span] = arguments[i];
+        Json entry = {{"variable", instanceVariable(parameter.name)},
+                      {"structure", parameter.structure},
+                      {"structure_source", spanJson(parameter.structureSource)},
+                      {"source", spanJson(span)}};
+        if (const auto forwarded = templateArguments.find(text); forwarded != templateArguments.end()) {
+            if (forwarded->second.kind != "Instance")
+                throw Failure("Template argument requires Instance, received " + forwarded->second.kind, span);
+            const auto structure = forwarded->second.value.at("structure").get<std::string>();
+            if (!sameSource(module.structures.at(structure).source, parameter.structureSource))
+                throw Failure("Instance argument requires Instance<" + parameter.structure +
+                                  ">, received Instance<" + structure + ">",
+                              span);
+            c.result.references.push_back({span, parameterSources.at(text)});
+            entry["forward"] = forwarded->second.value.at("variable");
+        } else if (validIdentifier(text))
+            entry["instance"] = text;
+        else
+            throw Failure("Instance template argument requires the name of an ancestor's !use instance", span);
+        pendingInstanceArguments.push_back(std::move(entry));
+    }
+    c.result.references.push_back({source, signature.source});
+    return key.substr(0, at + 1) + signature.nameSpace + "." + signature.name;
+}
 std::string Parser::specialize(const std::string& name, const std::vector<TemplateArgument>& arguments,
                                const SourceSpan& source) {
     auto found = templates.find(name);
@@ -1282,8 +1373,28 @@ std::string Parser::specialize(const std::string& name, const std::vector<Templa
     if (arguments.size() != declaration.parameters.size())
         throw Failure("Template argument count mismatch for " + name, source);
     std::string signature = name;
-    for (const auto& argument : arguments)
+    for (size_t i = 0; i < arguments.size(); ++i) {
+        const auto& argument = arguments[i];
+        if (argument.kind == "Instance") {
+            // One generic body serves every instance; the site passes the control name.
+            const auto& parameter = declaration.parameters[i];
+            if (!argument.value.contains("source"))
+                continue;
+            Json entry = {{"variable", instanceVariable(parameter.text)},
+                          {"structure", parameter.structure},
+                          {"structure_source", spanJson(module.structures.at(parameter.structure).source)},
+                          {"source", argument.value.at("source")}};
+            if (argument.value.contains("forward"))
+                entry["forward"] = argument.value.at("forward");
+            else if (argument.value.contains("instance"))
+                entry["instance"] = argument.value.at("instance");
+            else
+                continue;
+            pendingInstanceArguments.push_back(std::move(entry));
+            continue;
+        }
         signature += ":" + Json::array({argument.kind, argument.value}).dump();
+    }
     if (specializing.contains(signature) || specializing.size() >= 100)
         throw Failure("Recursive template specialization: " + name, source);
     c.result.references.push_back({source, declaration.source});
@@ -1291,8 +1402,12 @@ std::string Parser::specialize(const std::string& name, const std::vector<Templa
         return specializations.at(signature);
     if (specializations.size() >= 10000)
         throw Failure("Template specialization limit exceeded", source);
-    const auto generatedName = name + "__jx_template_" + std::to_string(specializations.size());
+    const auto generatedName = instanceOnly(declaration.parameters)
+                                   ? name
+                                   : name + "__jx_template_" + std::to_string(specializations.size());
     specializations[signature] = generatedName;
+    auto sitePending = std::move(pendingInstanceArguments);
+    pendingInstanceArguments = Json::array();
     specializing.insert(signature);
     const auto savedPosition = position;
     auto savedConstants = std::move(constants);
@@ -1305,6 +1420,9 @@ std::string Parser::specialize(const std::string& name, const std::vector<Templa
         const auto& parameter = declaration.parameters[i];
         constants.erase(parameter.text);
         templateArguments[parameter.text] = arguments[i];
+        if (parameter.kind == "Instance")
+            templateArguments[parameter.text].value = {{"variable", instanceVariable(parameter.text)},
+                                                       {"structure", parameter.structure}};
         if (arguments[i].value.is_number_integer())
             constants[parameter.text] = arguments[i].value.get<int64_t>();
         parameterSources[declaration.parameters[i].text] = declaration.parameters[i].span;
@@ -1312,9 +1430,15 @@ std::string Parser::specialize(const std::string& name, const std::vector<Templa
     const auto inheritedKey = specializeKey(declaration.key, declaration.keySource);
     const auto at = inheritedKey.find('@');
     const auto outputKey = generatedName + (at == std::string::npos ? "" : inheritedKey.substr(at));
-    module.templateSpecializations[outputKey] = name;
+    // Instance-only templates are public definitions: never inline or factor them away.
+    if (!instanceOnly(declaration.parameters))
+        module.templateSpecializations[outputKey] = name;
+    if (!pendingInstanceArguments.empty())
+        module.instanceArguments["/" + pointerKey(outputKey)] = std::move(pendingInstanceArguments);
+    pendingInstanceArguments = Json::array();
     position = declaration.body;
     generatedTemplates[outputKey] = value("/" + pointerKey(outputKey), 1);
+    pendingInstanceArguments = std::move(sitePending);
     position = savedPosition;
     constants = std::move(savedConstants);
     parameterSources = std::move(savedParameters);
@@ -1473,6 +1597,10 @@ Json Parser::reference() {
     auto instance = instanceName();
     Json index;
     Json range;
+    const auto parameter = templateArguments.find(instance.text);
+    const bool instanceParameter = parameter != templateArguments.end() && parameter->second.kind == "Instance";
+    if (instanceParameter && peek().text == "[")
+        fail("Instance parameters name one instance; they cannot be indexed");
     if (accept("[")) {
         arrayReferences.emplace_back(instance.text, instance.span);
         if (++indexDepth > 128)
@@ -1537,6 +1665,11 @@ Json Parser::reference() {
         result["index"] = std::move(index);
     if (!range.is_null())
         result["range"] = std::move(range);
+    if (instanceParameter) {
+        c.result.references.push_back({instance.span, parameterSources.at(instance.text)});
+        result["parameter"] = parameter->second.value.at("variable");
+        result["structure"] = parameter->second.value.at("structure");
+    }
     return result;
 }
 Json Parser::slotMetadata() {
@@ -1826,12 +1959,20 @@ Json Parser::valueUncached(const std::string& path, size_t depth) {
                 continue;
             }
             auto keySource = peek().span;
+            pendingInstanceArguments = Json::array();
             auto key = specializeKey(string(), keySource);
+            auto instanceArguments = std::move(pendingInstanceArguments);
+            pendingInstanceArguments = Json::array();
             expect(":");
             if (result.contains(key))
                 throw Failure("Duplicate object key '" + key + "'", keySource);
             module.declarations[path + "/" + pointerKey(key)] = keySource;
             result[key] = value(path + "/" + pointerKey(key), depth + 1);
+            if (!instanceArguments.empty()) {
+                if (!result[key].is_object())
+                    throw Failure("Instance arguments require a control body object", keySource);
+                module.instanceArguments[path + "/" + pointerKey(key)] = std::move(instanceArguments);
+            }
             if (path.empty() && key == "namespace" && result[key].is_string())
                 currentNamespace = result[key].get<std::string>();
             if (accept("}"))
@@ -2032,6 +2173,16 @@ Module Parser::parse() {
                 throw Failure(e.what(), pathToken.span);
             }
             for (auto& name : names) {
+                if (auto entry = imported.templates.find(name.text); entry != imported.templates.end()) {
+                    requireVersion(9, "Template imports", name.span);
+                    const auto qualified = entry->second.nameSpace + "." + name.text;
+                    if (importedTemplates.contains(name.text) || importedTemplates.contains(qualified))
+                        throw Failure("Duplicate import", name.span);
+                    importedTemplates[name.text] = entry->second;
+                    importedTemplates[qualified] = entry->second;
+                    c.result.references.push_back({name.span, entry->second.source});
+                    continue;
+                }
                 if (module.structures.contains(name.text) || constants.contains(name.text) ||
                     module.enumerations.contains(name.text) || module.builtinAliases.contains(name.text))
                     throw Failure("Duplicate import", name.span);
@@ -2089,6 +2240,20 @@ Module Parser::parse() {
     if (!peek().text.empty())
         module.document = value("");
     profile.step("Finalize module");
+    // Instance-only templates are native definitions even when only other files instantiate them.
+    for (const auto& [name, declaration] : templates) {
+        if (!instanceOnly(declaration.parameters))
+            continue;
+        std::vector<TemplateArgument> generic;
+        generic.resize(declaration.parameters.size(), {"Instance", Json::object()});
+        specialize(name, generic, declaration.source);
+        TemplateSignature signature{name, currentNamespace, {}, declaration.source};
+        for (const auto& parameter : declaration.parameters)
+            signature.parameters.push_back(
+                {parameter.text, parameter.structure, module.structures.at(parameter.structure).source});
+        module.templates[name] = std::move(signature);
+    }
+    pendingInstanceArguments = Json::array();
     for (auto it = generatedTemplates.begin(); it != generatedTemplates.end(); ++it) {
         if (module.document.contains(it.key()))
             throw Failure("Generated template name collides with a control: " + it.key(), {});

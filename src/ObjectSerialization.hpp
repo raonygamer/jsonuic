@@ -27,8 +27,10 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Optimization, fold, constexprExpressions, bin
                                    decoders, relays, placement, names)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(BuiltinAlias, target, source, exported)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Module::InstanceArray, type, source, members)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(TemplateSignature::Parameter, name, structure, structureSource)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(TemplateSignature, name, nameSpace, parameters, source)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Module, languageVersion, optimization, verbose, privateProperties,
                                    privateVariables, constants, structures, enumerations, builtinAliases,
-                                   instanceArrays, templateSpecializations, document, declarations,
+                                   instanceArrays, templateSpecializations, templates, instanceArguments, document, declarations,
                                    directives, emissions)
 } // namespace jsonuic::detail

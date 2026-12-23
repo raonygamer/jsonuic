@@ -124,7 +124,7 @@
   },
   "metadata": {
     "schema_version": 1,
-    "language_version": 8,
+    "language_version": 9,
     "compiler_version": "<compiler>",
     "dependencies": [
       "<fixtures>/ui_01.jsonui"

@@ -34,8 +34,9 @@ Each feature requires its introduction version or newer:
 | 6 | Enums, Boolean, fixed structure arrays, inline transforms, token macros and aliases |
 | 7 | Lexical structure self references in transforms, including nested/indexed leaves |
 | 8 | String, Control, Boolean, Radix, enum and Type template parameters; sizeof of storage types |
+| 9 | `Instance<S>` template parameters and template imports |
 
-Builtin types use PascalCase: `Radix`, `Boolean`, `Array`, `ItemSlot` `Integer`, `String`, `Control` and `Type`.
+Builtin types use PascalCase: `Radix`, `Boolean`, `Array`, `ItemSlot` `Integer`, `String`, `Control`, `Type` and `Instance`.
 `Radix<B>` has a zero origin and B possible values. The old lowercase/two-bound
 syntax is removed; pinning an older language version does not restore it.
 Arithmetic type parameters require v5; a literal or single constant works at v1.
@@ -346,6 +347,58 @@ use JSON escaping inside the quoted control key; their decoded text is preserved
 String and Boolean parameters do not implicitly become integers or control references.
 Storage-type arguments are compile-time types, never emitted as JSON values.
 Specializations retain argument kinds and values when deduplicating.
+
+### Instance parameters (language 9)
+
+`Instance<S> F` passes a `!use` instance from an ancestor into a template. The
+argument is the instance name, not its type: an instance is a property of the
+ancestor that declares it.
+
+```jsonui
+// wrench_hud.jsonui
+!language 9;
+!import { HudFrame } from "hud_frame.jsonui";
+{
+    "namespace": "wrench_hud",
+    !template<Instance<HudFrame> F> "panel": {
+        "type": "label",
+        "text": !ref(F.Rate),
+        "controls": [{ "detail@wrench_hud.detail<F>": {} }]
+    },
+    !template<Instance<HudFrame> D> "detail": { "type": "label", "text": !ref(D.Level) }
+}
+
+// hud_root.jsonui
+!language 9;
+!import { HudFrame } from "hud_frame.jsonui";
+!import { panel } from "wrench_hud.jsonui";
+{
+    "namespace": "hud_root",
+    "root": { "controls": [
+        !use HudFrame as frame;
+        { "wrench@wrench_hud.panel<frame>": {} }
+    ]}
+}
+```
+
+A template whose parameters are all `Instance` compiles once, under its own
+name, in its own file, whether or not that file instantiates it. Importing it
+lets another file instantiate it; the imported name may be written with or
+without its namespace. The site becomes `"wrench@wrench_hud.panel":
+{"$jx_instance_F": "frame"}`. The template's bindings read from the control
+named by that variable, and the instance control relays every raw data leaf
+for them. Field transforms are still inlined in the consumer. Forwarding to a
+parameter with another name assigns `$jx_instance_D` from `$jx_instance_F`;
+the same name is inherited without an assignment. Templates that mix
+`Instance` with other parameter kinds specialize only the other arguments, so
+different instances share one specialization. They are not importable.
+
+The compiler checks that the instance exists, that a `!use` in an ancestor's
+`controls` declares it, and that its structure is the same declaration as `S`
+(the same name in another file is a different structure). Pack group members
+cannot be passed. `!ref(F.item)` on an `ItemSlot`, `.present`, `F[i]` and
+`!indexof`/`!collectionof` depend on one allocation and are errors. A
+`Control` argument cannot carry Instance arguments.
 
 ```jsonui
 !const COUNT = 3;

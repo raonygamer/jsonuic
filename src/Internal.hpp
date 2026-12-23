@@ -94,6 +94,17 @@ struct BuiltinAlias {
     SourceSpan source;
     bool exported = false;
 };
+// A control template whose parameters are all Instance<S> compiles once into a
+// native definition. Sites pass each instance's control name in a $variable.
+struct TemplateSignature {
+    struct Parameter {
+        std::string name, structure;
+        SourceSpan structureSource;
+    };
+    std::string name, nameSpace;
+    std::vector<Parameter> parameters;
+    SourceSpan source;
+};
 struct Module {
     int languageVersion = 0;
     Optimization optimization;
@@ -110,6 +121,10 @@ struct Module {
     };
     std::map<std::string, InstanceArray> instanceArrays;
     std::map<std::string, std::string> templateSpecializations;
+    std::map<std::string, TemplateSignature> templates;
+    // Control pointer -> Instance arguments its key passes ({variable, instance|forward,
+    // structure, structure_source, source}). Lowering checks ancestry and sets the variables.
+    std::map<std::string, Json> instanceArguments;
     Json document = Json::object();
     std::map<std::string, SourceSpan> declarations;
     std::set<std::string> directives; // Provenance distinguishes syntax nodes from ordinary JSON objects.

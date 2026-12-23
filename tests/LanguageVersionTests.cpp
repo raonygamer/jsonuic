@@ -36,7 +36,7 @@ int main() {
         }
         for (const auto& body : {"", "{}", "!structure Data { x: ItemSlot; }", "// comment\n{}"})
             error(compiler.compileText("missing", body), "Missing language version");
-        for (const auto& header : {"!language 0;", "!language 9;", "!language 999999999999999999999999999999;"})
+        for (const auto& header : {"!language 0;", "!language 10;", "!language 999999999999999999999999999999;"})
             error(compiler.compileText("invalid", std::string(header) + "{}"), "Unsupported language version");
         for (const auto& header : {"!language -1;", "!language 1.0;", "!language 1e0;", "!language VERSION;", "!language \"5\";", "!language \"latest\";", "!language Latest;"})
             error(compiler.compileText("invalid", std::string(header) + "{}"), "integer version literal");

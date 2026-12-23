@@ -27,6 +27,7 @@ struct Instance {
     uint64_t start;
     SourceSpan source;
     std::string group, owner;
+    std::string declaration; // Pointer of the control whose controls declare the !use.
 };
 class Lowerer {
 public:
@@ -45,6 +46,7 @@ public:
     std::map<std::string, uint64_t> next;
     std::set<std::pair<std::string, uint64_t>> allocated;
     std::string definition, currentPath;
+    std::set<std::string> exportedInstances; // Passed to Instance<S> template parameters.
     size_t bindingId = 0;
     Lowerer(Context& context, Module& m) : c(context), module(m) {}
     int64_t allocation(const Json& value) {
@@ -272,7 +274,9 @@ public:
             if (requested < 0 || requested > 1000000)
                 throw Failure("Start index must be 0..1000000", span);
             const auto start = static_cast<uint64_t>(requested);
-            Instance instance{s, name, start, span, {}, {}};
+            Instance instance{s, name, start, span, {}, {}, {}};
+            if (const auto at = path.rfind("/controls/"); at != std::string::npos)
+                instance.declaration = path.substr(0, at);
             Json fields = Json::object();
             std::set<std::pair<std::string, uint64_t>> slots;
             for (auto& f : s.fields) {
@@ -509,7 +513,10 @@ public:
         // These are transport relays; the transform itself remains one consumer expression.
         std::set<std::string> relayed;
         for (const auto& field : i.structure.fields)
-            if (field.kind == "radix" && transformCrossesSlots(i, field)) {
+            if (field.kind == "radix" && exportedInstances.contains(i.name))
+                // Instance parameters read raw leaves from the instance control by name.
+                relayed.insert(field.name);
+            else if (field.kind == "radix" && transformCrossesSlots(i, field)) {
                 const auto dependencies = transformDependencies(i, field);
                 relayed.insert(dependencies.begin(), dependencies.end());
             }
@@ -519,8 +526,33 @@ public:
                      readerName(i, field));
         return control;
     }
+    std::string parameterRef(const Json& r, Json& consumer, const std::string& requestedTarget) {
+        const auto span = getSpan(r.at("source"));
+        const auto& structure = module.structures.at(r.at("structure").get<std::string>());
+        const std::string member = r.at("member");
+        const auto found = std::find_if(structure.fields.begin(), structure.fields.end(),
+                                        [&](const auto& f) { return f.name == member; });
+        if (found == structure.fields.end())
+            throw Failure("Unknown member '" + member + "'", span);
+        c.result.references.push_back(
+            {r.contains("member_source") ? getSpan(r.at("member_source")) : span, found->source});
+        if (found->kind == "ItemSlot" || r.value("present", false))
+            throw Failure("Instance parameters expose data fields; ItemSlot identities and .present are "
+                          "allocation-specific",
+                          span);
+        const Instance generic{structure, r.at("instance"), 0, span, {}, {}, {}};
+        auto target = requestedTarget.empty() ? "#jx_ref_" + std::to_string(bindingId++) : requestedTarget;
+        // The site's variable names the instance control, which relays every raw leaf.
+        view(consumer,
+             fieldTransform(
+                 generic, *found, [](const Field& field) { return "#" + nativeMember(field.name); }, consumer),
+             target, r.at("parameter").get<std::string>());
+        return target;
+    }
     std::pair<const Instance*, const Field*> resolveReference(const Json& r) {
         auto span = getSpan(r["source"]);
+        if (r.contains("parameter"))
+            throw Failure("Instance parameter fields have no compile-time slot", span);
         const std::string name = r["instance"], member = r["member"];
         if (!instances.contains(name))
             throw Failure("Unknown instance '" + name + "'", span);
@@ -816,6 +848,8 @@ public:
             }
             return token;
         }
+        if (r.contains("parameter"))
+            return parameterRef(r, consumer, requestedTarget);
         if (r.contains("index"))
             return indexedRef(r, consumer, requestedTarget);
         const auto [instance, found] = resolveReference(r);
@@ -1022,6 +1056,40 @@ public:
                 ownedNames.insert(it.key());
         currentPath = previousPath;
     }
+    void bindInstanceArguments(const std::string& root) {
+        for (const auto& [site, entries] : module.instanceArguments) {
+            if (site != root && !site.starts_with(root + "/"))
+                continue;
+            auto& node = module.document.at(Json::json_pointer(site));
+            for (const auto& entry : entries) {
+                const auto span = getSpan(entry.at("source"));
+                const std::string variable = entry.at("variable");
+                if (entry.contains("forward")) {
+                    const std::string forwarded = entry.at("forward");
+                    // Descendants inherit the variable; a self-assignment would only shadow it.
+                    if (forwarded != variable)
+                        node[variable] = forwarded;
+                    continue;
+                }
+                const std::string name = entry.at("instance");
+                if (groupedInstances.contains(name))
+                    throw Failure("Pack group instance '" + name + "' cannot be an Instance argument", span);
+                if (!instances.contains(name))
+                    throw Failure("Unknown instance '" + name + "'", span);
+                const auto& instance = instances.at(name);
+                c.result.references.push_back({span, instance.source});
+                const auto expected = getSpan(entry.at("structure_source"));
+                const auto& actual = instance.structure.source;
+                if (actual.file != expected.file || actual.begin != expected.begin || actual.end != expected.end)
+                    throw Failure("Instance argument requires Instance<" + entry.at("structure").get<std::string>() +
+                                      ">, received " + instance.structure.name + " instance '" + name + "'",
+                                  span);
+                if (instance.declaration.empty() || !site.starts_with(instance.declaration + "/controls/"))
+                    throw Failure("Instance '" + name + "' must be declared by an ancestor of this control", span);
+                node[variable] = name;
+            }
+        }
+    }
     void run() {
         c.result.layout = {
             {"schema_version", 3}, {"structures", Json::object()}, {"instances", Json::object()}};
@@ -1083,8 +1151,16 @@ public:
             instances = groupedInstances;
             next = groupNext;
             allocated = groupAllocated;
-            collect(it.value(), "/" + pointerKey(it.key()));
-            lower(it.value(), "/" + pointerKey(it.key()));
+            const auto root = "/" + pointerKey(it.key());
+            exportedInstances.clear();
+            for (const auto& [site, entries] : module.instanceArguments)
+                if (site == root || site.starts_with(root + "/"))
+                    for (const auto& entry : entries)
+                        if (entry.contains("instance"))
+                            exportedInstances.insert(entry.at("instance").get<std::string>());
+            collect(it.value(), root);
+            bindInstanceArguments(root);
+            lower(it.value(), root);
         }
         if (module.optimization.bindings) {
             if (c.options.onStage)
