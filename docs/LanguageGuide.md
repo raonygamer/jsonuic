@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **10**, compiler **0.1.0-alpha.48**. The compiler produces ordinary
+Language version **10**, compiler **0.1.0-alpha.49**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -741,6 +741,10 @@ on the array's own collection:
 }
 ```
 
+- A control that reads a row evaluates its generated bindings with
+  `always_when_visible`, in order. A row created after its packet arrived would otherwise
+  miss that change and stay blank, and change notifications can pair a new packet with an
+  old offset. The cost is only paid while the row is on screen.
 - The index is any runtime expression. The row reads the packet and the array offset from
   the owner and slices each field at `offset + index * stride`; reads with the same index
   share one row base.

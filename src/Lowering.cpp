@@ -739,6 +739,7 @@ public:
             consumer["bindings"] = Json::array();
         if (!consumer.contains("property_bag"))
             consumer["property_bag"] = Json::object();
+        consumer["__jx_rows"] = true;
         auto& bag = consumer["property_bag"];
         if (!bag.contains("#__jxp")) {
             bag["#__jxp"] = "";
@@ -1607,7 +1608,13 @@ public:
                 node["bindings"] = Json::array();
             if (!node["bindings"].is_array())
                 throw Failure("bindings must be an array", {});
+            // A factory row is created after the packet it shows and must not miss it; its slices
+            // chain through properties that change together. Evaluating them every visible frame in
+            // order keeps a new row filled and never pairs a new packet with an old row offset.
+            const bool row = added.value("__jx_rows", false);
             for (auto& binding : added["bindings"]) {
+                if (row && binding.value("binding_type", "") == "view" && !binding.contains("binding_condition"))
+                    binding["binding_condition"] = "always_when_visible";
                 const bool verbatim = binding.value("__jx_verbatim", false);
                 binding.erase("__jx_verbatim");
                 node["bindings"].push_back(binding);
