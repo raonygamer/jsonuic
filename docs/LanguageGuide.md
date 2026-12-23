@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **10**, compiler **0.1.0-alpha.49**. The compiler produces ordinary
+Language version **10**, compiler **0.1.0-alpha.50**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -717,9 +717,9 @@ and strings (no `!transform` yet). The frame holds the row count and the offset 
 A digits. The rows sit back to back in the heap at a fixed stride: numbers as zero-padded
 digits, strings as pointers into the heap, as in frames.
 
-Rows are factory generated, so a short list takes no space. A row field takes a runtime
-index; in a factory row that is its `#collection_index`, from a `collection_details` binding
-on the array's own collection:
+Rows are grid items, so a short list takes no space. A row field takes a runtime index; in a
+grid item that is its `#collection_index`, from a `collection_details` binding on the array's
+own collection:
 
 ```jsonui
 !structure Row { Code: Radix<100>; Label: ResizableString<20>; }
@@ -733,23 +733,24 @@ on the array's own collection:
                     "binding_collection_name": !collectionof(!ref(F.Wrench.Rows)) } ]
 },
 !template<Instance<HudPacket> F> "rows": {
-    "type": "stack_panel",
+    "type": "grid",
+    "size": [ 160, "default" ],
     "collection_name": !collectionof(!ref(F.Wrench.Rows)),
-    "factory": { "name": "row_factory", "control_name": "hud.row",
-                 "factory_variables": [ "$jx_instance_F" ] },
-    "property_bag": { "#collection_length": !length(!ref(F.Wrench.Rows)) }
+    "grid_item_template": "hud.row",
+    "grid_rescaling_type": "horizontal",
+    "property_bag": { "#maximum_grid_items": !length(!ref(F.Wrench.Rows)) }
 }
 ```
 
-- A control that reads a row evaluates its generated bindings with
-  `always_when_visible`, in order. A row created after its packet arrived would otherwise
-  miss that change and stay blank, and change notifications can pair a new packet with an
-  old offset. The cost is only paid while the row is on screen.
+- Use a grid, not a `stack_panel` factory. The game binds the items a grid creates, but never
+  the children a factory creates (until an ancestor is hidden and shown again), so factory
+  rows stay blank. Grid cells are fixed: the template has a fixed size, and the grid is one
+  template wide for one column.
 - The index is any runtime expression. The row reads the packet and the array offset from
   the owner and slices each field at `offset + index * stride`; reads with the same index
   share one row base.
-- The row template takes the packet as an `Instance` parameter; list `$jx_instance_F` in
-  `factory_variables` so each row inherits it.
+- The row template takes the packet as an `Instance` parameter; grid items see the variables
+  of the grid's scope, so each row inherits `$jx_instance_F`.
 - `!length` of the array is the runtime count, `!max_length` is Max, and `!collectionof` is
   the collection name. `!length`, `!byte_length` and `!max_length` work on row strings.
 - layout.json gives the array's `count_at`, `offset_at`, `max_rows`, `stride` and
