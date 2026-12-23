@@ -793,9 +793,12 @@ public:
             view(consumer, n, target);
         else if (info == "byte_length")
             view(consumer, "(" + e + " - " + o + " - 3)", target);
-        else
-            rawBinding(consumer, "((('%.' + " + e + " + 's') * #__jxp) - (('%.' + " + o + " + 's') * #__jxp))",
+        else {
+            // A texture is a path, never shown as text: it starts after the `§r` lead.
+            const auto begin = target == "#texture" ? "(" + o + " + 3)" : o;
+            rawBinding(consumer, "((('%.' + " + e + " + 's') * #__jxp) - (('%.' + " + begin + " + 's') * #__jxp))",
                        target);
+        }
         return target;
     }
     std::string frameRef(const Structure& structure, const Json& r, Json& consumer, const std::string& requestedTarget,

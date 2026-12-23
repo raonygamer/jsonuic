@@ -609,6 +609,8 @@ and then the heap:
 - Frames never contain NUL. The `§r` lead keeps digit-only text a string,
   because a string `+`/`-` result that reads as a whole integer becomes a
   number.
+- A row string read into `#texture` is a path, never shown as text, so it is
+  sliced from after its `§r` lead.
 
 `!use HudFrame as frame` emits an instance control named `frame` holding:
 
