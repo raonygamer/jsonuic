@@ -104,6 +104,7 @@ struct TemplateSignature {
     std::string name, nameSpace;
     std::vector<Parameter> parameters;
     SourceSpan source;
+    Json requirements = Json::array();
 };
 struct Module {
     int languageVersion = 0;
@@ -125,6 +126,11 @@ struct Module {
     // Control pointer -> Instance arguments its key passes ({variable, instance|forward,
     // structure, structure_source, source}). Lowering checks ancestry and sets the variables.
     std::map<std::string, Json> instanceArguments;
+    // Definition name ("name", or "ns.name" when imported) -> [{condition, message, text, source}].
+    std::map<std::string, Json> requirements;
+    // Definition name -> structure declarations its Instance parameters prove an ancestor uses.
+    std::map<std::string, std::vector<SourceSpan>> instanceParameters;
+    Json assertions = Json::array(); // !compiler_assert, evaluated after allocation.
     Json document = Json::object();
     std::map<std::string, SourceSpan> declarations;
     std::set<std::string> directives; // Provenance distinguishes syntax nodes from ordinary JSON objects.
@@ -155,6 +161,7 @@ std::vector<Token> lex(const std::string& file, const std::string& text);
 void pack(Structure& structure);
 void packFree(Structure& structure);
 void lower(Context& context, Module& module);
+void checkRequirements(Module& module);
 struct PayloadTransportGroup {
     std::string ownerPath, groupPath, name;
 };

@@ -1,4 +1,5 @@
 #include "BindingOptimization.hpp"
+#include "Condition.hpp"
 #include "Expression.hpp"
 #include "Internal.hpp"
 #include "NativeExpression.hpp"
@@ -47,6 +48,8 @@ public:
     std::set<std::pair<std::string, uint64_t>> allocated;
     std::string definition, currentPath;
     std::set<std::string> exportedInstances; // Passed to Instance<S> template parameters.
+    std::map<std::string, std::vector<Instance>> allocatedInstances; // Every definition, for assertions.
+    std::set<std::string> ambiguousInstances;
     size_t bindingId = 0;
     Lowerer(Context& context, Module& m) : c(context), module(m) {}
     int64_t allocation(const Json& value) {
@@ -56,6 +59,9 @@ public:
         auto source = getSpan(value.at("source"));
         if (operation == "offset") {
             const std::string name = value.at("instance");
+            if (ambiguousInstances.contains(name))
+                throw Failure("Instance '" + name + "' is declared by several definitions; !offsetof is ambiguous",
+                              source);
             if (!instances.contains(name))
                 throw Failure("Instance '" + name + "' must be allocated before !offsetof is used", source);
             c.result.references.push_back({source, instances.at(name).source});
@@ -1056,6 +1062,31 @@ public:
                 ownedNames.insert(it.key());
         currentPath = previousPath;
     }
+    void assertions() {
+        if (module.assertions.empty())
+            return;
+        instances = groupedInstances;
+        for (const auto& [name, declared] : allocatedInstances) {
+            if (declared.size() == 1 && !instances.contains(name))
+                instances.emplace(name, declared.front());
+            else
+                ambiguousInstances.insert(name);
+        }
+        for (const auto& assertion : module.assertions) {
+            const auto source = getSpan(assertion.at("source"));
+            const auto result = Condition(assertion.at("condition"), source, [&](const Json& piece) -> Condition::Value {
+                if (piece.value("__jx", "") == "static")
+                    return allocation(piece.at("value"));
+                throw Failure("!compiler_assert takes compile-time integers, booleans, !sizeof and !offsetof", source);
+            }).evaluate();
+            if (!result || !*result) {
+                const auto message = assertion.value("message", "");
+                throw Failure("Compiler assertion failed: " +
+                                  (message.empty() ? assertion.value("text", "") : message),
+                              source);
+            }
+        }
+    }
     void bindInstanceArguments(const std::string& root) {
         for (const auto& [site, entries] : module.instanceArguments) {
             if (site != root && !site.starts_with(root + "/"))
@@ -1159,9 +1190,13 @@ public:
                         if (entry.contains("instance"))
                             exportedInstances.insert(entry.at("instance").get<std::string>());
             collect(it.value(), root);
+            for (const auto& [name, instance] : instances)
+                if (!groupedInstances.contains(name))
+                    allocatedInstances[name].push_back(instance);
             bindInstanceArguments(root);
             lower(it.value(), root);
         }
+        assertions();
         if (module.optimization.bindings) {
             if (c.options.onStage)
                 c.options.onStage("Analyze and simplify generated expressions");

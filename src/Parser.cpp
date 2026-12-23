@@ -53,10 +53,16 @@ private:
         size_t body = 0, end = 0;
         SourceSpan source;
         SourceSpan keySource;
+        std::vector<size_t> requirements; // !requires token positions above the template.
     };
     std::map<std::string, ControlTemplate> templates;
     std::map<std::string, TemplateSignature> importedTemplates;
     Json pendingInstanceArguments = Json::array();
+    bool requirementActive = false;
+    std::vector<size_t> pendingTemplateRequirements;
+    Json condition(const std::string& directive);
+    Json conditionAt(size_t at);
+    size_t skipDirective(size_t at) const;
     static std::string instanceVariable(const std::string& parameter) {
         return "$jx_instance_" + parameter;
     }
@@ -204,6 +210,9 @@ void Parser::languageHeader() {
             throw Failure("!language must appear exactly once, at the start of the file", token.span);
         if (token.text == "!compiler" || token.text == "!alias")
             requireVersion(2, token.text, token.span);
+        if (token.text == "!requires" || token.text == "!compiler_assert" || token.text == "!ancestor_uses" ||
+            (token.text == "Instance" && tokens[i + 1].text == "<"))
+            requireVersion(9, token.text == "Instance" ? "Instance template parameters" : token.text, token.span);
         if (token.text == "#definition" || token.text == "!using" || token.text == "using" ||
             token.text == "!transform")
             requireVersion(6, token.text, token.span);
@@ -1158,6 +1167,11 @@ void Parser::controlTemplate() {
         } while (accept(","));
         expect(">");
     }
+    while (peek().text == "!requires") {
+        requireVersion(9, "!requires", peek().span);
+        pendingTemplateRequirements.push_back(position);
+        position = skipDirective(position);
+    }
     auto key = take();
     if (!key.text.starts_with('"'))
         throw Failure("Expected control declaration after !template", key.span);
@@ -1218,17 +1232,27 @@ void Parser::controlTemplate() {
         }
     }
     templateEnds[start] = position;
+    declaration.requirements = std::move(pendingTemplateRequirements);
+    pendingTemplateRequirements.clear();
     templates.emplace(name, std::move(declaration));
 }
 void Parser::discoverTemplates() {
     const auto saved = position;
     int nesting = 0;
+    pendingTemplateRequirements.clear();
     for (; position < tokens.size() && !peek().text.empty(); ++position) {
+        if (nesting == 1 && peek().text == "!requires") {
+            pendingTemplateRequirements.push_back(position);
+            position = skipDirective(position) - 1;
+            continue;
+        }
         if (nesting == 1 && peek().text == "!template") {
             controlTemplate();
             --position;
             continue;
         }
+        if (nesting == 1 && peek().text.starts_with('"'))
+            pendingTemplateRequirements.clear();
         if (nesting == 1 && peek().text == "\"namespace\"" && position + 2 < tokens.size() &&
             tokens[position + 1].text == ":" && tokens[position + 2].text.starts_with('"'))
             currentNamespace = Json::parse(tokens[position + 2].text).get<std::string>();
@@ -1316,6 +1340,49 @@ std::string Parser::specializeKey(std::string key, const SourceSpan& source) {
            specialize(
                name, arguments,
                {source.file, referenceBegin + prefix.size(), referenceBegin + prefix.size() + name.size()});
+}
+size_t Parser::skipDirective(size_t at) const {
+    if (at + 1 >= tokens.size() || tokens[at + 1].text != "(")
+        throw Failure("Expected '(' after " + tokens[at].text, tokens[at].span);
+    int nesting = 0;
+    for (auto i = at + 1; i < tokens.size() && !tokens[i].text.empty(); ++i) {
+        if (tokens[i].text == "(")
+            ++nesting;
+        else if (tokens[i].text == ")" && --nesting == 0)
+            return i + 1;
+    }
+    throw Failure("Unterminated " + tokens[at].text, tokens[at].span);
+}
+Json Parser::condition(const std::string& directive) {
+    auto begin = expect(directive);
+    requireVersion(9, directive, begin.span);
+    expect("(");
+    const auto first = peek().span.begin;
+    requirementActive = directive == "!requires";
+    Json pieces;
+    try {
+        pieces = expression();
+    } catch (...) {
+        requirementActive = false;
+        throw;
+    }
+    requirementActive = false;
+    const auto last = tokens[position - 1].span.end;
+    std::string message;
+    if (accept(","))
+        message = string();
+    begin.span.end = expect(")").span.end;
+    return {{"condition", pieces},
+            {"message", message},
+            {"text", first <= last && last <= sourceText.size() ? sourceText.substr(first, last - first) : ""},
+            {"source", spanJson(begin.span)}};
+}
+Json Parser::conditionAt(size_t at) {
+    const auto saved = position;
+    position = at;
+    auto result = condition(tokens[at].text);
+    position = saved;
+    return result;
 }
 std::string Parser::importedInstantiation(const std::string& key, size_t at, const std::string& qualified,
                                           const TemplateSignature& signature, const std::string& argumentsText,
@@ -1433,6 +1500,12 @@ std::string Parser::specialize(const std::string& name, const std::vector<Templa
     // Instance-only templates are public definitions: never inline or factor them away.
     if (!instanceOnly(declaration.parameters))
         module.templateSpecializations[outputKey] = name;
+    for (size_t i = 0; i < declaration.parameters.size(); ++i)
+        if (declaration.parameters[i].kind == "Instance")
+            module.instanceParameters[generatedName].push_back(
+                module.structures.at(declaration.parameters[i].structure).source);
+    for (const auto at : declaration.requirements)
+        module.requirements[generatedName].push_back(conditionAt(at));
     if (!pendingInstanceArguments.empty())
         module.instanceArguments["/" + pointerKey(outputKey)] = std::move(pendingInstanceArguments);
     pendingInstanceArguments = Json::array();
@@ -1712,6 +1785,23 @@ Json Parser::expression(int minimum, size_t depth) {
                 parts.push_back(part);
             parts.push_back(")");
         }
+    } else if (peek().text == "!ancestor_uses") {
+        auto begin = take();
+        if (!requirementActive)
+            throw Failure("!ancestor_uses is only valid in !requires", begin.span);
+        expect("<");
+        auto type = typeIdentifier();
+        auto resolved = type.text;
+        if (templateArguments.contains(resolved) && templateArguments.at(resolved).kind == "Type")
+            resolved = templateArguments.at(resolved).value.get<std::string>();
+        if (!module.structures.contains(resolved))
+            throw Failure("!ancestor_uses requires a structure type", type.span);
+        c.result.references.push_back({type.span, module.structures.at(resolved).source});
+        begin.span.end = expect(">").span.end;
+        parts.push_back({{"__jx", "ancestor_uses"},
+                         {"structure", resolved},
+                         {"structure_source", spanJson(module.structures.at(resolved).source)},
+                         {"source", spanJson(begin.span)}});
     } else if (peek().text == "!indexof" || peek().text == "!collectionof")
         parts.push_back(slotMetadata());
     else if (peek().text == "!ref")
@@ -1949,6 +2039,26 @@ Json Parser::valueUncached(const std::string& path, size_t depth) {
     if (accept("{")) {
         result = Json::object();
         while (!accept("}")) {
+            if (peek().text == "!compiler_assert") {
+                if (!path.empty())
+                    fail("!compiler_assert belongs at the document root or among declarations");
+                module.assertions.push_back(condition("!compiler_assert"));
+                if (accept("}"))
+                    break;
+                expect(",");
+                continue;
+            }
+            std::vector<size_t> requirements;
+            while (peek().text == "!requires") {
+                // Nested controls are instantiated where they stand; only root definitions are reusable.
+                if (!path.empty())
+                    fail("!requires belongs above a root control definition");
+                requireVersion(9, "!requires", peek().span);
+                requirements.push_back(position);
+                position = skipDirective(position);
+            }
+            if (!requirements.empty() && !peek().text.starts_with('"') && peek().text != "!template")
+                throw Failure("!requires must precede a control definition", tokens[requirements.back()].span);
             if (peek().text == "!template") {
                 if (!path.empty())
                     fail("Control templates must be declared at the document root");
@@ -1972,6 +2082,12 @@ Json Parser::valueUncached(const std::string& path, size_t depth) {
                 if (!result[key].is_object())
                     throw Failure("Instance arguments require a control body object", keySource);
                 module.instanceArguments[path + "/" + pointerKey(key)] = std::move(instanceArguments);
+            }
+            if (!requirements.empty()) {
+                if (key == "namespace" || !result[key].is_object())
+                    throw Failure("!requires must precede a control definition", tokens[requirements.front()].span);
+                for (const auto at : requirements)
+                    module.requirements[key.substr(0, key.find('@'))].push_back(conditionAt(at));
             }
             if (path.empty() && key == "namespace" && result[key].is_string())
                 currentNamespace = result[key].get<std::string>();
@@ -2142,7 +2258,10 @@ Module Parser::parse() {
     while (peek().text.starts_with("!")) {
         if (peek().text == "!compiler")
             compilerOptions();
-        else if (peek().text == "!emitlayout")
+        else if (peek().text == "!compiler_assert") {
+            module.assertions.push_back(condition("!compiler_assert"));
+            accept(";");
+        } else if (peek().text == "!emitlayout")
             emitLayout();
         else if (accept("!using"))
             usingAlias(false);
@@ -2180,6 +2299,8 @@ Module Parser::parse() {
                         throw Failure("Duplicate import", name.span);
                     importedTemplates[name.text] = entry->second;
                     importedTemplates[qualified] = entry->second;
+                    if (!entry->second.requirements.empty())
+                        module.requirements[qualified] = entry->second.requirements;
                     c.result.references.push_back({name.span, entry->second.source});
                     continue;
                 }
@@ -2247,7 +2368,9 @@ Module Parser::parse() {
         std::vector<TemplateArgument> generic;
         generic.resize(declaration.parameters.size(), {"Instance", Json::object()});
         specialize(name, generic, declaration.source);
-        TemplateSignature signature{name, currentNamespace, {}, declaration.source};
+        TemplateSignature signature{name, currentNamespace, {}, declaration.source,
+                                    module.requirements.contains(name) ? module.requirements.at(name)
+                                                                       : Json::array()};
         for (const auto& parameter : declaration.parameters)
             signature.parameters.push_back(
                 {parameter.text, parameter.structure, module.structures.at(parameter.structure).source});
@@ -2259,12 +2382,18 @@ Module Parser::parse() {
             throw Failure("Generated template name collides with a control: " + it.key(), {});
         module.document[it.key()] = it.value();
     }
-    while (peek().text == "!emitlayout")
-        emitLayout();
+    while (peek().text == "!emitlayout" || peek().text == "!compiler_assert")
+        if (peek().text == "!emitlayout")
+            emitLayout();
+        else {
+            module.assertions.push_back(condition("!compiler_assert"));
+            accept(";");
+        }
     if (!peek().text.empty())
         fail("Unexpected content after document");
     if (!module.document.is_object())
         fail("UI document must be an object");
+    checkRequirements(module);
     for (const auto& [name, source] : arrayReferences)
         if (arrayDeclarations.contains(name) && arrayDeclarations.at(name).size() == 1)
             c.result.references.push_back({source, arrayDeclarations.at(name).front()});

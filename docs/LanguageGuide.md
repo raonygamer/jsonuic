@@ -34,7 +34,7 @@ Each feature requires its introduction version or newer:
 | 6 | Enums, Boolean, fixed structure arrays, inline transforms, token macros and aliases |
 | 7 | Lexical structure self references in transforms, including nested/indexed leaves |
 | 8 | String, Control, Boolean, Radix, enum and Type template parameters; sizeof of storage types |
-| 9 | `Instance<S>` template parameters and template imports |
+| 9 | `Instance<S>` template parameters, template imports, `!requires`, `!ancestor_uses<S>` and `!compiler_assert` |
 
 Builtin types use PascalCase: `Radix`, `Boolean`, `Array`, `ItemSlot` `Integer`, `String`, `Control`, `Type` and `Instance`.
 `Radix<B>` has a zero origin and B possible values. The old lowercase/two-bound
@@ -399,6 +399,49 @@ The compiler checks that the instance exists, that a `!use` in an ancestor's
 cannot be passed. `!ref(F.item)` on an `ItemSlot`, `.present`, `F[i]` and
 `!indexof`/`!collectionof` depend on one allocation and are errors. A
 `Control` argument cannot carry Instance arguments.
+
+### Requirements and compiler assertions (language 9)
+
+`!requires(condition[, "message"])` states what a root control definition
+needs from every place that instantiates it. It sits directly above the
+definition's key, above `!template`, or between `!template<...>` and the key.
+Several may be stacked. Nested controls take none: they are instantiated where
+they stand, so a parent already decides whether they exist.
+
+```jsonui
+{
+    "namespace": "wrench_hud",
+    !requires(!ancestor_uses<HudFrame>, "wrench_hud.panel belongs under the HUD frame root")
+    !template<Instance<HudFrame> F> !requires(true)
+    "panel": { "type": "label", "text": !ref(F.Rate) }
+}
+```
+
+Conditions are compile-time: integers, `true`/`false`, template parameters,
+constants, `+ - * /`, `= < >`, `and`, `or`, `not`, parentheses and the
+predicate `!ancestor_uses<S>`. That predicate holds at a site when a control
+above it declares `!use S` (directly or in a pack group) in its `controls`, or
+when the enclosing template has an `Instance<S>` parameter. The site itself,
+its children and its siblings do not count.
+
+The compiler checks every `"name@ns.definition"` site it compiles, including
+sites of imported templates. A requirement the enclosing definition cannot
+settle passes up to that definition, and is checked again at its own sites,
+when the definition is a template, is derived from the required definition
+(`"derived@ns.base"` at the root), or declares the needed predicates in its
+own `and`-only `!requires`. Anywhere else an unproven `!ancestor_uses` is
+false and the build fails at the site. Imported templates carry the
+requirements they pass up. Requirements emit nothing.
+
+`!compiler_assert(condition[, "message"])` fails the build when its condition
+is false. It may appear among declarations, as an entry of the document root
+object or after the document. It is evaluated after allocation, so it accepts
+`!sizeof<T>` and `!offsetof<instance>`; `!offsetof` needs an instance name
+that only one definition declares.
+
+```jsonui
+!compiler_assert(!sizeof<HudFrame> < 8, "HudFrame grew past its budget");
+```
 
 ```jsonui
 !const COUNT = 3;
