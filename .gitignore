@@ -2,3 +2,4 @@
 /examples/addon/shared/instanceddata.json
 
 /archive/target/
+__pycache__/
