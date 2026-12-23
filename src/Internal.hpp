@@ -62,6 +62,8 @@ struct Field {
     uint64_t offset = 0, width = 0;
     int64_t heap = -1;
     std::string section;
+    // ResizableArray (kind "array"): the row's fields with row-relative names; max is the row limit.
+    std::vector<Field> rows;
 };
 struct Structure {
     std::string name, collection = "container_items";
@@ -82,6 +84,9 @@ inline constexpr uint64_t FrameCeiling = 32768;
 inline constexpr int FrameVersion = 1;
 inline bool textField(const Field& field) {
     return field.kind == "string" || field.kind == "heap";
+}
+inline bool arrayField(const Field& field) {
+    return field.kind == "array";
 }
 uint64_t decimalDigits(uint64_t value);
 void frameLayout(Structure& structure);

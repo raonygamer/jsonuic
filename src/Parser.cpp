@@ -727,6 +727,36 @@ std::vector<Field> Parser::fieldType(const std::string& name, const SourceSpan& 
             {owner.name + "." + name, "field", "Array; " + std::to_string(count) + " elements", source});
         return result;
     }
+    if (type.text == "ResizableArray") {
+        requireVersion(10, "ResizableArray", type.span);
+        c.result.symbols.push_back({"ResizableArray", "builtin type", "Packet rows sized at runtime", type.span});
+        expect("<");
+        const auto row = typeIdentifier();
+        if (!module.structures.contains(row.text))
+            throw Failure("ResizableArray rows must be a structure", row.span);
+        const auto& nested = module.structures.at(row.text);
+        if (nested.transport == "Binding")
+            throw Failure("A Binding transport structure is a whole packet; it cannot be a row", row.span);
+        c.result.references.push_back({row.span, nested.source});
+        expect(",");
+        const auto count = typeInteger();
+        expect(">");
+        if (count < 1 || count > 10000)
+            throw Failure("ResizableArray needs a row limit in 1..10000", type.span);
+        for (const auto& leaf : nested.fields) {
+            if (leaf.kind != "radix" && !textField(leaf))
+                throw Failure("ResizableArray rows hold numbers and strings; '" + leaf.name + "' is " + leaf.kind,
+                              row.span);
+            if (leaf.transform.is_array())
+                throw Failure("ResizableArray row fields take no !transform yet; '" + leaf.name + "' has one",
+                              row.span);
+        }
+        field.kind = "array";
+        field.max = count;
+        field.radix = 1;
+        field.rows = nested.fields;
+        return {field};
+    }
     if (type.text == "Radix") {
         expect("<");
         const auto base = typeInteger();
@@ -807,7 +837,8 @@ void Parser::structure(bool exported) {
     s.exported = exported;
     if (module.builtinAliases.contains(name.text) || name.text == "Radix" || name.text == "Boolean" ||
         name.text == "Array" || name.text == "Integer" || name.text == "Control" || name.text == "Type" || name.text == "String" || name.text == "ItemSlot" ||
-        name.text == "Instance" || name.text == "ConstantString" || name.text == "ResizableString")
+        name.text == "Instance" || name.text == "ConstantString" || name.text == "ResizableString" ||
+        name.text == "ResizableArray")
         throw Failure("Reserved type name", name.span);
     expect("{");
     std::map<std::string, size_t> fieldSymbols;
@@ -949,7 +980,7 @@ void Parser::structure(bool exported) {
     }
     accept(";");
     validateTransforms(s);
-    const bool text = std::any_of(s.fields.begin(), s.fields.end(), [](const Field& f) { return textField(f); });
+    const bool text = std::any_of(s.fields.begin(), s.fields.end(), [](const Field& f) { return textField(f) || arrayField(f); });
     if (s.transport == "Binding") {
         if (s.aggressive)
             throw Failure("Packing modifiers do not apply to a Binding transport", s.source);
@@ -1784,6 +1815,14 @@ Json Parser::reference() {
         if (accept("[")) {
             requireVersion(6, "Structure array references", tokens[position - 1].span);
             const auto source = peek().span;
+            if (peek().text == "*") {
+                // The current factory row of a ResizableArray.
+                requireVersion(10, "ResizableArray rows", source);
+                take();
+                member.text += "[*]";
+                member.span.end = expect("]").span.end;
+                continue;
+            }
             auto parts = expression();
             const auto index = IntegerExpression(parts, source).lower(true, true);
             if (!index.is_number_integer() || index.get<int64_t>() < 0)

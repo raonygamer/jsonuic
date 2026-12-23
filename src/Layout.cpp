@@ -15,8 +15,9 @@ void pack(Structure& s) {
             throw Failure("The 32-bit slot bus requires collection scope", f.source);
     }
     for (const auto& f : s.fields)
-        if (textField(f))
-            throw Failure("Text fields need !transport(Binding, ...); the item-slot bus carries numbers",
+        if (textField(f) || arrayField(f))
+            throw Failure(std::string(arrayField(f) ? "ResizableArray" : "Text") +
+                              " fields need !transport(Binding, ...); the item-slot bus carries numbers",
                           f.source);
     for (const auto& f : s.fields)
         if (f.kind == "radix" && f.radix > capacity)
@@ -175,14 +176,38 @@ void packetLayout(Structure& s, int languageVersion) {
     // Every address (string offsets, ends, character counts and the heap size) has A digits.
     // A must count the largest possible address, which itself depends on A: widen until it fits.
     bool bounded = true;
-    uint64_t capacity = 0;
-    for (const auto& f : s.fields)
-        if (textField(f)) {
-            if (f.max < 0)
-                bounded = false;
-            else
-                capacity += 3 + uint64_t(f.max);
-        }
+    uint64_t textCapacity = 0;
+    const auto addText = [&](const Field& f, uint64_t times) {
+        if (f.max < 0)
+            bounded = false;
+        else
+            textCapacity += times * (3 + uint64_t(f.max));
+    };
+    for (const auto& f : s.fields) {
+        if (textField(f))
+            addText(f, 1);
+        if (arrayField(f))
+            for (const auto& row : f.rows)
+                if (textField(row))
+                    addText(row, uint64_t(f.max));
+    }
+    // A row is its fields' digits at fixed row-relative offsets; rows sit back to back in the heap.
+    const auto fieldWidth = [](const Field& f, uint64_t a) -> uint64_t {
+        return f.kind == "radix" ? decimalDigits(f.radix - 1) : f.kind == "string" ? 2 * a : 3 * a;
+    };
+    const auto stride = [&](const Field& f, uint64_t a) {
+        uint64_t total = 0;
+        for (const auto& row : f.rows)
+            total += fieldWidth(row, a);
+        return total;
+    };
+    const auto capacityAt = [&](uint64_t a) {
+        auto total = textCapacity;
+        for (const auto& f : s.fields)
+            if (arrayField(f))
+                total += uint64_t(f.max) * stride(f, a);
+        return total;
+    };
     uint64_t width = 1;
     const auto fixedSize = [&](uint64_t a) {
         uint64_t offset = PacketHeaderSize + a + 1 + 1; // Heap size, ':', then the '[' of the frames.
@@ -195,14 +220,14 @@ void packetLayout(Structure& s, int languageVersion) {
                 current = name;
                 open = true;
             }
-            offset += f.kind == "radix" ? decimalDigits(f.radix - 1) : f.kind == "string" ? 2 * a : 3 * a;
+            offset += arrayField(f) ? 2 * a : fieldWidth(f, a);
         }
         return offset + (open ? 1 : 0) + 1 + 1 + 1; // Last ']', the frames' ']', ':', and the heap '['.
     };
     for (;; ++width) {
         if (width > 9)
             throw Failure("Packet addresses need more than nine digits", s.source);
-        const auto largest = bounded ? fixedSize(width) + capacity + 1 : FrameCeiling;
+        const auto largest = bounded ? fixedSize(width) + capacityAt(width) + 1 : FrameCeiling;
         if (decimalDigits(largest) <= width)
             break;
     }
@@ -236,7 +261,7 @@ void packetLayout(Structure& s, int languageVersion) {
         }
         f.section = name;
         f.offset = offset;
-        f.width = f.kind == "radix" ? decimalDigits(f.radix - 1) : f.kind == "string" ? 2 * width : 3 * width;
+        f.width = arrayField(f) ? 2 * width : fieldWidth(f, width);
         f.slot = 0;
         f.multiplier = 1;
         Json field = {{"kind", f.kind},
@@ -244,12 +269,44 @@ void packetLayout(Structure& s, int languageVersion) {
                       {"offset", f.offset},
                       {"relative_offset", f.offset - start},
                       {"width", f.width}};
-        if (f.kind == "radix") {
+        const auto numberInfo = [](const Field& f, Json& field) {
             field.update({{"min", f.min}, {"max", f.max}, {"radix", f.radix}});
             if (f.enumInfo.is_object())
                 field["enum"] = f.enumInfo;
             if (f.transform.is_array())
                 field["transform"] = f.transform;
+        };
+        if (f.kind == "radix") {
+            numberInfo(f, field);
+        } else if (arrayField(f)) {
+            // [count][offset]: the rows start at offset, each `stride` digits, in row order.
+            Json rows = Json::object();
+            uint64_t at = 0;
+            for (auto& row : f.rows) {
+                row.offset = at;
+                row.width = fieldWidth(row, width);
+                Json entry = {{"kind", row.kind}, {"relative_offset", at}, {"width", row.width}};
+                if (row.kind == "radix")
+                    numberInfo(row, entry);
+                else {
+                    entry["offset_at"] = at;
+                    if (row.kind == "string") {
+                        entry["bytes"] = row.max;
+                        entry["characters_at"] = at + width;
+                    } else {
+                        entry["max_bytes"] = row.max < 0 ? Json(nullptr) : Json(row.max);
+                        entry["end_at"] = at + width;
+                        entry["characters_at"] = at + 2 * width;
+                    }
+                }
+                rows[row.name] = std::move(entry);
+                at += row.width;
+            }
+            field.update({{"count_at", f.offset},
+                          {"offset_at", f.offset + width},
+                          {"max_rows", f.max},
+                          {"stride", at},
+                          {"row_fields", std::move(rows)}});
         } else {
             // ConstantString: [offset][characters]; ResizableString: [offset][end][characters].
             f.heap = int64_t(strings.size());
@@ -281,7 +338,7 @@ void packetLayout(Structure& s, int languageVersion) {
                    {"heap_size_offset", heapSizeOffset},
                    {"fixed_size", offset},
                    {"heap_start", offset},
-                   {"heap_capacity", bounded ? Json(capacity) : Json(nullptr)},
+                   {"heap_capacity", bounded ? Json(capacityAt(width)) : Json(nullptr)},
                    {"text_lead", "\xC2\xA7r"}, // UTF-8 "§r", independent of the execution charset.
                    {"forbidden_text", "JSONUIC/"},
                    {"frames", frames},
@@ -343,6 +400,17 @@ std::vector<std::string> validatePacket(const Structure& s) {
                 bounded = false;
             else
                 worst += 3 + uint64_t(f.max);
+        }
+        if (arrayField(f)) {
+            const auto& info = packet.at("fields").at(f.name);
+            worst += uint64_t(f.max) * info.at("stride").get<uint64_t>();
+            for (const auto& row : f.rows)
+                if (textField(row)) {
+                    if (row.max < 0)
+                        bounded = false;
+                    else
+                        worst += uint64_t(f.max) * (3 + uint64_t(row.max));
+                }
         }
     }
     if (bounded && worst > ceiling)

@@ -518,6 +518,17 @@ public:
             throw Failure("Missing packet frame", field.source);
         };
         for (const auto& field : i.structure.fields) {
+            if (!arrayField(field))
+                continue;
+            // Row count and the offset of row 0; rows slice the packet themselves.
+            const auto frame = sectionProperty(field.section);
+            const auto at = field.offset - frameStart(field);
+            control["property_bag"][packetString("n", field)] = 0;
+            control["property_bag"][packetString("a", field)] = 0;
+            decode(slice(frame, at, at + width), packetString("n", field));
+            decode(slice(frame, at + width, at + 2 * width), packetString("a", field));
+        }
+        for (const auto& field : i.structure.fields) {
             if (!textField(field))
                 continue;
             // Pointer digits become numbers; the text is one slice of the packet at those addresses.
@@ -560,6 +571,16 @@ public:
             for (const auto& field : structure.fields)
                 if (textField(field))
                     properties.push_back({packetString("s", field), ""});
+            bool rows = false;
+            for (const auto& field : structure.fields)
+                if (arrayField(field)) {
+                    rows = true;
+                    properties.push_back({packetString("n", field), 0});
+                    properties.push_back({packetString("a", field), 0});
+                }
+            // Rows slice the whole packet at runtime offsets, so they read the packet itself.
+            if (rows)
+                properties.push_back({"#__jxp", ""});
             if (!node.contains("bindings"))
                 node["bindings"] = Json::array();
             for (const auto& [property, initial] : properties) {
@@ -599,8 +620,23 @@ public:
                 }
             throw Failure("Packet presence belongs to a frame: !ref(packet.Frame.present)", span);
         }
+        if (const auto star = member.find("[*]"); star != std::string::npos)
+            return rowRef(structure, r, member.substr(0, star), member.substr(star + 3), consumer, target, source);
         const auto found = std::find_if(structure.fields.begin(), structure.fields.end(),
                                         [&](const auto& f) { return f.name == member; });
+        if (found != structure.fields.end() && arrayField(*found)) {
+            c.result.references.push_back(
+                {r.contains("member_source") ? getSpan(r.at("member_source")) : span, found->source});
+            if (info == "max_length")
+                return std::to_string(found->max);
+            if (info == "length") {
+                view(consumer, packetString("n", *found), target, source);
+                return target;
+            }
+            throw Failure("'" + member + "' is a ResizableArray; read a row field as " + member +
+                              "[*].Field inside its factory, or take its !length",
+                          span);
+        }
         if (found == structure.fields.end()) {
             if (const auto length = arrayLength(structure, member); length >= 0) {
                 if (info == "length" || info == "max_length")
@@ -654,6 +690,96 @@ public:
             },
             consumer);
         view(consumer, expression, target);
+        return target;
+    }
+    static std::string rowCollection(const Structure& structure, const Field& field) {
+        return "jx_rows_" + structure.name + "_" + nativeMember(field.name);
+    }
+    // A factory row of a ResizableArray: its index comes from its collection, the packet and the
+    // array offset from the owner; each field is one slice of the packet at the row's offsets.
+    std::string rowRef(const Structure& structure, const Json& r, const std::string& arrayName, std::string rowMember,
+                       Json& consumer, const std::string& target, const std::string& source) {
+        const auto span = getSpan(r.at("source"));
+        const std::string info = r.value("info", "");
+        const auto array = std::find_if(structure.fields.begin(), structure.fields.end(),
+                                        [&](const auto& f) { return f.name == arrayName; });
+        if (array == structure.fields.end() || !arrayField(*array))
+            throw Failure("[*] selects the current row of a ResizableArray; '" + arrayName + "' is not one", span);
+        if (!rowMember.starts_with("."))
+            throw Failure("Name a row field: " + arrayName + "[*].Field", span);
+        rowMember.erase(0, 1);
+        const auto field = std::find_if(array->rows.begin(), array->rows.end(),
+                                        [&](const auto& f) { return f.name == rowMember; });
+        if (field == array->rows.end())
+            throw Failure("Unknown row field '" + rowMember + "'", span);
+        c.result.references.push_back(
+            {r.contains("member_source") ? getSpan(r.at("member_source")) : span, field->source});
+        const auto width = structure.frame.at("address_width").get<uint64_t>();
+        const auto stride = structure.frame.at("fields").at(array->name).at("stride").get<uint64_t>();
+        const auto base = packetString("b", *array);
+        // Both keys exist before the reference is taken: ordered_map insertions move its entries.
+        if (!consumer.contains("bindings"))
+            consumer["bindings"] = Json::array();
+        if (!consumer.contains("property_bag"))
+            consumer["property_bag"] = Json::object();
+        auto& bag = consumer["property_bag"];
+        if (!bag.contains(base)) {
+            bag["#collection_index"] = 0;
+            bag["#__jxp"] = "";
+            bag[packetString("a", *array)] = 0;
+            bag[base] = 0;
+            consumer["bindings"].push_back({{"binding_type", "collection_details"},
+                                            {"binding_collection_name", rowCollection(structure, *array)},
+                                            {"__jx_verbatim", true}});
+            rawBinding(consumer, "#__jxp", "#__jxp", source);
+            rawBinding(consumer, packetString("a", *array), packetString("a", *array), source);
+            rawBinding(consumer,
+                       "(" + packetString("a", *array) + " + (#collection_index * " + std::to_string(stride) + "))",
+                       base);
+        }
+        const auto at = [&](uint64_t offset) { return "(" + base + " + " + std::to_string(offset) + ")"; };
+        const auto rowSlice = [&](uint64_t begin, uint64_t end) {
+            return "((('%.' + " + at(end) + " + 's') * #__jxp) - (('%.' + " + at(begin) + " + 's') * #__jxp))";
+        };
+        if (field->kind == "radix") {
+            if (!info.empty())
+                throw Failure("!" + info + " takes a string or an array; '" + rowMember + "' is a number", span);
+            const auto raw = field->min == 0 ? target : "#__jxr_" + std::to_string(bindingId++);
+            rawBinding(consumer, rowSlice(field->offset, field->offset + field->width), raw);
+            if (field->min != 0) {
+                bag[raw] = 0;
+                view(consumer, "(" + raw + " + " + std::to_string(field->min) + ")", target);
+            }
+            return target;
+        }
+        if (info == "max_length") {
+            if (field->max < 0)
+                throw Failure("'" + rowMember + "' is an unbounded ResizableString; it has no !max_length", span);
+            return std::to_string(field->max);
+        }
+        // A row string's pointers are sliced once per consumer, however many reads share them.
+        const auto id = nativeMember(array->name + "." + field->name);
+        const auto o = "#__jxro_" + id, e = "#__jxre_" + id, n = "#__jxrc_" + id;
+        if (!bag.contains(o)) {
+            bag[o] = 0;
+            bag[e] = 0;
+            bag[n] = 0;
+            rawBinding(consumer, rowSlice(field->offset, field->offset + width), o);
+            if (field->kind == "string") {
+                rawBinding(consumer, "(" + o + " + " + std::to_string(3 + field->max) + ")", e);
+                rawBinding(consumer, rowSlice(field->offset + width, field->offset + 2 * width), n);
+            } else {
+                rawBinding(consumer, rowSlice(field->offset + width, field->offset + 2 * width), e);
+                rawBinding(consumer, rowSlice(field->offset + 2 * width, field->offset + 3 * width), n);
+            }
+        }
+        if (info == "length")
+            view(consumer, n, target);
+        else if (info == "byte_length")
+            view(consumer, "(" + e + " - " + o + " - 3)", target);
+        else
+            rawBinding(consumer, "((('%.' + " + e + " + 's') * #__jxp) - (('%.' + " + o + " + 's') * #__jxp))",
+                       target);
         return target;
     }
     std::string frameRef(const Structure& structure, const Json& r, Json& consumer, const std::string& requestedTarget,
@@ -976,6 +1102,22 @@ public:
     }
 
     Json slotMetadata(const Json& value) {
+        const auto& r = value.at("reference");
+        const Structure* packet = nullptr;
+        if (r.contains("parameter"))
+            packet = &module.structures.at(r.at("structure").get<std::string>());
+        else if (instances.contains(r.at("instance").get<std::string>()))
+            packet = &instances.at(r.at("instance").get<std::string>()).structure;
+        if (packet && packet->packet) {
+            const std::string member = r.at("member");
+            for (const auto& field : packet->fields)
+                if (field.name == member && arrayField(field)) {
+                    if (value.at("__jx") != "collectionof")
+                        throw Failure("A ResizableArray has a collection name, not a slot index",
+                                      getSpan(r.at("source")));
+                    return rowCollection(*packet, field);
+                }
+        }
         const auto [instance, field] = resolveReference(value.at("reference"));
         if (value.at("__jx") == "indexof")
             return instance->start + field->slot;

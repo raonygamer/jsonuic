@@ -707,6 +707,44 @@ The emitted layout.json holds the header, address width, frame and field offsets
 string's `offset_at`, `end_at` and `characters_at`, so a script encoder can be generated from
 it. Language 9 files keep their frames.
 
+#### ResizableArray
+
+`Rows: ResizableArray<Row, Max>;` holds 0 to Max rows of a structure whose fields are numbers
+and strings (no `!transform` yet). The frame holds the row count and the offset of row 0, each
+A digits. The rows sit back to back in the heap at a fixed stride: numbers as zero-padded
+digits, strings as pointers into the heap, as in frames.
+
+Rows are factory generated, so a short list takes no space. The factory's collection is the
+array's own; its length is the runtime count:
+
+```jsonui
+!structure Row { Code: Radix<100>; Label: ResizableString<20>; }
+!structure Wrench { Rows: ResizableArray<Row, 8>; }
+...
+!template<Instance<HudPacket> F> "row": {
+    "type": "label",
+    "text": !ref(F.Wrench.Rows[*].Label),
+    "property_bag": { "#code": !ref(F.Wrench.Rows[*].Code) }
+},
+!template<Instance<HudPacket> F> "rows": {
+    "type": "stack_panel",
+    "collection_name": !collectionof(!ref(F.Wrench.Rows)),
+    "factory": { "name": "row_factory", "control_name": "hud.row",
+                 "factory_variables": [ "$jx_instance_F" ] },
+    "property_bag": { "#collection_length": !length(!ref(F.Wrench.Rows)) }
+}
+```
+
+- `[*]` is the factory row the reference sits in. The row reads `#collection_index` from the
+  array's collection, the packet and the array offset from the owner, and slices each field
+  at `offset + index * stride`.
+- The row template takes the packet as an `Instance` parameter; list `$jx_instance_F` in
+  `factory_variables` so each row inherits it.
+- `!length` of the array is the runtime count, `!max_length` is Max, and `!collectionof` is
+  the collection name. `!length`, `!byte_length` and `!max_length` work on row strings.
+- layout.json gives the array's `count_at`, `offset_at`, `max_rows`, `stride` and
+  `row_fields`, each with its `relative_offset` and width.
+
 ## Layout artifacts, aliases and editor support
 
 `!emitlayout(data) to "data.layout.json";` requests an artifact for an instance
