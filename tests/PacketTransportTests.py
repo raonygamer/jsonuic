@@ -169,6 +169,7 @@ def main():
 
             screen = Screen(document)
             screen.properties["packet"]["#preserved_text"] = encoded.decode("utf-8")
+            screen.properties["packet"]["#hud_subtitle_text_string"] = encoded.decode("utf-8")
             screen.run(decoders)
             props = screen.properties
             context = f"trial {trial}: {values}"
@@ -205,7 +206,7 @@ def main():
         # Latch: packets survive vanilla text; other headers, widths and plain text never copy.
         latch = controls(document)["packet"]
         binding = latch["bindings"][0]["binding_name"]
-        visible_expression = latch["bindings"][2]["source_property_name"]
+        visible_expression = latch["bindings"][1]["source_property_name"]
         preserved, visible = "", False
         first, _ = encode(packet, {"Note": "one", "Wrench": None, "Oxygen": None, "Tag": None})
         second, _ = encode(packet, {"Note": "two", "Wrench": None, "Oxygen": None, "Tag": None})

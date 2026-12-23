@@ -476,34 +476,39 @@ public:
         const auto& packet = i.structure.frame;
         const std::string binding = packet.at("binding"), header = packet.at("header");
         const auto width = packet.at("address_width").get<uint64_t>();
-        // The instance control is the HUD latch: visible only while the channel holds a new packet
-        // with this header. Its visibility changes copy the packet and decode it, so the whole-packet
-        // work runs once per packet, never per UI frame. Consumers read the decoded properties.
+        const auto headerCheck = "(('%." + std::to_string(header.size()) + "s' * " + binding + ") = '" + header + "')";
+        // The instance control is the HUD's original latch, in its order: the live string, #visible
+        // while a new packet differs from #preserved_text, then the visibility_changed copy. Decoders
+        // run on the same transitions, so the whole-packet work happens once per packet. Like the
+        // original slots they read the live string when it holds a packet, else the preserved one.
         Json control = {{"type", "panel"},
                         {"size", {0, 0}},
-                        {"property_bag", {{"#preserved_text", ""}}},
+                        {"property_bag", {{"#preserved_text", ""}, {"#__jxok", false}, {"#__jxp", ""}}},
                         {"bindings",
                          {{{"binding_name", binding}, {"binding_condition", "always"}},
+                          {{"binding_type", "view"},
+                           {"source_property_name",
+                            "((not (" + binding + " = #preserved_text)) and " + headerCheck + ")"},
+                           {"target_property_name", "#visible"},
+                           {"binding_condition", "always"}},
                           {{"binding_name", binding},
                            {"binding_name_override", "#preserved_text"},
-                           {"binding_condition", "visibility_changed"}},
-                          {{"binding_type", "view"},
-                           {"source_property_name", "((not (" + binding + " = #preserved_text)) and (('%." +
-                                                        std::to_string(header.size()) + "s' * " + binding + ") = '" +
-                                                        header + "'))"},
-                           {"target_property_name", "#visible"},
-                           {"binding_condition", "always"}}}}};
+                           {"binding_condition", "visibility_changed"}}}}};
         const auto decode = [&](const std::string& expression, const std::string& target) {
             rawBinding(control, expression, target);
             control["bindings"].back()["binding_condition"] = "visibility_changed";
         };
+        decode(headerCheck, "#__jxok");
+        decode("((('%.' + (#__jxok * 99999) + 's') * " + binding + ") + (('%.' + ((not #__jxok) * 99999) + 's') * "
+               "#preserved_text))",
+               "#__jxp");
         const auto heapSize = packet.at("heap_size_offset").get<uint64_t>();
         control["property_bag"]["#__jxhs"] = 0;
-        decode(slice("#preserved_text", heapSize, heapSize + width), "#__jxhs");
+        decode(slice("#__jxp", heapSize, heapSize + width), "#__jxhs");
         for (const auto& frame : packet.at("frames")) {
             const auto property = sectionProperty(frame.at("name"));
             control["property_bag"][property] = "";
-            decode(slice("#preserved_text", frame.at("offset").get<uint64_t>(), frame.at("end").get<uint64_t>()),
+            decode(slice("#__jxp", frame.at("offset").get<uint64_t>(), frame.at("end").get<uint64_t>()),
                    property);
         }
         const auto frameStart = [&](const Field& field) {
@@ -532,7 +537,7 @@ public:
                 decode(slice(frame, at + width, at + 2 * width), e);
                 decode(slice(frame, at + 2 * width, at + 3 * width), n);
             }
-            decode("((('%.' + " + e + " + 's') * #preserved_text) - (('%.' + " + o + " + 's') * #preserved_text))",
+            decode("((('%.' + " + e + " + 's') * #__jxp) - (('%.' + " + o + " + 's') * #__jxp))",
                    text);
         }
         for (auto& binding : control["bindings"])

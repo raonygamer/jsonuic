@@ -241,13 +241,15 @@ int main() {
               "ConstantString keeps offset and characters; ResizableString adds its end");
         check(!packet.layout["structures"]["HudFrame"].contains("frame"), "Packets replace the language 9 frame");
         const auto& packetRoot = find(packet.document, "p");
-        check(packetRoot["bindings"][2]["source_property_name"].get<std::string>().find(
+        check(packetRoot["bindings"][1]["source_property_name"].get<std::string>().find(
                   "('%.19s' * #hud_subtitle_text_string) = '" + header + "'") != std::string::npos,
               "Latch compares the packet header");
         check(std::all_of(packetRoot["bindings"].begin() + 3, packetRoot["bindings"].end(),
                           [](const Json& b) { return b["binding_condition"] == "visibility_changed"; }) &&
-                  !packetRoot.contains("controls") && packetRoot.dump().find("#__jxp") == std::string::npos,
-              "The instance control is the latch; packet-wide decoding runs only when a packet arrives");
+                  !packetRoot.contains("controls") &&
+                  packetRoot["bindings"][2]["binding_name_override"] == "#preserved_text" &&
+                  packetRoot["bindings"][4]["target_property_name"] == "#__jxp",
+              "The instance control is the original latch; packet-wide decoding runs only when a packet arrives");
         const auto& packetConsumer = find(packet.document, "a");
         check(std::all_of(packetConsumer["bindings"].begin(), packetConsumer["bindings"].end(),
                           [](const Json& b) {
