@@ -16,6 +16,9 @@ bool validIdentifier(const std::string& value) {
            std::all_of(value.begin() + 1, value.end(),
                        [&](unsigned char ch) { return letter(ch) || (ch >= '0' && ch <= '9'); });
 }
+bool packetInfoToken(const std::string& text) {
+    return text == "!length" || text == "!byte_length" || text == "!max_length" || text == "!heap_size";
+}
 } // namespace
 class Parser {
 public:
@@ -134,6 +137,7 @@ private:
     Json value(const std::string& path, size_t depth = 0);
     Json valueUncached(const std::string& path, size_t depth);
     Json reference();
+    Json packetInfo();
     Json localReference();
     Json slotMetadata();
     Json rangedUse(const std::string& path, size_t firstIndex);
@@ -215,6 +219,8 @@ void Parser::languageHeader() {
             token.text == "ResizableString" ||
             (token.text == "Instance" && tokens[i + 1].text == "<"))
             requireVersion(9, token.text == "Instance" ? "Instance template parameters" : token.text, token.span);
+        if (packetInfoToken(token.text))
+            requireVersion(10, token.text, token.span);
         if (token.text == "#definition" || token.text == "!using" || token.text == "using" ||
             token.text == "!transform")
             requireVersion(6, token.text, token.span);
@@ -954,7 +960,10 @@ void Parser::structure(bool exported) {
                 throw Failure("Field collection, scope and condition modifiers do not apply to a Binding transport",
                               f.source);
         }
-        frameLayout(s);
+        if (module.languageVersion >= 10)
+            packetLayout(s, module.languageVersion);
+        else
+            frameLayout(s);
     } else if (text && s.explicitTransport)
         throw Failure("Text fields need !transport(Binding, ...); the item-slot bus carries numbers", s.source);
     else if (!text)
@@ -1809,6 +1818,37 @@ Json Parser::reference() {
     }
     return result;
 }
+Json Parser::packetInfo() {
+    auto begin = take();
+    requireVersion(10, begin.text, begin.span);
+    expect("(");
+    Json result;
+    if (begin.text == "!heap_size") {
+        const auto instance = instanceName();
+        result = {{"__jx", "ref"},
+                  {"instance", instance.text},
+                  {"member", ""},
+                  {"member_source", spanJson(instance.span)},
+                  {"present", false}};
+        const auto parameter = templateArguments.find(instance.text);
+        if (parameter != templateArguments.end() && parameter->second.kind == "Instance") {
+            c.result.references.push_back({instance.span, parameterSources.at(instance.text)});
+            result["parameter"] = parameter->second.value.at("variable");
+            result["structure"] = parameter->second.value.at("structure");
+        }
+    } else {
+        if (peek().text != "!ref")
+            throw Failure(begin.text + " takes a packet field: " + begin.text + "(!ref(packet.Frame.Field))",
+                          peek().span);
+        result = reference();
+        if (result.contains("local") || result.contains("index"))
+            throw Failure(begin.text + " takes a packet field with compile-time indices", begin.span);
+    }
+    begin.span.end = expect(")").span.end;
+    result["info"] = begin.text.substr(1);
+    result["source"] = spanJson(begin.span);
+    return result;
+}
 Json Parser::slotMetadata() {
     auto begin = take();
     expect("(");
@@ -1881,6 +1921,8 @@ Json Parser::expression(int minimum, size_t depth) {
         parts.push_back(slotMetadata());
     else if (peek().text == "!ref")
         parts.push_back(reference());
+    else if (packetInfoToken(peek().text))
+        parts.push_back(packetInfo());
     else if (indexDepth && (peek().text == "this" || peek().text == "ancestor" || peek().text == "sibling"))
         parts.push_back(localReference());
     else if (peek().text == "!sizeof" || peek().text == "!offsetof")
@@ -2106,7 +2148,8 @@ Json Parser::valueUncached(const std::string& path, size_t depth) {
         fail("Expansion exceeds 100000 values");
     const auto begin = peek().span;
     if (peek().text == "!ref" || peek().text == "!indexof" || peek().text == "!collectionof" ||
-        peek().text == "!expr" || peek().text == "!use" || peek().text == "!packgroup")
+        peek().text == "!expr" || peek().text == "!use" || peek().text == "!packgroup" ||
+        packetInfoToken(peek().text))
         module.directives.insert(path);
     Json result;
     if (peek().text == "{" && path.empty())
@@ -2221,6 +2264,8 @@ Json Parser::valueUncached(const std::string& path, size_t depth) {
         result = slotMetadata();
     else if (peek().text == "!ref")
         result = reference();
+    else if (packetInfoToken(peek().text))
+        result = packetInfo();
     else if (peek().text == "!sizeof" || peek().text == "!offsetof") {
         module.directives.insert(path);
         result = {{"__jx", "static"}, {"value", allocationExpression(3)}};

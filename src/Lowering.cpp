@@ -35,6 +35,7 @@ public:
     Context& c;
     Module& module;
     std::map<std::string, Instance> instances;
+    std::set<std::string> channels; // Language 10: one packet !use per channel.
     std::map<std::string, Instance> groupedInstances;
     std::map<std::string, std::string> groupOwners;
     std::map<std::string, std::string> groupOwnerPointers;
@@ -276,7 +277,15 @@ public:
             auto s = module.structures.at(type);
             if (s.transport == "Binding") {
                 if (node.contains("start"))
-                    throw Failure("A Binding transport frame has no slot allocation; remove at(...)", span);
+                    throw Failure(s.packet ? "A packet has no slot allocation; remove at(...)"
+                                           : "A Binding transport frame has no slot allocation; remove at(...)",
+                                  span);
+                if (s.packet) {
+                    // A channel carries one packet: a second decoder would latch and slice the same text again.
+                    if (!channels.insert(s.binding).second)
+                        throw Failure("Channel " + s.binding + " already has a !use; a channel carries one packet",
+                                      span);
+                }
                 Instance instance{s, name, 0, span, {}, {}, {}};
                 if (const auto at = path.rfind("/controls/"); at != std::string::npos)
                     instance.declaration = path.substr(0, at);
@@ -285,11 +294,12 @@ public:
                     addAlias(node["alias"], instancePath, span);
                 c.instanceSources[instancePath] = span;
                 c.result.layout["instances"][instancePath] = {
-                    {"structure", type}, {"transport", "Binding"}, {"frame", s.frame}};
-                c.result.symbols.push_back({name, "instance", type + "; frame in " + s.binding, span});
+                    {"structure", type}, {"transport", "Binding"}, {s.packet ? "packet" : "frame", s.frame}};
+                c.result.symbols.push_back(
+                    {name, "instance", type + (s.packet ? "; packet on " : "; frame in ") + s.binding, span});
                 c.result.references.push_back({span, s.source});
                 instances.emplace(name, instance);
-                node = Json{{name, frameControl(instance)}};
+                node = Json{{name, s.packet ? packetControl(instance) : frameControl(instance)}};
                 c.result.mappings.push_back({path + "/" + pointerKey(name), span, name, {}});
                 return;
             }
@@ -442,9 +452,168 @@ public:
             binding.erase("__jx_verbatim");
         return control;
     }
+    static std::string packetString(const std::string& kind, const Field& field) {
+        return "#__jx" + kind + "_" + nativeMember(field.name);
+    }
+    Json packetControl(const Instance& i) {
+        const auto& packet = i.structure.frame;
+        const std::string binding = packet.at("binding"), header = packet.at("header");
+        const auto width = packet.at("address_width").get<uint64_t>();
+        const auto latchName = "__jx_" + i.name + "_latch";
+        // The HUD's own latch: visible only while the channel holds a new packet with this header,
+        // and a visibility_changed copy keeps the last one when other text replaces it.
+        Json latch = {{"type", "panel"},
+                      {"size", {0, 0}},
+                      {"property_bag", {{"#preserved_text", ""}}},
+                      {"bindings",
+                       {{{"binding_name", binding}, {"binding_condition", "always"}},
+                        {{"binding_name", binding},
+                         {"binding_name_override", "#preserved_text"},
+                         {"binding_condition", "visibility_changed"}},
+                        {{"binding_type", "view"},
+                         {"source_property_name", "((not (" + binding + " = #preserved_text)) and (('%." +
+                                                      std::to_string(header.size()) + "s' * " + binding + ") = '" +
+                                                      header + "'))"},
+                         {"target_property_name", "#visible"},
+                         {"binding_condition", "always"}}}}};
+        Json control = {{"type", "panel"}, {"size", {0, 0}}, {"controls", {{{latchName, latch}}}},
+                        {"property_bag", {{"#__jxp", ""}}}};
+        // One copy of the packet on this control, so every slice below reads a local property.
+        rawBinding(control, "#preserved_text", "#__jxp", latchName);
+        const auto heapSize = packet.at("heap_size_offset").get<uint64_t>();
+        control["property_bag"]["#__jxhs"] = 0;
+        rawBinding(control, slice("#__jxp", heapSize, heapSize + width), "#__jxhs");
+        for (const auto& frame : packet.at("frames")) {
+            const auto property = sectionProperty(frame.at("name"));
+            control["property_bag"][property] = "";
+            rawBinding(control, slice("#__jxp", frame.at("offset").get<uint64_t>(), frame.at("end").get<uint64_t>()),
+                       property);
+        }
+        const auto frameStart = [&](const Field& field) {
+            for (const auto& frame : packet.at("frames"))
+                if (frame.at("name") == field.section)
+                    return frame.at("offset").get<uint64_t>();
+            throw Failure("Missing packet frame", field.source);
+        };
+        for (const auto& field : i.structure.fields) {
+            if (!textField(field))
+                continue;
+            // Pointer digits become numbers; the text is one slice of the packet at those addresses.
+            const auto frame = sectionProperty(field.section);
+            const auto at = field.offset - frameStart(field);
+            const auto o = packetString("o", field), e = packetString("e", field), n = packetString("c", field),
+                       text = packetString("s", field);
+            control["property_bag"][o] = 0;
+            control["property_bag"][e] = 0;
+            control["property_bag"][n] = 0;
+            control["property_bag"][text] = "";
+            rawBinding(control, slice(frame, at, at + width), o);
+            if (field.kind == "string") {
+                rawBinding(control, "(" + o + " + " + std::to_string(3 + field.max) + ")", e);
+                rawBinding(control, slice(frame, at + width, at + 2 * width), n);
+            } else {
+                rawBinding(control, slice(frame, at + width, at + 2 * width), e);
+                rawBinding(control, slice(frame, at + 2 * width, at + 3 * width), n);
+            }
+            rawBinding(control,
+                       "((('%.' + " + e + " + 's') * #__jxp) - (('%.' + " + o + " + 's') * #__jxp))", text);
+        }
+        for (auto& binding : control["bindings"])
+            binding.erase("__jx_verbatim");
+        return control;
+    }
+    static int64_t arrayLength(const Structure& structure, const std::string& member) {
+        std::set<int64_t> indices;
+        const auto prefix = member + "[";
+        for (const auto& field : structure.fields)
+            if (field.name.starts_with(prefix))
+                indices.insert(std::stoll(field.name.substr(prefix.size())));
+        return indices.empty() ? -1 : int64_t(indices.size());
+    }
+    std::string packetRef(const Structure& structure, const Json& r, Json& consumer, const std::string& requestedTarget,
+                          const std::string& source) {
+        const auto span = getSpan(r.at("source"));
+        const std::string member = r.at("member"), info = r.value("info", "");
+        auto target = requestedTarget.empty() ? "#jx_ref_" + std::to_string(bindingId++) : requestedTarget;
+        const auto& packet = structure.frame;
+        if (info == "heap_size") {
+            view(consumer, "#__jxhs", target, source);
+            return target;
+        }
+        if (r.value("present", false)) {
+            if (!info.empty())
+                throw Failure("!" + info + " takes a field, not .present", span);
+            for (const auto& frame : packet.at("frames"))
+                if (frame.at("name") == member) {
+                    const auto relative = frame.at("presence_offset").get<uint64_t>() - frame.at("offset").get<uint64_t>();
+                    return sliceInto(consumer, slice(sectionProperty(member), relative, relative + 1), target, source);
+                }
+            throw Failure("Packet presence belongs to a frame: !ref(packet.Frame.present)", span);
+        }
+        const auto found = std::find_if(structure.fields.begin(), structure.fields.end(),
+                                        [&](const auto& f) { return f.name == member; });
+        if (found == structure.fields.end()) {
+            if (const auto length = arrayLength(structure, member); length >= 0) {
+                if (info == "length" || info == "max_length")
+                    return std::to_string(length);
+                throw Failure("'" + member + "' is an array; index it or take its !length", span);
+            }
+            throw Failure("Unknown member '" + member + "'", span);
+        }
+        c.result.references.push_back(
+            {r.contains("member_source") ? getSpan(r.at("member_source")) : span, found->source});
+        if (!info.empty()) {
+            if (!textField(*found))
+                throw Failure("!" + info + " takes a string or an array; '" + member + "' is a number", span);
+            if (info == "max_length") {
+                if (found->max < 0)
+                    throw Failure("'" + member + "' is an unbounded ResizableString; it has no !max_length", span);
+                return std::to_string(found->max);
+            }
+            if (info == "length")
+                view(consumer, packetString("c", *found), target, source);
+            else
+                view(consumer, "(" + packetString("e", *found) + " - " + packetString("o", *found) + " - 3)", target,
+                     source);
+            return target;
+        }
+        if (textField(*found)) {
+            view(consumer, packetString("s", *found), target, source);
+            return target;
+        }
+        const auto frameStart = [&](const Field& field) {
+            for (const auto& frame : packet.at("frames"))
+                if (frame.at("name") == field.section)
+                    return frame.at("offset").get<uint64_t>();
+            throw Failure("Missing packet frame", field.source);
+        };
+        const auto direct = [&](const Field& field) {
+            const auto begin = field.offset - frameStart(field);
+            return slice(sectionProperty(field.section), begin, begin + field.width);
+        };
+        if (!found->transform.is_array() && found->min == 0)
+            return sliceInto(consumer, direct(*found), target, source);
+        // Decode raw digits first; offsets and transforms apply in a second binding.
+        const Instance generic{structure, "", 0, span, {}, {}, {}};
+        const auto expression = fieldTransform(
+            generic, *found,
+            [&](const Field& field) {
+                const auto raw = "#__jxr_" + std::to_string(bindingId++);
+                rawBinding(consumer, direct(field), raw, source);
+                consumer["property_bag"][raw] = 0;
+                return field.min == 0 ? raw : "(" + raw + " + " + std::to_string(field.min) + ")";
+            },
+            consumer);
+        view(consumer, expression, target);
+        return target;
+    }
     std::string frameRef(const Structure& structure, const Json& r, Json& consumer, const std::string& requestedTarget,
                          const std::string& source) {
+        if (structure.packet)
+            return packetRef(structure, r, consumer, requestedTarget, source);
         const auto span = getSpan(r.at("source"));
+        if (r.contains("info"))
+            throw Failure("!" + r.at("info").get<std::string>() + " needs a language 10 packet structure", span);
         const std::string member = r.at("member");
         auto target = requestedTarget.empty() ? "#jx_ref_" + std::to_string(bindingId++) : requestedTarget;
         const auto& frame = structure.frame;
@@ -705,6 +874,8 @@ public:
         const auto& structure = module.structures.at(r.at("structure").get<std::string>());
         if (structure.transport == "Binding")
             return frameRef(structure, r, consumer, requestedTarget, r.at("parameter").get<std::string>());
+        if (r.contains("info"))
+            throw Failure("!" + r.at("info").get<std::string>() + " needs a language 10 packet structure", span);
         const std::string member = r.at("member");
         const auto found = std::find_if(structure.fields.begin(), structure.fields.end(),
                                         [&](const auto& f) { return f.name == member; });
@@ -727,6 +898,8 @@ public:
     }
     std::pair<const Instance*, const Field*> resolveReference(const Json& r) {
         auto span = getSpan(r["source"]);
+        if (r.contains("info"))
+            throw Failure("!" + r.at("info").get<std::string>() + " needs a language 10 packet structure", span);
         if (r.contains("parameter"))
             throw Failure("Instance parameter fields have no compile-time slot", span);
         if (instances.contains(r.at("instance").get<std::string>()) &&
@@ -757,6 +930,8 @@ public:
         const std::string name = r.at("instance");
         if (!module.instanceArrays.contains(name))
             throw Failure("Unknown instance array '" + name + "'", span);
+        if (r.contains("info"))
+            throw Failure("!" + r.at("info").get<std::string>() + " needs a language 10 packet structure", span);
         const auto& array = module.instanceArrays.at(name);
         const auto& structure = module.structures.at(array.type);
         const std::string member = r.at("member");
@@ -1334,7 +1509,7 @@ public:
                     fields[f.name]["transform"] = f.transform;
             }
             if (s.transport == "Binding") {
-                c.result.layout["structures"][name] = {{"transport", "Binding"}, {"frame", s.frame}};
+                c.result.layout["structures"][name] = {{"transport", "Binding"}, {s.packet ? "packet" : "frame", s.frame}};
                 continue;
             }
             c.result.layout["structures"][name] = {{"slot_count", s.slots},

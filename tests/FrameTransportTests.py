@@ -13,10 +13,10 @@ import subprocess
 import sys
 import tempfile
 
-COMPILER = sys.argv[1]
+COMPILER = sys.argv[1] if len(sys.argv) > 1 else None
 LEAD = "\u00a7r".encode()
 
-FIXTURE = r'''!language latest;
+FIXTURE = r'''!language 9;
 !enum Mode : Radix<3> { Off; Warm; Hot; }
 !enum Signed : Radix<5> { Low; High = 4; }
 !structure Row { Code: Radix<100>; Bar: Radix<1001> !transform(/1000.0); Label: ResizableString<12>; }
@@ -348,4 +348,5 @@ def main():
     print("Frame transport tests passed")
 
 
-main()
+if __name__ == "__main__":
+    main()

@@ -267,7 +267,7 @@
   },
   "metadata": {
     "schema_version": 1,
-    "language_version": 9,
+    "language_version": 10,
     "compiler_version": "<compiler>",
     "dependencies": [
       "<fixtures>/dsl_08.jsonui",

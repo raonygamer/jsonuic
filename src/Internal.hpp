@@ -75,7 +75,8 @@ struct Structure {
     uint64_t slots = 0; // Binding transport: the fixed frame size in bytes.
     std::string transport = "ItemSlot", binding;
     bool explicitTransport = false;
-    Json frame; // Binding transport frame layout.
+    Json frame; // Binding transport layout: a language 9 frame or a language 10 packet.
+    bool packet = false; // Language 10: header, heap size, frames, then the shared heap.
 };
 inline constexpr uint64_t FrameCeiling = 32768;
 inline constexpr int FrameVersion = 1;
@@ -84,7 +85,9 @@ inline bool textField(const Field& field) {
 }
 uint64_t decimalDigits(uint64_t value);
 void frameLayout(Structure& structure);
+void packetLayout(Structure& structure, int languageVersion);
 std::vector<std::string> validateFrame(const Structure& structure);
+std::vector<std::string> validatePacket(const Structure& structure);
 struct LayoutSelection {
     std::string control;
     SourceSpan source;

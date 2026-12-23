@@ -10,7 +10,7 @@ contracts. Hosts can use `jsonuic/LanguageDocumentation.hpp` for the same
 feature documentation supplied by the editor's hover and completion UI.
 
 Every `.jsonui` file and imported module must start with `!language N;`, where
-`N` is **1..9** or **`latest`** (the highest version supported by the compiler). Newer features produce a source-located error in older versions;
+`N` is **1..10** or **`latest`** (the highest version supported by the compiler). Newer features produce a source-located error in older versions;
 imports cannot declare a newer version than their importer. See the
 [version feature table](docs/LanguageGuide.md#language-version-declaration).
 Code snippets below are fragments to place after that header unless shown otherwise.
@@ -766,6 +766,15 @@ only valid there. `!use` emits the HUD's preserved-text latch, one slice
 property per section and a heap walker. Each `!ref` is one slice in its
 consumer. The emitted layout.json holds every offset, width and limit for the
 script-side encoder. See [transports](docs/LanguageGuide.md#transports-language-9).
+
+## Language 10: packets
+
+A Binding transport sends one **packet** per channel:
+`JSONUIC/10/<hash>/<A>:<heap size>:[[frame],[frame],...]:[heap]`. Frames hold only digits
+and brackets. Every string lives in one shared heap, addressed by fixed-width offsets, so the
+UI reads any text with one slice at runtime addresses. `!length`, `!byte_length`,
+`!max_length` and `!heap_size` read string and packet sizes. See
+[packets](docs/LanguageGuide.md#packets-language-10).
 
 ## CLI profiler
 

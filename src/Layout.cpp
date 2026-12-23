@@ -163,7 +163,198 @@ void frameLayout(Structure& s) {
     s.frame = std::move(frame);
     s.slots = offset;
 }
+namespace {
+// "JSONUIC/" + two version digits + "/" + five hash digits + "/" + the address width + ":".
+constexpr uint64_t PacketHeaderSize = 19;
+} // namespace
+void packetLayout(Structure& s, int languageVersion) {
+    std::set<std::string> nativeNames;
+    for (const auto& f : s.fields)
+        if (!nativeNames.insert(nativeMember(f.name)).second)
+            throw Failure("Ambiguous generated member property", f.source);
+    // Every address (string offsets, ends, character counts and the heap size) has A digits.
+    // A must count the largest possible address, which itself depends on A: widen until it fits.
+    bool bounded = true;
+    uint64_t capacity = 0;
+    for (const auto& f : s.fields)
+        if (textField(f)) {
+            if (f.max < 0)
+                bounded = false;
+            else
+                capacity += 3 + uint64_t(f.max);
+        }
+    uint64_t width = 1;
+    const auto fixedSize = [&](uint64_t a) {
+        uint64_t offset = PacketHeaderSize + a + 1 + 1; // Heap size, ':', then the '[' of the frames.
+        std::string current;
+        bool open = false;
+        for (const auto& f : s.fields) {
+            const auto name = section(f.name);
+            if (!open || name != current) {
+                offset += open ? 4 : 2; // ']' and ',' after the previous frame, then '[' and the presence digit.
+                current = name;
+                open = true;
+            }
+            offset += f.kind == "radix" ? decimalDigits(f.radix - 1) : f.kind == "string" ? 2 * a : 3 * a;
+        }
+        return offset + (open ? 1 : 0) + 1 + 1 + 1; // Last ']', the frames' ']', ':', and the heap '['.
+    };
+    for (;; ++width) {
+        if (width > 9)
+            throw Failure("Packet addresses need more than nine digits", s.source);
+        const auto largest = bounded ? fixedSize(width) + capacity + 1 : FrameCeiling;
+        if (decimalDigits(largest) <= width)
+            break;
+    }
+    Json frames = Json::array(), fields = Json::object(), strings = Json::array();
+    uint64_t offset = PacketHeaderSize + width + 1;
+    const uint64_t heapSizeOffset = PacketHeaderSize;
+    offset += 1; // The '[' that opens the frame list.
+    uint64_t start = 0;
+    std::string current;
+    bool open = false;
+    const auto close = [&] {
+        if (!open)
+            return;
+        auto& last = frames.back();
+        last["end"] = offset + 1;
+        last["width"] = offset + 1 - start;
+        offset += 1;
+    };
+    for (auto& f : s.fields) {
+        const auto name = section(f.name);
+        if (!open || name != current) {
+            if (open) {
+                close();
+                offset += 1; // ',' separates frames.
+            }
+            current = name;
+            open = true;
+            start = offset;
+            frames.push_back({{"name", name}, {"offset", start}, {"presence_offset", start + 1}});
+            offset += 2;
+        }
+        f.section = name;
+        f.offset = offset;
+        f.width = f.kind == "radix" ? decimalDigits(f.radix - 1) : f.kind == "string" ? 2 * width : 3 * width;
+        f.slot = 0;
+        f.multiplier = 1;
+        Json field = {{"kind", f.kind},
+                      {"frame", name},
+                      {"offset", f.offset},
+                      {"relative_offset", f.offset - start},
+                      {"width", f.width}};
+        if (f.kind == "radix") {
+            field.update({{"min", f.min}, {"max", f.max}, {"radix", f.radix}});
+            if (f.enumInfo.is_object())
+                field["enum"] = f.enumInfo;
+            if (f.transform.is_array())
+                field["transform"] = f.transform;
+        } else {
+            // ConstantString: [offset][characters]; ResizableString: [offset][end][characters].
+            f.heap = int64_t(strings.size());
+            strings.push_back(f.name);
+            field["string_index"] = f.heap;
+            field["offset_at"] = f.offset;
+            if (f.kind == "string") {
+                field["bytes"] = f.max;
+                field["characters_at"] = f.offset + width;
+            } else {
+                field["max_bytes"] = f.max < 0 ? Json(nullptr) : Json(f.max);
+                field["end_at"] = f.offset + width;
+                field["characters_at"] = f.offset + 2 * width;
+            }
+        }
+        if (f.kind == "ItemSlot")
+            throw Failure("ItemSlot fields cannot travel in a Binding transport", f.source);
+        offset += f.width;
+        fields[f.name] = std::move(field);
+    }
+    close();
+    offset += 1 + 1 + 1; // ']' closing the frame list, ':', '[' opening the heap.
+    if (offset != fixedSize(width))
+        throw Failure("Packet layout size mismatch", s.source);
+    Json packet = {{"language_version", languageVersion},
+                   {"binding", s.binding},
+                   {"ceiling", FrameCeiling},
+                   {"address_width", width},
+                   {"heap_size_offset", heapSizeOffset},
+                   {"fixed_size", offset},
+                   {"heap_start", offset},
+                   {"heap_capacity", bounded ? Json(capacity) : Json(nullptr)},
+                   {"text_lead", "\xC2\xA7r"}, // UTF-8 "§r", independent of the execution charset.
+                   {"forbidden_text", "JSONUIC/"},
+                   {"frames", frames},
+                   {"fields", fields},
+                   {"strings", strings}};
+    uint64_t hash = 14695981039346656037ull;
+    for (unsigned char byte : packet.dump()) {
+        hash ^= byte;
+        hash *= 1099511628211ull;
+    }
+    auto digits = std::to_string(hash % 100000);
+    digits.insert(0, 5 - digits.size(), '0');
+    auto version = std::to_string(languageVersion);
+    version.insert(0, version.size() < 2 ? 2 - version.size() : 0, '0');
+    packet["layout_hash"] = digits;
+    packet["header"] = "JSONUIC/" + version + "/" + digits + "/" + std::to_string(width) + ":";
+    if (packet["header"].get<std::string>().size() != PacketHeaderSize)
+        throw Failure("Packet header size changed", s.source);
+    s.frame = std::move(packet);
+    s.packet = true;
+    s.slots = offset;
+}
+std::vector<std::string> validatePacket(const Structure& s) {
+    std::vector<std::string> failures;
+    if (s.transport != "Binding" || !s.packet || !s.frame.is_object())
+        return {s.name + " is not a language 10 packet structure"};
+    const auto& packet = s.frame;
+    const auto fixed = packet.at("fixed_size").get<uint64_t>();
+    const auto ceiling = packet.at("ceiling").get<uint64_t>();
+    const auto width = packet.at("address_width").get<uint64_t>();
+    if (fixed >= ceiling)
+        failures.push_back("fixed size " + std::to_string(fixed) + " leaves no room under the " +
+                           std::to_string(ceiling) + "-byte ceiling");
+    const auto header = packet.value("header", "");
+    if (!header.starts_with("JSONUIC/") || header.size() != PacketHeaderSize ||
+        packet.value("layout_hash", "").size() != 5)
+        failures.push_back("packet header lacks its version, layout hash or address width");
+    uint64_t previous = PacketHeaderSize + width + 2;
+    bool first = true;
+    for (const auto& frame : packet.at("frames")) {
+        const auto offset = frame.at("offset").get<uint64_t>(), end = frame.at("end").get<uint64_t>();
+        if (offset != previous + (first ? 0 : 1) || end <= offset)
+            failures.push_back("frame " + frame.at("name").get<std::string>() + " overlaps or is out of order");
+        previous = end;
+        first = false;
+    }
+    if (previous + 3 != fixed)
+        failures.push_back("frames do not end at the fixed size");
+    bool bounded = true;
+    uint64_t worst = fixed + 1;
+    for (const auto& f : s.fields) {
+        if (f.kind == "radix" && decimalDigits(f.radix - 1) > f.width)
+            failures.push_back(f.name + " is " + std::to_string(f.width) + " digits wide but must hold " +
+                               std::to_string(f.radix - 1));
+        if (f.kind == "string" && f.max < 1)
+            failures.push_back(f.name + " holds no bytes");
+        if (textField(f)) {
+            if (f.max < 0)
+                bounded = false;
+            else
+                worst += 3 + uint64_t(f.max);
+        }
+    }
+    if (bounded && worst > ceiling)
+        failures.push_back("worst-case packet of " + std::to_string(worst) + " bytes exceeds the " +
+                           std::to_string(ceiling) + "-byte ceiling");
+    if (decimalDigits(bounded ? worst : ceiling) > width)
+        failures.push_back("address width " + std::to_string(width) + " cannot reach the largest address");
+    return failures;
+}
 std::vector<std::string> validateFrame(const Structure& s) {
+    if (s.packet)
+        return validatePacket(s);
     std::vector<std::string> failures;
     if (s.transport != "Binding" || !s.frame.is_object())
         return {s.name + " is not a Binding transport"};

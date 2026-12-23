@@ -9,10 +9,10 @@ void check(bool condition, const std::string& message) {
         throw std::runtime_error(message);
 }
 const std::map<std::string, std::string> library = {
-    {"frame.jsonui", R"(!language latest;
+    {"frame.jsonui", R"(!language 9;
 !structure Section { Level: Radix<100>; Label: ResizableString<10>; }
 !export structure HudFrame { Main: Section; Title: ConstantString<6>; } !transport(Binding, "#hud_subtitle_text_string");)"},
-    {"panel.jsonui", R"(!language latest; !import { HudFrame } from "frame.jsonui";
+    {"panel.jsonui", R"(!language 9; !import { HudFrame } from "frame.jsonui";
 {"namespace":"panels", !template<Instance<HudFrame> F> "panel":{"type":"label","text":!ref(F.Main.Label),
  "property_bag":{"#level":!ref(F.Main.Level)}}})"},
 };
@@ -67,7 +67,7 @@ const Json& find(const Json& node, const std::string& name) {
             }
     throw std::out_of_range(name);
 }
-const std::string V9 = "!language latest;\n";
+const std::string V9 = "!language 9;\n";
 const std::string Frame = R"(!structure Row { Code: Radix<100>; Label: ResizableString<20>; }
 !structure Wrench { Rows: Array<Row, 2>; Title: ConstantString<5>; }
 !structure Oxygen { Level: Radix<1000> !transform(/10.0); Mode: Boolean; }
@@ -219,6 +219,64 @@ int main() {
         error("!language 8;\n!structure D { a: Radix<4>; } !transport(ItemSlot); {}", "requires !language 9");
         check(Compiler().compileText("v8", "!language 8;\n!structure D { a: Radix<4>; } !collection(\"x\"); {}").ok(),
               "Language 8 keeps !collection");
+
+        // Language 10 packets.
+        const std::string V10 = "!language 10;\n";
+        const auto packet = ok(V10 + Frame + R"(!compiler_assert(!validate(HudFrame));
+{"namespace":"hud","root":{"type":"panel","controls":[!use HudFrame as p;
+ {"a":{"type":"label","text":!ref(p.Wrench.Rows[1].Label),"property_bag":{"#c":!ref(p.Wrench.Rows[0].Code),
+   "#t":!ref(p.Wrench.Title),"#n":!ref(p.Note),"#len":!length(!ref(p.Note)),"#bytes":!byte_length(!ref(p.Note)),
+   "#max":!max_length(!ref(p.Wrench.Title)),"#rows":!length(!ref(p.Wrench.Rows)),"#heap":!heap_size(p),
+   "#e":!expr(!length(!ref(p.Wrench.Rows[0].Label)) + !max_length(!ref(p.Wrench.Rows[0].Label)))}}}]}})");
+        const auto& packetLayout = packet.layout["structures"]["HudFrame"]["packet"];
+        const auto header = packetLayout["header"].get<std::string>();
+        check(header.size() == 19 && header.starts_with("JSONUIC/10/") && header.ends_with("/5:"),
+              "Packet header carries the language, hash and address width");
+        check(packetLayout["address_width"] == 5 && packetLayout["heap_size_offset"] == 19,
+              "An unbounded string sizes addresses for the ceiling");
+        check(packetLayout["strings"] == Json({"Wrench.Rows[0].Label", "Wrench.Rows[1].Label", "Wrench.Title", "Note"}),
+              "Every string type lives in the heap");
+        check(packetLayout["fields"]["Wrench.Title"]["width"] == 10 && packetLayout["fields"]["Note"]["width"] == 15,
+              "ConstantString keeps offset and characters; ResizableString adds its end");
+        check(!packet.layout["structures"]["HudFrame"].contains("frame"), "Packets replace the language 9 frame");
+        const auto& packetRoot = find(packet.document, "p");
+        check(find(packetRoot, "__jx_p_latch")["bindings"][2]["source_property_name"].get<std::string>().find(
+                  "('%.19s' * #hud_subtitle_text_string) = '" + header + "'") != std::string::npos,
+              "Latch compares the packet header");
+        const auto& packetConsumer = find(packet.document, "a");
+        check(packetConsumer["property_bag"]["#max"] == 5 && packetConsumer["property_bag"]["#rows"] == 2,
+              "!max_length and array !length fold at compile time");
+        const auto packetText = packetConsumer.dump();
+        check(packetText.find("#__jxhs") != std::string::npos && packetText.find("#__jxc_") != std::string::npos &&
+                  packetText.find("- 3)") != std::string::npos,
+              "!heap_size, !length and !byte_length read the packet control");
+        // A bounded packet sizes its addresses from the fixed part and heap capacity.
+        const auto bounded = ok(V10 + R"(!structure P { A: ConstantString<4>; B: ResizableString<10>; C: Radix<10>; }
+!transport(Binding, "#b"); {"r":{"controls":[!use P as p;]}})");
+        check(bounded.layout["structures"]["P"]["packet"]["address_width"] == 2 &&
+                  bounded.layout["structures"]["P"]["packet"]["heap_capacity"] == 20,
+              "Bounded address width");
+        // Language 9 sources keep their frames.
+        check(ok(V9 + Frame + R"({"r":{"controls":[!use HudFrame as f;]}})").layout["structures"]["HudFrame"].contains("frame"),
+              "Language 9 keeps frames");
+
+        error(V10 + Frame + R"({"r":{"controls":[!use HudFrame as a; {"x":{"controls":[!use HudFrame as b;]}}]}})",
+              "a channel carries one packet");
+        error(V10 + Frame + R"({"r":{"controls":[!use HudFrame as f at(3);]}})", "A packet has no slot allocation");
+        error(V10 + Frame + R"({"r":{"controls":[!use HudFrame as f; {"x":{"text":!length(!ref(f.Seq))}}]}})",
+              "is a number");
+        error(V10 + Frame + R"({"r":{"controls":[!use HudFrame as f; {"x":{"text":!max_length(!ref(f.Note))}}]}})",
+              "unbounded ResizableString");
+        error(V10 + Frame + R"({"r":{"controls":[!use HudFrame as f; {"x":{"text":!byte_length(!ref(f.Wrench.Rows))}}]}})",
+              "is an array");
+        error(V10 + Frame + R"({"r":{"controls":[!use HudFrame as f; {"x":{"text":!length(f.Note)}}]}})", "takes a packet field");
+        error(V10 + Frame + R"({"r":{"controls":[!use HudFrame as f; {"x":{"text":!length(!ref(f.Oxygen.present))}}]}})",
+              "not .present");
+        error(V10 + R"(!structure D { a: Radix<4>; } {"r":{"controls":[!use D as d; {"x":{"text":!length(!ref(d.a))}}]}})",
+              "needs a language 10 packet structure");
+        error(V10 + R"(!structure D { a: Radix<4>; } {"r":{"controls":[!use D as d; {"x":{"text":!heap_size(d)}}]}})",
+              "needs a language 10 packet structure");
+        error(V9 + Frame + R"({"r":{"controls":[!use HudFrame as f; {"x":{"text":!heap_size(f)}}]}})", "requires !language 10");
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;

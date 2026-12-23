@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **9**, compiler **0.1.0-alpha.43**. The compiler produces ordinary
+Language version **10**, compiler **0.1.0-alpha.43**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -35,6 +35,7 @@ Each feature requires its introduction version or newer:
 | 7 | Lexical structure self references in transforms, including nested/indexed leaves |
 | 8 | String, Control, Boolean, Radix, enum and Type template parameters; sizeof of storage types |
 | 9 | `Instance<S>` template parameters, template imports, `!requires`, `!ancestor_uses<S>`, `!compiler_assert`, `!transport`, `ConstantString`, `ResizableString` and `!validate`; structure-level `!collection` is replaced by `!transport(ItemSlot, ...)` |
+| 10 | Binding packets: one `!use` per channel, every string in a shared heap addressed from fixed frames, `!length`, `!byte_length`, `!max_length` and `!heap_size` |
 
 Builtin types use PascalCase: `Radix`, `Boolean`, `Array`, `ItemSlot` `Integer`, `String`, `Control`, `Type` and `Instance`.
 `Radix<B>` has a zero origin and B possible values. The old lowercase/two-bound
@@ -634,6 +635,72 @@ version and hash, and, when every `ResizableString` has a Max, the worst-case
 frame fits. layout.json carries the whole frame under the structure and the
 instance: header, hash, ceiling, fixed size, W, sections, field offsets and
 widths, and the heap order with each Max.
+
+### Packets (language 10)
+
+Language 10 replaces the language 9 frame with a **packet**. The global binding is the
+**channel**; it carries one packet structure, and a second `!use` on the same channel is an
+error. Each top-level field of the structure is a **frame**. All text lives in one **heap**.
+
+```
+JSONUIC/{LANGVER}/{HASH}/{A}:{HEAP_SIZE}:[[frame],[frame],...]:[HEAP]
+```
+
+For example, with an address width of 2:
+
+```jsonui
+!language 10;
+!structure Wrench {
+    Title: ConstantString<6>;
+    Count: Radix<100>;
+}
+!structure Note {
+    Text: ResizableString<20>;
+}
+!export structure HudPacket {
+    Wrench: Wrench;
+    Note: Note;
+} !transport(Binding, "#hud_subtitle_text_string");
+```
+
+```
+JSONUIC/10/68540/2:14:[[1450607],[1545902]]:[§rWrench§rHi]
+```
+
+- The 19-byte header holds the language version, a five-digit hash of the layout and the
+  address width A. The HUD latch ignores packets with any other header.
+- `HEAP_SIZE` is A digits; `!heap_size(p)` reads it at runtime.
+- A frame is `[`, a presence digit, its fields and `]`. Frames hold only digits and
+  brackets.
+- Numbers are zero-padded decimal, as in language 9.
+- A `ConstantString<N>` field holds the A-digit offset of its heap entry and its character
+  count. The entry is `§r` plus exactly N bytes, space padded.
+- A `ResizableString[<Max>]` field holds the entry's offset, end and character count. The
+  entry is `§r` plus the bytes.
+- Offsets and ends count from the start of the packet. The heap has no separators or
+  terminator, so the encoder may order entries freely and share equal ones.
+- A is fixed at compile time: the digit count of the largest possible address, the fixed
+  part plus the heap capacity, or the 32768-byte ceiling when a string has no Max.
+- No string may contain `JSONUIC/`. Every slice removes its prefix with string `-`, which
+  deletes every occurrence, and each prefix starts with the header.
+- An absent frame has presence `0` and carries default values: zeros and empty strings.
+
+`!use HudPacket as p` emits a control named `p`. It holds the latch, one copy of the packet,
+one property per frame and three or four bindings per string: two pointer slices, and the
+text as one slice of the packet at the decoded addresses. Number fields are sliced in the
+consumer, as in language 9.
+
+| Intrinsic | Value | When |
+| --- | --- | --- |
+| `!length(!ref(p.F.Text))` | Character count | runtime |
+| `!byte_length(!ref(p.F.Text))` | UTF-8 bytes without the `§r` lead | runtime |
+| `!max_length(!ref(p.F.Text))` | N, or Max; unbounded strings have none | compile time |
+| `!length(!ref(p.F.Rows))` / `!max_length(...)` | Array length | compile time |
+| `!heap_size(p)` | Heap bytes in the current packet | runtime |
+
+The emitted layout.json holds the header, address width, frame and field offsets, and every
+string's `offset_at`, `end_at` and `characters_at`, so a script encoder can be generated from
+it. Language 9 files keep their frames.
 
 ## Layout artifacts, aliases and editor support
 
