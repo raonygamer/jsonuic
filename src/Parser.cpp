@@ -432,9 +432,43 @@ Json Parser::staticValue(size_t depth) {
     while (peek().text == "." || peek().text == "[") {
         if (accept(".")) {
             const auto key = identifier();
-            if (!result.is_object() || !result.contains(key.text))
-                throw Failure("Unknown static member '" + key.text + "'", key.span);
-            result = Json(result.at(key.text));
+            const bool first = key.text == "first_index" && result.is_array();
+            if (!first) {
+                if (!result.is_object() || !result.contains(key.text))
+                    throw Failure("Unknown static member '" + key.text + "'", key.span);
+                result = Json(result.at(key.text));
+            }
+            if (first || ((key.text == "fields" || key.text == "own_fields") && peek().text == "(")) {
+                expect("(");
+                const auto base = memberName();
+                auto name = base.text;
+                if (templateArguments.contains(name) && templateArguments.at(name).kind == "Type")
+                    name = templateArguments.at(name).value.get<std::string>();
+                if (!module.structures.contains(name))
+                    throw Failure("Unknown reflected field base '" + name + "'", base.span);
+                c.result.references.push_back({base.span, module.structures.at(name).source});
+                expect(")");
+                Json matches = Json::array();
+                size_t matchIndex = 0;
+                for (; matchIndex < result.size(); ++matchIndex) {
+                    const auto& field = result.at(matchIndex);
+                    if (!field.is_object() || !field.contains("type") || !field.at("type").is_string())
+                        throw Failure("Expected reflected fields", key.span);
+                    const auto type = module.structures.find(field.at("type").get<std::string>());
+                    if (type == module.structures.end())
+                        continue;
+                    const auto& bases = type->second.bases;
+                    if (type->first == name || std::find(bases.begin(), bases.end(), name) != bases.end()) {
+                        if (first)
+                            break;
+                        auto match = field;
+                        match["position"] = matches.size();
+                        matches.push_back(std::move(match));
+                    }
+                }
+                result = first ? Json(matchIndex == result.size() ? int64_t(-1) : int64_t(matchIndex))
+                               : std::move(matches);
+            }
         } else {
             expect("[");
             const auto index = integer();

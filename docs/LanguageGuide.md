@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **10**, compiler **0.1.0-alpha.52**. The compiler produces ordinary
+Language version **10**, compiler **0.1.0-alpha.53**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -294,6 +294,15 @@ and have `name`, `type`, `owner`, zero-based `index`, and `length` for fixed arr
 structure remains one field. The `derived` array enumerates visible descendants, including
 indirect descendants, in declaration or import order at the point of reflection. Each
 descriptor includes its zero-based `index`, `name`, `base` and `fields`.
+
+Use `!reflect(T).fields(Row)` to select only properties declared as `Row` or a descendant
+of it. The same filter works on `own_fields` and on descriptors in a static loop.
+`!length(!reflect(T).fields(Row))` counts those properties at compile time, excluding
+unrelated flags and the selector. The original declaration index remains in `index`. The zero-based
+`position` counts only matching fields. For an optional group at the end, use
+`!reflect(T).fields(Row).first_index(WrenchRow)`. This returns the first matching position
+in the filtered rows, or `-1` when no such row exists. Both filters
+include indirect descendants.
 
 Within a controls array, iterate over the descriptors and interpolate their scalar members
 into control or template names. For example, if the packet contains a frame named

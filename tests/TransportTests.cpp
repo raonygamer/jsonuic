@@ -318,6 +318,8 @@ int main() {
 !structure Cooler !inherit Machine { Tank: Heat; }
 !structure Oven !inherit(Cooler) { Output: Label; }
 !structure Props { Bits: Array<Boolean, 4>; }
+!structure Timed !inherit(Heat) { Elapsed: Radix<10>; }
+!structure Readings { Title: Label; Enabled: Boolean; Temp: Heat; Time: Timed; Style: Props; }
 !const TYPES = !reflect(Machine).derived;
 !const N = !length(TYPES);
 !const ITEMS = ["tank","valve","boiler"];
@@ -331,9 +333,17 @@ int main() {
  !for machine in TYPES {"panel_${machine.name}":{"type":"panel","count":!length(machine.fields),"controls":[
    !for field in machine.fields {"${field.name}@x.${field.type}<\"${field.name}\">":{"property_bag":{"#line":!ref(p.!name(machine.name).!name(field.name).Text)}}}
  ]}}]}}]},
- "proof":{"item":ITEMS[2],"names":[!for item in ITEMS {"name":item}],"count":N,"field":!reflect(Oven).fields[1].type,"empty":[!for m in !reflect(Oven).derived {"name":m.name}]}}
+ "proof":{"lines":!length(!reflect(Readings).fields(Label)),
+ "start":!reflect(Readings).fields(Label).first_index(Heat),
+ "absent":!reflect(Readings).fields(Label).first_index(Props),
+ "hot":[!for field in !reflect(Readings).fields(Heat) {"name":field.name,"pos":field.position}],
+ "item":ITEMS[2],"names":[!for item in ITEMS {"name":item}],"count":N,"field":!reflect(Oven).fields[1].type,"empty":[!for m in !reflect(Oven).derived {"name":m.name}]}}
 )jx");
         const auto& proof = reflected.document.at("proof");
+        check(proof["lines"] == 3 && proof["start"] == 1 && proof["absent"] == -1 &&
+                  proof["hot"][0]["pos"] == 0 && proof["hot"].size() == 2 && proof["hot"][1]["name"] == "Time",
+              "Filter reflected properties by exact or transitive structure type before counting rows");
+        error(V10 + R"(!structure A {} {"test":!length(!reflect(A).fields(Unknown))})", "Unknown reflected field base");
         check(proof["count"] == 2 && proof["empty"].empty() && proof["field"] == "Heat" &&
                   proof["item"] == "boiler" && proof["names"][1]["name"] == "valve",
               "Reflect transitive descendants, ordered inherited fields and static arrays");
