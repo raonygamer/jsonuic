@@ -273,8 +273,12 @@ int main() {
         check(packetConsumer["property_bag"]["#max"] == 5 && packetConsumer["property_bag"]["#rows"] == 2,
               "!max_length and array !length fold at compile time");
         const auto packetText = packetConsumer.dump();
-        check(packetText.find("#__jxhs") != std::string::npos && packetText.find("#__jxc_") != std::string::npos &&
-                  packetText.find("- 3)") != std::string::npos,
+        check(packetText.find("#__jxhs") != std::string::npos && packetText.find("#__jxc_") == std::string::npos &&
+                  packetText.find("- 3)") != std::string::npos &&
+                  std::any_of(packetConsumer["bindings"].begin(), packetConsumer["bindings"].end(), [](const Json& b) {
+                      return b.value("target_property_name", "") == "#len" &&
+                             b.value("source_property_name", "").find("* #__jxf_") != std::string::npos;
+                  }),
               "!heap_size, !length and !byte_length read the packet control");
         const auto placed = ok(V10 + R"(
 !structure Row { Kind: Radix<10>; Icon: ResizableString; }
@@ -300,7 +304,7 @@ int main() {
         };
         const auto& group = find(placed.document, "group");
         const auto& right = find(placed.document, "right");
-        check(countReads(group, "* #__jxf_Frame") == 3 && countReads(group, "* #__jxp") == 1,
+        check(countReads(group, "* #__jxf_Frame") == 2 && countReads(group, "* #__jxp") == 1,
               "Shared temperature and title decode once at the nearest common panel");
         check(countReads(right, "* #__jxf_Frame") == 1 && countReads(right, "* #__jxp") == 0 &&
                   countReads(find(placed.document, "left"), "* #__jxf_Frame") == 0,
@@ -312,6 +316,7 @@ int main() {
                   placed.document.dump().find("#__jxc_") == std::string::npos,
               "No unused character count reads");
         const std::string slots = R"jx(!language 10;
+!compiler optimize trees disable;
 !structure LiquidRow { Text: ResizableString; Red: Radix<256>; }
 !structure Inspect { Liquids: ResizableArray<LiquidRow, 11>; }
 !structure Packet { Frame: Inspect; } !transport(Binding, "#hud_title_text_string");
@@ -335,6 +340,30 @@ int main() {
               "Only gated sources reach a static row and its children");
         check(countReads(slotOwner, "* #__jxp)") == 1,
               "Only the first packet gate watches the raw packet");
+        check(countReads(tenth, "#__jxlive_") == 2 && tenth.dump().find("#__jxshared_") == std::string::npos,
+              "Both switches read the existing presence test directly");
+        const auto sparse = ok(V10 + R"jx(
+!structure Row { Text: ResizableString; }
+!structure Details { Rows: ResizableArray<Row, 12>; }
+!structure Hud { Main: Details; } !transport(Binding, "#hud_title_text_string");
+{"root":{"controls":[{"owner":{"controls":[!use Hud as p;
+ {"a":{"text":!ref(p.Main.Rows[10].Text)}},{"b":{"visible":!ref(p.Main.Rows[3].present)}},
+ {"c":{"text":!ref(p.Main.Rows[2].Text)}},{"d":{"text":!ref(p.Main.Rows[7].Text)}},
+ {"e":{"text":!ref(p.Main.Rows[5].Text)}}
+]}}]}})jx");
+        std::vector<std::string> gates;
+        for (const auto& b : find(sparse.document, "owner").at("bindings")) {
+            const auto name = b.value("target_property_name", "");
+            if (!name.starts_with("#__jxdata_"))
+                continue;
+            const auto parent = gates.empty() ? "#__jxp" : gates[(gates.size() - 1) / 2];
+            check(b.at("source_property_name").get<std::string>().ends_with("* " + parent + ")"),
+                  "Sparse slot relays branch by record rank and skip presence-only slots");
+            gates.push_back(name);
+        }
+        check(gates.size() == 4 && gates[0].ends_with("_2") && gates[1].ends_with("_5") &&
+                  gates[2].ends_with("_7") && gates[3].ends_with("_10"),
+              "Only record readers get heap gates, sorted by slot index");
         const auto isolated = ok(V10 + R"jx(
 !structure Row { Text: ResizableString; }
 !structure Details { Title: ConstantString<8>; Rows: ResizableArray<Row, 2>; }
@@ -364,6 +393,12 @@ int main() {
         }
         error(V10 + R"jx(!structure P { Text: ResizableString; } !transport(Binding, "#x", Unknown); {})jx",
               "Expected FrameHeaps");
+        auto separate = slots;
+        separate.insert(separate.find("!structure"), "!compiler optimize decoders disable;\n");
+        const auto unmerged = ok(separate);
+        check(find(unmerged.document, "slot_9").dump().find("#__jxo_") != std::string::npos &&
+                  tenth.dump().find("#__jxo_") == std::string::npos,
+              "Disabling decoder optimization keeps separate string address bindings");
         auto pastEnd = slots;
         pastEnd.replace(pastEnd.find("!max_length(Inspect.Liquids)"), std::string("!max_length(Inspect.Liquids)").size(), "12");
         error(pastEnd, "ResizableArray index out of bounds");
@@ -435,10 +470,10 @@ int main() {
                   variantLayout["Frame.Payload"]["variants"]["Pump"]["stride"] == 1 &&
                   find(selected.document, "panel_Boiler")["count"] == 2,
               "A single tag and payload select different record layouts without repeating the inherited tag");
-        check(countReads(find(selected.document, "p"), "* #__jxf_Frame") == 3 &&
+        check(countReads(find(selected.document, "p"), "* #__jxf_Frame") == 2 &&
                   countReads(find(selected.document, "group"), "* #__jxv_") == 1 &&
                   countReads(find(selected.document, "right"), "* #__jxv_") == 0 &&
-                  countReads(find(selected.document, "left"), "* #__jxv_") == 3,
+                  countReads(find(selected.document, "left"), "* #__jxv_") == 1,
               "Read the tag and pointers once, share cast temperature, keep text local");
         auto badCast = variants;
         badCast.replace(badCast.find("!cast(Boiler)"), 13, "!cast(Other)");

@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **10**, compiler **0.1.0-alpha.55**. The compiler produces ordinary
+Language version **10**, compiler **0.1.0-alpha.56**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -777,8 +777,10 @@ packet into `#preserved_text` and extract the frame headers. Declare the `!use` 
 control. Consumers must sit under that owner, which relays the frame headers and heap data.
 With placement enabled, a single consumer decodes its own field. Multiple consumers of the
 same field share a decoder at their nearest statically addressable common ancestor. Separate
-runtime scopes and dynamic control names keep independent decoders. A string read extracts
-its start and end. Character counts are decoded only for `!length` and byte length needs no
+runtime scopes and dynamic control names keep independent decoders. With decoder optimization
+enabled, a `ResizableString` read combines both addresses and the heap slice in one binding
+when the record and heap share a source. Dynamic grid rows keep separate bindings because
+the index belongs to the item. Only `!length` reads character counts. Byte length needs no
 text slice.
 
 | Intrinsic | Value | When |
@@ -848,9 +850,11 @@ when the current count exceeds the zero-based index.
 ```
 
 The packet owner gates the packet and record address for each referenced static slot.
-An absent slot receives empty input. Use its values only while present. The first absent
-slot stops further packet changes from propagating to later slots. A shrinking array can
-still send a final clear to previously active controls.
+An absent slot receives empty input. Use its values only while present. Heap updates follow
+a binary tree ordered by slot index. An absent slot stops updates to its descendants,
+which are also absent. This keeps notification depth logarithmic even when every slot
+is in use. A shrinking array can still send a final clear to previously active controls.
+Slots that only read `.present` need no heap binding.
 
 For dynamic grids, a row field can instead take a runtime index. In a
 grid item that is its `#collection_index`, from a `collection_details` binding on the array's

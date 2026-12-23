@@ -641,9 +641,9 @@ public:
         return packetString(kind, field) + "_" + std::to_string(index);
     }
     // Templates may be lowered after the owner. Install gates before the owner's readers
-    // once all constant subscripts are known. Each slot forwards the packet only while
-    // present. The first missing slot keeps an empty string, so subsequent views see no
-    // packet changes. Gate the address separately, since other heap entries can move.
+    // once all constant subscripts are known. A missing slot has no live descendants.
+    // Branch the heap relays to bound notification depth even when all slots are live.
+    // Gate the address separately, since other heap entries can move.
     void staticRowGates() {
         for (const auto& owner : rowOwners) {
             if (!staticRows.contains(owner.structure))
@@ -661,7 +661,8 @@ public:
                 if (!used.contains(field.name))
                     continue;
                 const auto stride = structure.frame.at("fields").at(field.name).at("stride").get<uint64_t>();
-                std::string previous = packetHeap(structure.frame, field.section);
+                std::vector<std::string> inputs;
+                const auto heap = packetHeap(structure.frame, field.section);
                 for (const auto& [index, needs] : used.at(field.name)) {
                     const auto live = rowProperty(field, index, "live");
                     bind(live, "(" + packetString("n", field) + " > " + std::to_string(index) + ")", false);
@@ -669,13 +670,16 @@ public:
                         continue;
                     const auto data = rowProperty(field, index, "data");
                     const auto offset = rowProperty(field, index, "offset");
-                    bind(data, "(('%.' + (" + live + " * 99999) + 's') * " + previous + ")", "");
+                    // Use the rank among actual record readers. Indices can be sparse and
+                    // presence-only slots have no heap binding to forward.
+                    const auto& input = inputs.empty() ? heap : inputs[(inputs.size() - 1) / 2];
+                    bind(data, "(('%.' + (" + live + " * 99999) + 's') * " + input + ")", "");
                     bind(offset, "((" + packetString("a", field) + " + " + std::to_string(index * stride) +
                                      ") * " + live + ")", 0);
                     bind(rowProperty(field, index, "record"),
                          "((':' + (('%.' + (" + offset + " + " + std::to_string(stride) + ") + 's') * " +
                              data + ")) - (('%.' + " + offset + " + 's') * " + data + "))", ":");
-                    previous = data;
+                    inputs.push_back(data);
                 }
             }
             // Packet relays are already installed. Put their dependent gates immediately
@@ -869,6 +873,21 @@ public:
     std::string packetText(Json& consumer, const Field& field, const std::string& info,
                            const std::string& target, const std::string& source, const std::string& id,
                            uint64_t width, Slice digits, bool row, const std::string& heap) {
+        if (module.optimization.decoders && info == "length") {
+            const auto at = field.kind == "string" ? width : width * 2;
+            return sliceInto(consumer, digits(at, at + width), target, row ? "" : source);
+        }
+        // Both addresses and the text are available in the same source bag. Decode
+        // them together so a changed record never notifies three independent readers.
+        // Runtime grid indices use a local record and a separate heap source.
+        if (module.optimization.decoders && !row && field.kind == "heap" && info.empty()) {
+            const auto start = digits(0, width);
+            const auto end = digits(width, 2 * width);
+            const auto begin = target == "#texture" ? "(" + start + " + 3)" : start;
+            rawBinding(consumer, "((('%.' + " + end + " + 's') * " + heap +
+                                     ") - (('%.' + " + begin + " + 's') * " + heap + "))", target, source);
+            return target;
+        }
         const std::string prefix = row ? "#__jxr" : "#__jx";
         const auto o = prefix + "o_" + id, e = prefix + "e_" + id, n = prefix + "c_" + id;
         if (!consumer.contains("bindings"))
@@ -1076,6 +1095,10 @@ public:
         };
         const auto it = packetPlans.find(packetKey(r, currentPath));
         const std::string member = r.at("member"), info = r.value("info", "");
+        // Each static slot already shares one presence test on the owner. Forward
+        // its boolean directly, including when both visible and enabled use it.
+        if (r.value("present", false) && member.find('[') != std::string::npos)
+            return emit(consumer, target, source);
         if (it == packetPlans.end() || it->second.reads < 2 || target == "#texture" || info == "max_length" ||
             info == "heap_size" || (info == "length" && arrayLength(structure, member) >= 0))
             return emit(consumer, target, source);
