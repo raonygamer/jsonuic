@@ -168,7 +168,7 @@ namespace {
 // "JSONUIC/" + two version digits + "/" + five hash digits + "/" + the address width + ":".
 constexpr uint64_t PacketHeaderSize = 19;
 } // namespace
-void packetLayout(Structure& s, int languageVersion) {
+void packetLayout(Structure& s, int languageVersion, bool frameHeaps) {
     std::set<std::string> nativeNames;
     for (const auto& f : s.fields)
         if (!nativeNames.insert(nativeMember(f.name)).second)
@@ -208,33 +208,41 @@ void packetLayout(Structure& s, int languageVersion) {
                 total += uint64_t(f.max) * stride(f, a);
         return total;
     };
+    // A fixed directory entry carries the start and size of both the frame and its private heap.
+    std::set<std::string> sections;
+    if (frameHeaps)
+        for (const auto& field : s.fields)
+            sections.insert(section(field.name));
+    const auto firstFrame = [&](uint64_t a) {
+        return PacketHeaderSize + a + (frameHeaps ? 3 + sections.size() * 4 * a : 2);
+    };
+    const auto heapSeparators = sections.empty() ? 0 : (sections.size() - 1) * 2;
     uint64_t width = 1;
     const auto fixedSize = [&](uint64_t a) {
-        uint64_t offset = PacketHeaderSize + a + 1 + 1; // Heap size, ':', then the '[' of the frames.
+        uint64_t offset = firstFrame(a);
         std::string current;
         bool open = false;
         for (const auto& f : s.fields) {
             const auto name = section(f.name);
             if (!open || name != current) {
-                offset += open ? 4 : 2; // ']' and ',' after the previous frame, then '[' and the presence digit.
+                offset += open ? (frameHeaps ? 3 : 4) : 2;
                 current = name;
                 open = true;
             }
             offset += arrayField(f) ? 2 * a : fieldWidth(f, a);
         }
-        return offset + (open ? 1 : 0) + 1 + 1 + 1; // Last ']', the frames' ']', ':', and the heap '['.
+        return offset + (open ? 1 : 0) + (frameHeaps ? 2 : 3);
     };
     for (;; ++width) {
         if (width > 9)
             throw Failure("Packet addresses need more than nine digits", s.source);
-        const auto largest = bounded ? fixedSize(width) + capacityAt(width) + 1 : FrameCeiling;
+        const auto largest = bounded ? fixedSize(width) + heapSeparators + capacityAt(width) + 1 : FrameCeiling;
         if (decimalDigits(largest) <= width)
             break;
     }
     Json frames = Json::array(), fields = Json::object(), strings = Json::array();
-    uint64_t offset = PacketHeaderSize + width + 1;
-    const uint64_t heapSizeOffset = PacketHeaderSize;
-    offset += 1; // The '[' that opens the frame list.
+    uint64_t offset = firstFrame(width);
+    const uint64_t heapSizeOffset = PacketHeaderSize + (frameHeaps ? 1 : 0);
     uint64_t start = 0;
     std::string current;
     bool open = false;
@@ -251,7 +259,8 @@ void packetLayout(Structure& s, int languageVersion) {
         if (!open || name != current) {
             if (open) {
                 close();
-                offset += 1; // ',' separates frames.
+                if (!frameHeaps)
+                    ++offset; // ',' separates frames in the shared format.
             }
             current = name;
             open = true;
@@ -338,7 +347,7 @@ void packetLayout(Structure& s, int languageVersion) {
         fields[f.name] = std::move(field);
     }
     close();
-    offset += 1 + 1 + 1; // ']' closing the frame list, ':', '[' opening the heap.
+    offset += frameHeaps ? 2 : 3; // The first heap starts after ':['.
     if (offset != fixedSize(width))
         throw Failure("Packet layout size mismatch", s.source);
     Json packet = {{"language_version", languageVersion},
@@ -354,6 +363,15 @@ void packetLayout(Structure& s, int languageVersion) {
                    {"frames", frames},
                    {"fields", fields},
                    {"strings", strings}};
+    if (frameHeaps) {
+        // Each decoder prepends this reserved marker locally so prefix subtraction is unambiguous.
+        packet["heap_prefix"] = packet.at("forbidden_text");
+        auto at = heapSizeOffset + width;
+        for (auto& frame : packet["frames"]) {
+            frame["directory_at"] = at;
+            at += 4 * width;
+        }
+    }
     uint64_t hash = 14695981039346656037ull;
     for (unsigned char byte : packet.dump()) {
         hash ^= byte;
@@ -387,18 +405,23 @@ std::vector<std::string> validatePacket(const Structure& s) {
         packet.value("layout_hash", "").size() != 5)
         failures.push_back("packet header lacks its version, layout hash or address width");
     uint64_t previous = PacketHeaderSize + width + 2;
+    const bool privateHeaps = packet.contains("heap_prefix");
+    if (privateHeaps)
+        previous += 1 + 4 * width * packet.at("frames").size();
     bool first = true;
     for (const auto& frame : packet.at("frames")) {
         const auto offset = frame.at("offset").get<uint64_t>(), end = frame.at("end").get<uint64_t>();
-        if (offset != previous + (first ? 0 : 1) || end <= offset)
+        if (offset != previous + (first || privateHeaps ? 0 : 1) || end <= offset)
             failures.push_back("frame " + frame.at("name").get<std::string>() + " overlaps or is out of order");
         previous = end;
         first = false;
     }
-    if (previous + 3 != fixed)
+    if (previous + (privateHeaps ? 2 : 3) != fixed)
         failures.push_back("frames do not end at the fixed size");
     bool bounded = true;
     uint64_t worst = fixed + 1;
+    if (privateHeaps && !packet.at("frames").empty())
+        worst += 2 * (packet.at("frames").size() - 1);
     for (const auto& f : s.fields) {
         if (f.kind == "radix" && decimalDigits(f.radix - 1) > f.width)
             failures.push_back(f.name + " is " + std::to_string(f.width) + " digits wide but must hold " +

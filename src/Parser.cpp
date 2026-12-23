@@ -1278,6 +1278,7 @@ void Parser::structure(bool exported) {
                 throw Failure("Structure expansion exceeds 100000 fields", f.source);
         }
     }
+    bool frameHeaps = false;
     while (peek().text == "!collection" || peek().text == "!pack_aggressive" ||
            peek().text == "!aggressive" || peek().text == "!pack_sequential_radixes" || peek().text == "!transport") {
         auto modifier = take();
@@ -1299,6 +1300,13 @@ void Parser::structure(bool exported) {
                     s.binding.find_first_of(" '()") != std::string::npos)
                     throw Failure("!transport(Binding, ...) takes a global binding name such as \"#hud_subtitle_text_string\"",
                                   binding.span);
+                if (accept(",")) {
+                    requireVersion(10, "FrameHeaps", modifier.span);
+                    const auto mode = identifier();
+                    if (mode.text != "FrameHeaps")
+                        throw Failure("Expected FrameHeaps as the Binding packet mode", mode.span);
+                    frameHeaps = true;
+                }
             } else if (accept(",")) {
                 s.collection = string();
                 s.explicitCollection = true;
@@ -1329,7 +1337,7 @@ void Parser::structure(bool exported) {
                               f.source);
         }
         if (module.languageVersion >= 10)
-            packetLayout(s, module.languageVersion);
+            packetLayout(s, module.languageVersion, frameHeaps);
         else
             frameLayout(s);
     } else if (text && s.explicitTransport)

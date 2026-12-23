@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **10**, compiler **0.1.0-alpha.54**. The compiler produces ordinary
+Language version **10**, compiler **0.1.0-alpha.55**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -792,6 +792,37 @@ text slice.
 The emitted layout.json holds the header, address width, frame and field offsets, and every
 string's `offset_at`, `end_at` and `characters_at`, so a script encoder can be generated from
 it. Language 9 files keep their frames.
+
+#### Independent frame heaps
+
+Use `!transport(Binding, "#hud_title_text_string", FrameHeaps)` to isolate views when one
+packet carries several independently updated frames. The default transport keeps the
+shared heap. Switching modes changes the layout hash. Deploy the generated UI and
+matching encoder layout together.
+
+```text
+JSONUIC/10/<hash>/<A>:[total directory...]:[frame0][frame1]...:[heap0][heap1]...
+```
+
+The bracketed directory starts with the total heap payload size for `!heap_size`,
+excluding brackets. Each frame has four consecutive A-digit numbers at `directory_at`.
+They give its absolute start and byte size (including its brackets), followed by its
+heap's absolute start and byte size (excluding brackets). Entries follow declaration
+order without separators. The frame positions are fixed at compile time. Use the
+directory to locate variable heaps, since text can contain brackets.
+
+The encoder shares equal entries only within a frame. Each local string address,
+string end and array block offset counts UTF-8 bytes from the beginning of
+`heap_prefix + heapContents`. The decoder adds `heap_prefix` locally to keep prefix
+subtraction unambiguous even for numeric rows. Do not transmit this prefix. Empty
+arrays have offset zero. Variant records retain their own record-relative offsets.
+`heap_start` marks the first heap's contents. Each additional heap adds two separator
+bytes to the packet size, even when empty.
+
+The latch reads each fixed frame and each required heap directly from the incoming
+packet. Heap slicing reads both bounds in the same expression to avoid mixing old
+addresses with new data. Consumers watch these local results. Moving an unchanged
+heap does not change either local input. A numeric-only frame needs no heap slice.
 
 #### ResizableArray
 

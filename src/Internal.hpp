@@ -94,7 +94,7 @@ inline bool arrayField(const Field& field) {
 }
 uint64_t decimalDigits(uint64_t value);
 void frameLayout(Structure& structure);
-void packetLayout(Structure& structure, int languageVersion);
+void packetLayout(Structure& structure, int languageVersion, bool frameHeaps);
 std::vector<std::string> validateFrame(const Structure& structure);
 std::vector<std::string> validatePacket(const Structure& structure);
 struct LayoutSelection {

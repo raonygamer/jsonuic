@@ -398,6 +398,16 @@ public:
     static std::string sectionProperty(const std::string& section) {
         return "#__jxf_" + nativeMember(section);
     }
+    static std::string packetHeap(const Json& packet, const std::string& section) {
+        return packet.contains("heap_prefix") ? "#__jxheap_" + nativeMember(section) : "#__jxp";
+    }
+    static std::set<std::string> heapSections(const Structure& structure) {
+        std::set<std::string> sections;
+        for (const auto& field : structure.fields)
+            if (textField(field) || arrayField(field))
+                sections.insert(field.section);
+        return sections;
+    }
     static std::string heapText(int64_t entry) {
         return "#__jxh_t" + std::to_string(entry);
     }
@@ -528,6 +538,24 @@ public:
             decode(slice("#__jxp", frame.at("offset").get<uint64_t>(), frame.at("end").get<uint64_t>()),
                    property);
         }
+        if (packet.contains("heap_prefix")) {
+            const auto sections = heapSections(i.structure);
+            for (const auto& frame : packet.at("frames")) {
+                const auto name = frame.at("name").get<std::string>();
+                if (!sections.contains(name))
+                    continue;
+                const auto at = frame.at("directory_at").get<uint64_t>() + 2 * width;
+                const auto start = number("#__jxp", at, at + width);
+                const auto size = number("#__jxp", at + width, at + 2 * width);
+                const auto heap = packetHeap(packet, name);
+                const auto prefix = packet.at("heap_prefix").get<std::string>();
+                control["property_bag"][heap] = "";
+                // Read the bounds and data from the same packet. Separate offset bindings
+                // could briefly slice a new packet with the previous packet's addresses.
+                decode("(('" + prefix + "' + (('%.' + (" + start + " + " + size +
+                           ") + 's') * #__jxp)) - (('%.' + " + start + " + 's') * #__jxp))", heap);
+            }
+        }
         const auto frameStart = [&](const Field& field) {
             for (const auto& frame : packet.at("frames"))
                 if (frame.at("name") == field.section)
@@ -549,7 +577,8 @@ public:
                 const auto at = field.offset - frameStart(field);
                 control["property_bag"][data] = "";
                 packetText(control, field, "", data, "", nativeMember(field.name), width,
-                           [&](uint64_t b, uint64_t e) { return number(frame, at + b, at + e); });
+                           [&](uint64_t b, uint64_t e) { return number(frame, at + b, at + e); }, false,
+                           packetHeap(packet, field.section));
                 for (auto k = start; k < control["bindings"].size(); ++k)
                     control["bindings"][k]["binding_condition"] = "visibility_changed";
                 for (const auto& [key, fields] : field.variants) {
@@ -574,7 +603,7 @@ public:
             binding.erase("__jx_verbatim");
         return control;
     }
-    // Relay frame headers and the packet. Consumers extract only the fields they use.
+    // Relay stable frame headers and heap inputs to the owner.
     void relayPackets() {
         for (const auto& owner : packetOwners) {
             rowOwners.push_back(owner);
@@ -583,10 +612,10 @@ public:
             std::vector<std::pair<std::string, Json>> properties = {{"#__jxhs", 0}};
             for (const auto& frame : structure.frame.at("frames"))
                 properties.push_back({sectionProperty(frame.at("name")), ""});
-            bool needsPacket = false;
+            std::set<std::string> heaps;
             for (const auto& field : structure.fields)
                 if (arrayField(field)) {
-                    needsPacket = true;
+                    heaps.insert(packetHeap(structure.frame, field.section));
                     properties.push_back({packetString("n", field), 0});
                     properties.push_back({packetString("a", field), 0});
                 } else if (!field.variants.empty()) {
@@ -594,9 +623,9 @@ public:
                     for (const auto& [key, fields] : field.variants)
                         properties.push_back({variantProperty(field, key), ""});
                 } else if (textField(field))
-                    needsPacket = true;
-            if (needsPacket)
-                properties.push_back({"#__jxp", ""});
+                    heaps.insert(packetHeap(structure.frame, field.section));
+            for (const auto& heap : heaps)
+                properties.push_back({heap, ""});
             if (!node.contains("bindings"))
                 node["bindings"] = Json::array();
             for (const auto& [property, initial] : properties) {
@@ -632,7 +661,7 @@ public:
                 if (!used.contains(field.name))
                     continue;
                 const auto stride = structure.frame.at("fields").at(field.name).at("stride").get<uint64_t>();
-                std::string previous = "#__jxp";
+                std::string previous = packetHeap(structure.frame, field.section);
                 for (const auto& [index, needs] : used.at(field.name)) {
                     const auto live = rowProperty(field, index, "live");
                     bind(live, "(" + packetString("n", field) + " > " + std::to_string(index) + ")", false);
@@ -810,7 +839,7 @@ public:
             return packetText(consumer, *found, info, target, source, nativeMember(found->name),
                               packet.at("address_width").get<uint64_t>(), [&](uint64_t begin, uint64_t end) {
                                   return number(sectionProperty(found->section), at + begin, at + end);
-                              });
+                              }, false, packetHeap(packet, found->section));
         }
         const auto direct = [&](const Field& field) {
             const auto begin = field.offset - frameStart(field);
@@ -839,7 +868,7 @@ public:
     template <typename Slice>
     std::string packetText(Json& consumer, const Field& field, const std::string& info,
                            const std::string& target, const std::string& source, const std::string& id,
-                           uint64_t width, Slice digits, bool row = false, const std::string& heap = "#__jxp") {
+                           uint64_t width, Slice digits, bool row, const std::string& heap) {
         const std::string prefix = row ? "#__jxr" : "#__jx";
         const auto o = prefix + "o_" + id, e = prefix + "e_" + id, n = prefix + "c_" + id;
         if (!consumer.contains("bindings"))
@@ -915,9 +944,10 @@ public:
         if (!consumer.contains("property_bag"))
             consumer["property_bag"] = Json::object();
         auto& bag = consumer["property_bag"];
-        if (!source.empty() && !bag.contains("#__jxp")) {
-            bag["#__jxp"] = "";
-            rawBinding(consumer, "#__jxp", "#__jxp", source);
+        const auto heap = packetHeap(structure.frame, array->section);
+        if (!source.empty() && !bag.contains(heap)) {
+            bag[heap] = "";
+            rawBinding(consumer, heap, heap, source);
         }
         if (!bag.contains(packetString("a", *array))) {
             bag[packetString("a", *array)] = 0;
@@ -935,7 +965,7 @@ public:
             bag[record] = "";
             rawBinding(consumer,
                        "((':' + (('%.' + (" + base + " + " + std::to_string(stride) +
-                           ") + 's') * #__jxp)) - (('%.' + " + base + " + 's') * #__jxp))",
+                           ") + 's') * " + heap + ")) - (('%.' + " + base + " + 's') * " + heap + "))",
                        record);
         }
         const auto rowSlice = [&](uint64_t begin, uint64_t end) {
@@ -965,7 +995,7 @@ public:
             [&](uint64_t begin, uint64_t end) {
                 return rowSlice(field->offset + begin, field->offset + end);
             },
-            true);
+            true, heap);
     }
     struct PacketPlan {
         std::string owner, property;

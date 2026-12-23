@@ -335,6 +335,35 @@ int main() {
               "Only gated sources reach a static row and its children");
         check(countReads(slotOwner, "* #__jxp)") == 1,
               "Only the first packet gate watches the raw packet");
+        const auto isolated = ok(V10 + R"jx(
+!structure Row { Text: ResizableString; }
+!structure Details { Title: ConstantString<8>; Rows: ResizableArray<Row, 2>; }
+!structure Hud { Main: Details; Notice: ResizableString; Air: Radix<10>; }
+!transport(Binding, "#hud_title_text_string", FrameHeaps);
+!compiler_assert(!validate(Hud));
+{"root":{"controls":[{"owner":{"controls":[!use Hud as p;
+ {"title":{"text":!ref(p.Main.Title)}},{"notice":{"text":!ref(p.Notice)}},
+ {"slot":{"text":!ref(p.Main.Rows[0].Text)}},
+ {"dynamic":{"text":!ref(p.Main.Rows[!ref(this.property.index)].Text)}}
+]}}]}})jx");
+        const auto& split = isolated.layout["structures"]["Hud"]["packet"];
+        check(split["heap_size_offset"] == 20 && split["heap_prefix"] == "JSONUIC/" &&
+                  split["frames"][0]["directory_at"] == 25 && split["frames"][2]["directory_at"] == 65 &&
+                  split["frames"][0]["offset"] == 87 && split["frames"][1]["offset"] == split["frames"][0]["end"] &&
+                  split["heap_start"] == split["frames"][2]["end"].get<int>() + 2,
+              "The directory precedes contiguous fixed frames and separate heaps");
+        const auto& holder = find(isolated.document, "owner");
+        check(countReads(holder, "#__jxp") == 0 && countReads(holder, "* #__jxheap_Main") == 1 &&
+                  holder.dump().find("#__jxheap_Air") == std::string::npos,
+              "Static slots only watch their frame heap and numeric frames have no heap decoder");
+        for (const std::string name : {"title", "notice", "dynamic"}) {
+            const auto& child = find(isolated.document, name);
+            check(countReads(child, "#__jxp") == 0 &&
+                      countReads(child, name == "notice" ? "#__jxheap_Notice" : "#__jxheap_Main") > 0,
+                  "A text or dynamically indexed row only reads its own frame heap");
+        }
+        error(V10 + R"jx(!structure P { Text: ResizableString; } !transport(Binding, "#x", Unknown); {})jx",
+              "Expected FrameHeaps");
         auto pastEnd = slots;
         pastEnd.replace(pastEnd.find("!max_length(Inspect.Liquids)"), std::string("!max_length(Inspect.Liquids)").size(), "12");
         error(pastEnd, "ResizableArray index out of bounds");
