@@ -348,6 +348,37 @@ int main() {
         error(V10 + R"({"proof":!reflect(Missing)})", "Unknown structure");
         error(V10 + R"(!const A = ["x"]; {"proof":A[1]})", "out of bounds");
         error(V10 + R"(!structure T { N: Boolean; } {"proof":!reflect(T).unknown})", "Unknown static member");
+        const std::string variants = R"jx(!language 10;
+!enum Kind : Radix<3> { None = 0; Boiler = 2; Pump = 1; }
+!structure Base { Type: Kind; }
+!structure Boiler !inherit(Base) { Temperature: Radix<1000>; Text: ResizableString; }
+!structure Pump !inherit(Base) { Flow: Boolean; }
+!structure Packet { Frame: Variant<Base>; } !transport(Binding, "#hud_title_text_string");
+!structure Other { Wrong: Boolean; }
+{"root":{"controls":[{"owner":{"controls":[!use Packet as p;
+ !for item in !reflect(Base).derived {"panel_${item.name}":{"type":"panel","count":!length(item.own_fields),"visible":!expr(!ref(p.Frame.Type) = Kind.!name(item.name))}},
+ {"group":{"type":"panel","controls":[
+    {"left":{"type":"label","text":!ref(p.Frame.!cast(Boiler).Text),"property_bag":{"#a":!ref(p.Frame.!cast(Boiler).Temperature)}}},
+    {"right":{"type":"label","property_bag":{"#b":!ref(p.Frame.!cast(Boiler).Temperature)}}}
+ ]}}
+]}}]}}
+)jx";
+        const auto selected = ok(variants);
+        const auto& variantLayout = selected.layout.at("structures").at("Packet").at("packet").at("fields");
+        check(variantLayout.size() == 2 && variantLayout["Frame.Payload"]["variants"]["Boiler"]["stride"] == 18 &&
+                  variantLayout["Frame.Payload"]["variants"]["Pump"]["stride"] == 1 &&
+                  find(selected.document, "panel_Boiler")["count"] == 2,
+              "A single tag and payload select different record layouts without repeating the inherited tag");
+        check(countReads(find(selected.document, "p"), "* #__jxf_Frame") == 3 &&
+                  countReads(find(selected.document, "group"), "* #__jxv_") == 1 &&
+                  countReads(find(selected.document, "right"), "* #__jxv_") == 0 &&
+                  countReads(find(selected.document, "left"), "* #__jxv_") == 3,
+              "Read the tag and pointers once, share cast temperature, keep text local");
+        auto badCast = variants;
+        badCast.replace(badCast.find("!cast(Boiler)"), 13, "!cast(Other)");
+        error(badCast, "Invalid variant cast");
+        error(V10 + "!structure Base { Type: Boolean; } !structure P { Data: Variant<Base>; } {}",
+              "zero-based enum");
         // A bounded packet sizes its addresses from the fixed part and heap capacity.
         const auto bounded = ok(V10 + R"(!structure P { A: ConstantString<4>; B: ResizableString<10>; C: Radix<10>; }
 !transport(Binding, "#b"); {"r":{"controls":[{"h":{"controls":[!use P as p;]}}]}})");

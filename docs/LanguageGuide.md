@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **10**, compiler **0.1.0-alpha.51**. The compiler produces ordinary
+Language version **10**, compiler **0.1.0-alpha.52**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -312,6 +312,35 @@ identifiers are rejected. Static arrays support zero-based indexing, including c
 access such as `MACHINES[0].fields[1].type`. `!length` folds static arrays, string constants
 (Unicode code points), fixed array members such as `Settings.Flags`, and reflection arrays.
 The existing `!length(!ref(...))` packet syntax is unchanged.
+
+### One active frame layout
+
+A language 10 packet can store a tagged variant. Declare the base with just a zero-based
+enum named `Type`. Each derived structure must have a distinct matching enum member.
+An unused member such as `None` can represent an inactive frame.
+
+```jsonui
+!enum MachineKind : Radix<3> { None = 0; Oven = 1; Pump = 2; }
+!structure Inspect { Type: MachineKind; }
+!structure Oven !inherit(Inspect) { Temperature: Radix<1000>; }
+!structure Pump !inherit(Inspect) { Flow: ResizableString; }
+!structure Packet { Frame: Variant<Inspect>; } !transport(Binding, "#hud_title_text_string");
+```
+
+Read `!ref(p.Frame.Type)` to select the panel. Inside it, `!ref(p.Frame.!cast(Oven).Temperature)`
+resolves a field offset at compile time. The cast emits no binding. In a static loop over
+`!reflect(Inspect).derived`, use `MachineKind.!name(item.name)` for the selector and
+`!cast(!name(item.name))` for the layout. Each descriptor's `own_fields` excludes inherited
+members. Declare all cases before using `Variant`. Case fields can be numbers and strings,
+including nested structures of those fields, without transforms.
+
+The layout exposes `Frame.Type` and a single heap string `Frame.Payload`. Its `variants` map
+gives each case's `stride` and `fields`. After the standard three-byte text lead, write one
+record using the same decimal digits as an array row, followed by its strings with their
+own leads. Record offsets start after the payload lead. String pointers count bytes from
+the beginning of that lead. Selectors route the payload once at the packet latch. Inactive
+layouts receive an empty input. Only the selected layout's values are meaningful.
+
 
 ## Item slots, offsets and metadata
 

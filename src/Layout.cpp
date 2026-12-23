@@ -276,13 +276,10 @@ void packetLayout(Structure& s, int languageVersion) {
             if (f.transform.is_array())
                 field["transform"] = f.transform;
         };
-        if (f.kind == "radix") {
-            numberInfo(f, field);
-        } else if (arrayField(f)) {
-            // [count][offset]: the rows start at offset, each `stride` digits, in row order.
+        const auto record = [&](std::vector<Field>& fields) {
             Json rows = Json::object();
             uint64_t at = 0;
-            for (auto& row : f.rows) {
+            for (auto& row : fields) {
                 row.offset = at;
                 row.width = fieldWidth(row, width);
                 Json entry = {{"kind", row.kind}, {"relative_offset", at}, {"width", row.width}};
@@ -302,15 +299,28 @@ void packetLayout(Structure& s, int languageVersion) {
                 rows[row.name] = std::move(entry);
                 at += row.width;
             }
+            return Json{{"stride", at}, {"fields", std::move(rows)}};
+        };
+        if (f.kind == "radix") {
+            numberInfo(f, field);
+        } else if (arrayField(f)) {
+            // [count][offset]: the rows start at offset, each `stride` digits, in row order.
+            auto row = record(f.rows);
             field.update({{"count_at", f.offset},
                           {"offset_at", f.offset + width},
                           {"max_rows", f.max},
-                          {"stride", at},
-                          {"row_fields", std::move(rows)}});
+                          {"stride", row.at("stride")},
+                          {"row_fields", std::move(row.at("fields"))}});
         } else {
             // ConstantString: [offset][characters]; ResizableString: [offset][end][characters].
             f.heap = int64_t(strings.size());
             strings.push_back(f.name);
+            for (auto& [key, fields] : f.variants) {
+                auto entry = record(fields);
+                if (entry.at("stride").get<uint64_t>() >= FrameCeiling)
+                    throw Failure("Variant record exceeds packet ceiling", f.source);
+                field["variants"][key] = std::move(entry);
+            }
             field["string_index"] = f.heap;
             field["offset_at"] = f.offset;
             if (f.kind == "string") {

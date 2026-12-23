@@ -64,6 +64,8 @@ struct Field {
     std::string section;
     // ResizableArray (kind "array"): the row's fields with row-relative names; max is the row limit.
     std::vector<Field> rows;
+    // Variant<Base> payload, keyed by the inherited Type enum member.
+    std::map<std::string, std::vector<Field>> variants;
 };
 struct Structure {
     std::string name, collection = "container_items";

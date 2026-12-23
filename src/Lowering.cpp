@@ -478,6 +478,12 @@ public:
     static std::string packetString(const std::string& kind, const Field& field) {
         return "#__jx" + kind + "_" + nativeMember(field.name);
     }
+    static std::string variantPrefix(const Field& payload) {
+        return payload.name.substr(0, payload.name.size() - std::string("Payload").size());
+    }
+    static std::string variantProperty(const Field& payload, const std::string& key) {
+        return packetString("v", payload) + "_" + key;
+    }
     Json packetControl(const Instance& i) {
         const auto& packet = i.structure.frame;
         const std::string binding = packet.at("binding"), header = packet.at("header");
@@ -524,6 +530,31 @@ public:
             throw Failure("Missing packet frame", field.source);
         };
         for (const auto& field : i.structure.fields) {
+            if (!field.variants.empty()) {
+                // Select once at the packet latch. Unselected cases keep an empty input even
+                // when the packet changes, so their view bindings see no new values.
+                const auto& tag = packet.at("fields").at(variantPrefix(field) + "Type");
+                const auto type = packetString("tag", field);
+                const auto data = packetString("data", field);
+                const auto frame = sectionProperty(field.section);
+                const auto pos = tag.at("relative_offset").get<uint64_t>();
+                control["property_bag"][type] = 0;
+                decode(number(frame, pos, pos + tag.at("width").get<uint64_t>()), type);
+                const auto start = control["bindings"].size();
+                const auto at = field.offset - frameStart(field);
+                control["property_bag"][data] = "";
+                packetText(control, field, "", data, "", nativeMember(field.name), width,
+                           [&](uint64_t b, uint64_t e) { return number(frame, at + b, at + e); });
+                for (auto k = start; k < control["bindings"].size(); ++k)
+                    control["bindings"][k]["binding_condition"] = "visibility_changed";
+                for (const auto& [key, fields] : field.variants) {
+                    const auto property = variantProperty(field, key);
+                    const auto value = tag.at("enum").at("members").at(key).dump();
+                    control["property_bag"][property] = "";
+                    decode("(('%.' + ((" + type + " = " + value + ") * 99999) + 's') * " + data + ")", property);
+                }
+                continue;
+            }
             if (!arrayField(field))
                 continue;
             // Row count and the offset of row 0; rows slice the packet themselves.
@@ -552,6 +583,10 @@ public:
                     needsPacket = true;
                     properties.push_back({packetString("n", field), 0});
                     properties.push_back({packetString("a", field), 0});
+                } else if (!field.variants.empty()) {
+                    properties.push_back({packetString("tag", field), 0});
+                    for (const auto& [key, fields] : field.variants)
+                        properties.push_back({variantProperty(field, key), ""});
                 } else if (textField(field))
                     needsPacket = true;
             if (needsPacket)
@@ -597,6 +632,52 @@ public:
         }
         if (const auto row = member.find("[#]"); row != std::string::npos)
             return rowRef(structure, r, member.substr(0, row), member.substr(row + 3), consumer, target, source);
+        for (const auto& field : structure.fields) {
+            if (field.variants.empty())
+                continue;
+            const auto prefix = variantPrefix(field);
+            if (member == prefix + "Type" && info.empty()) {
+                view(consumer, packetString("tag", field), target, source);
+                return target;
+            }
+            if (!member.starts_with(prefix + "!"))
+                continue;
+            const auto dot = member.find('.', prefix.size() + 1);
+            const auto key = member.substr(prefix.size() + 1, dot - prefix.size() - 1);
+            if (!field.variants.contains(key))
+                throw Failure("Invalid variant cast to '" + key + "'", span);
+            const auto& fields = field.variants.at(key);
+            const auto leaf = member.substr(dot + 1);
+            const auto value = std::find_if(fields.begin(), fields.end(), [&](const auto& f) { return f.name == leaf; });
+            if (value == fields.end())
+                throw Failure("Unknown variant member '" + key + "." + leaf + "'", span);
+            c.result.references.push_back({getSpan(r.at("member_source")), value->source});
+            const auto prop = variantProperty(field, key);
+            // Each payload starts with the packet's three-byte text lead. Its digits use
+            // record-relative offsets, and its string pointers are relative to the payload.
+            const auto at = 3 + value->offset;
+            if (textField(*value)) {
+                if (info == "max_length") {
+                    if (value->max < 0)
+                        throw Failure("Unbounded variant string has no !max_length", span);
+                    return std::to_string(value->max);
+                }
+                return packetText(consumer, *value, info, target, source, nativeMember(field.name + "." + key + "." + leaf),
+                                  packet.at("address_width").get<uint64_t>(), [&](uint64_t b, uint64_t e) {
+                                      return number(prop, at + b, at + e);
+                                  }, false, prop);
+            }
+            if (!info.empty())
+                throw Failure("!" + info + " takes a string or an array", span);
+            const auto digits = number(prop, at, at + value->width);
+            if (!value->min)
+                return sliceInto(consumer, digits, target, source);
+            const auto raw = "#__jxr_" + std::to_string(bindingId++);
+            consumer["property_bag"][raw] = 0;
+            rawBinding(consumer, digits, raw, source);
+            view(consumer, "(" + raw + " + " + std::to_string(value->min) + ")", target);
+            return target;
+        }
         const auto found = std::find_if(structure.fields.begin(), structure.fields.end(),
                                         [&](const auto& f) { return f.name == member; });
         if (found != structure.fields.end() && arrayField(*found)) {
@@ -672,7 +753,7 @@ public:
     template <typename Slice>
     std::string packetText(Json& consumer, const Field& field, const std::string& info,
                            const std::string& target, const std::string& source, const std::string& id,
-                           uint64_t width, Slice digits, bool row = false) {
+                           uint64_t width, Slice digits, bool row = false, const std::string& heap = "#__jxp") {
         const std::string prefix = row ? "#__jxr" : "#__jx";
         const auto o = prefix + "o_" + id, e = prefix + "e_" + id, n = prefix + "c_" + id;
         if (!consumer.contains("bindings"))
@@ -700,13 +781,13 @@ public:
             view(consumer, "(" + e + " - " + o + " - 3)", target);
             return target;
         }
-        if (!source.empty() && !bag.contains("#__jxp")) {
-            bag["#__jxp"] = "";
-            rawBinding(consumer, "#__jxp", "#__jxp", source);
+        if (!source.empty() && !bag.contains(heap)) {
+            bag[heap] = "";
+            rawBinding(consumer, heap, heap, source);
         }
         const auto begin = target == "#texture" ? "(" + o + " + 3)" : o;
         rawBinding(consumer,
-                   "((('%.' + " + e + " + 's') * #__jxp) - (('%.' + " + begin + " + 's') * #__jxp))", target);
+                   "((('%.' + " + e + " + 's') * " + heap + ") - (('%.' + " + begin + " + 's') * " + heap + "))", target);
         return target;
     }
     std::string rowRef(const Structure& structure, const Json& r, const std::string& arrayName,

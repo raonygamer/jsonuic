@@ -330,7 +330,12 @@ Json Parser::reflect(const std::string& name, const SourceSpan& span) {
     const auto& structure = module.structures.at(name);
     c.result.references.push_back({span, structure.source});
     const auto descriptor = [](const Structure& type) {
+        Json own = Json::array();
+        for (const auto& member : type.members)
+            if (member.at("owner") == type.name)
+                own.push_back(member);
         return Json{{"name", type.name},
+                    {"own_fields", std::move(own)},
                     {"fields", type.members},
                     {"base", type.bases.empty() ? "" : type.bases.front()}};
     };
@@ -655,7 +660,7 @@ Token Parser::constantToken() {
     const auto& enumeration = module.enumerations.at(token.text);
     const auto typeSource = token.span;
     expect(".");
-    const auto member = identifier();
+    const auto member = memberName();
     if (!enumeration.members.contains(member.text))
         throw Failure("Unknown enum member '" + token.text + "." + member.text + "'", member.span);
     c.result.references.push_back({typeSource, enumeration.source});
@@ -939,6 +944,45 @@ std::vector<Field> Parser::fieldType(const std::string& name, const SourceSpan& 
             {owner.name + "." + name, "field", "Array; " + std::to_string(count) + " elements", source});
         return result;
     }
+    if (type.text == "Variant") {
+        requireVersion(10, "Variant", type.span);
+        expect("<");
+        const auto base = typeIdentifier();
+        expect(">");
+        const auto cases = reflect(base.text, base.span).at("derived");
+        const auto& parent = module.structures.at(base.text);
+        if (parent.fields.size() != 1 || parent.fields.front().name != "Type" ||
+            !parent.fields.front().enumInfo.is_object() || parent.fields.front().min != 0 ||
+            parent.fields.front().transform.is_array() || parent.transport == "Binding")
+            throw Failure("Variant base must declare only a zero-based enum field named Type", base.span);
+        if (cases.empty())
+            throw Failure("Variant needs at least one derived structure", base.span);
+        auto tag = parent.fields.front();
+        tag.name = name + ".Type";
+        tag.source = source;
+        field.name = name + ".Payload";
+        field.kind = "heap";
+        field.max = -1;
+        std::set<int64_t> tags;
+        for (const auto& item : cases) {
+            const auto key = item.at("name").get<std::string>();
+            const auto& child = module.structures.at(key);
+            const auto& members = tag.enumInfo.at("members");
+            if (!members.contains(key) || !tags.insert(members.at(key).get<int64_t>()).second)
+                throw Failure("Variant needs a distinct Type enum member for '" + key + "'", child.source);
+            if (child.transport == "Binding" || child.fields.empty() || child.fields.front().name != "Type")
+                throw Failure("Variant cases must inherit the tag and have no Binding transport", child.source);
+            auto& fields = field.variants[key];
+            for (const auto& leaf : child.fields) {
+                if (leaf.name == "Type")
+                    continue;
+                if ((leaf.kind != "radix" && !textField(leaf)) || !leaf.variants.empty() || leaf.transform.is_array())
+                    throw Failure("Variant fields must be numbers or strings without transforms", leaf.source);
+                fields.push_back(leaf);
+            }
+        }
+        return {tag, field};
+    }
     if (type.text == "ResizableArray") {
         requireVersion(10, "ResizableArray", type.span);
         c.result.symbols.push_back({"ResizableArray", "builtin type", "Packet rows sized at runtime", type.span});
@@ -956,7 +1000,7 @@ std::vector<Field> Parser::fieldType(const std::string& name, const SourceSpan& 
         if (count < 1 || count > 10000)
             throw Failure("ResizableArray needs a row limit in 1..10000", type.span);
         for (const auto& leaf : nested.fields) {
-            if (leaf.kind != "radix" && !textField(leaf))
+            if ((leaf.kind != "radix" && !textField(leaf)) || !leaf.variants.empty())
                 throw Failure("ResizableArray rows hold numbers and strings; '" + leaf.name + "' is " + leaf.kind,
                               row.span);
             if (leaf.transform.is_array())
@@ -1050,7 +1094,8 @@ void Parser::structure(bool exported) {
     if (module.builtinAliases.contains(name.text) || name.text == "Radix" || name.text == "Boolean" ||
         name.text == "Array" || name.text == "Integer" || name.text == "Control" || name.text == "Type" ||
         name.text == "String" || name.text == "ItemSlot" || name.text == "Instance" ||
-        name.text == "ConstantString" || name.text == "ResizableString" || name.text == "ResizableArray")
+        name.text == "ConstantString" || name.text == "ResizableString" || name.text == "ResizableArray" ||
+        name.text == "Variant")
         throw Failure("Reserved type name", name.span);
     std::map<std::string, size_t> fieldSymbols;
     std::set<std::string> memberNames;
@@ -2064,6 +2109,7 @@ Json Parser::reference() {
     auto member = memberName();
     bool present = false;
     Json rowIndex;
+    bool cast = false;
     while (peek().text == "." || peek().text == "[") {
         if (accept("[")) {
             requireVersion(6, "Structure array references", tokens[position - 1].span);
@@ -2085,6 +2131,24 @@ Json Parser::reference() {
             member.span.end = expect("]").span.end;
         } else {
             expect(".");
+            if (accept("!cast")) {
+                requireVersion(10, "!cast", tokens[position - 1].span);
+                if (cast)
+                    fail("A reference takes one variant cast");
+                expect("(");
+                auto type = memberName();
+                if (templateArguments.contains(type.text) && templateArguments.at(type.text).kind == "Type")
+                    type.text = templateArguments.at(type.text).value.get<std::string>();
+                if (!module.structures.contains(type.text))
+                    throw Failure("Unknown variant structure '" + type.text + "'", type.span);
+                c.result.references.push_back({type.span, module.structures.at(type.text).source});
+                member.text += ".!" + type.text;
+                member.span.end = expect(")").span.end;
+                cast = true;
+                if (peek().text != ".")
+                    fail("Select a field after !cast");
+                continue;
+            }
             const auto segment = memberName();
             if (segment.text == "present" && peek().text == ")") {
                 present = true;
