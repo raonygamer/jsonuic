@@ -6,6 +6,8 @@ if(NOT TARGET nlohmann_json::nlohmann_json)
 endif()
 add_library(jsonuic_compiler src/Compiler.cpp src/ObjectFile.cpp src/ObjectIncremental.cpp src/LanguageDocumentation.cpp src/Lexer.cpp src/Parser.cpp src/Layout.cpp src/FreePacking.cpp src/Lowering.cpp src/Requirements.cpp src/BindingOptimization.cpp src/NativeExpression.cpp src/ControlTreeOptimization.cpp src/PayloadTransportOptimization.cpp src/DecoderPlacement.cpp src/Emission.cpp)
 add_library(jsonuic::Compiler ALIAS jsonuic_compiler)
+# Sources and emitted literals are UTF-8 (frame text leads, documentation).
+target_compile_options(jsonuic_compiler PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
 target_compile_features(jsonuic_compiler PUBLIC cxx_std_20)
 target_include_directories(jsonuic_compiler PUBLIC include)
 find_package(Threads REQUIRED)

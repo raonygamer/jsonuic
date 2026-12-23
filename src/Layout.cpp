@@ -145,7 +145,7 @@ void frameLayout(Structure& s) {
                   {"fixed_size", offset},
                   {"heap_start", offset},
                   {"heap_length_width", decimalDigits(budget)},
-                  {"text_lead", "\u00a7r"},
+                  {"text_lead", "\xC2\xA7r"}, // UTF-8 "§r", independent of the execution charset.
                   {"sections", sections},
                   {"fields", fields},
                   {"heap", heap}};
