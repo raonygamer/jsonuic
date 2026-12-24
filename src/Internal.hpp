@@ -41,6 +41,7 @@ struct Token {
 struct EnumMember {
     int64_t value;
     SourceSpan source;
+    size_t ordinal = 0;
 };
 struct Enumeration {
     std::string name;
@@ -110,6 +111,7 @@ struct Constant {
     Json value;
     SourceSpan source;
     bool exported;
+    std::string elementEnum = {}; // Element type of a reflected enum array.
 };
 struct Optimization {
     bool fold = true, constexprExpressions = true, bindings = true, trees = true, payloads = true;

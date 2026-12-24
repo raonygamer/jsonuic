@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **10**, compiler **0.1.0-alpha.56**. The compiler produces ordinary
+Language version **10**, compiler **0.1.0-alpha.57**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -392,6 +392,57 @@ The host resolves relative paths, `@shared/...` and workspace aliases configured
 in `jsonui.config.json`. Configured scope roots prevent traversal outside their
 directory. The pure compiler performs no filesystem IO; its callback can read
 unsaved buffers and its dependency list lets the host invalidate cached output.
+
+## Selecting controls by enum
+
+In language 10, `!reflect<PanelType>::elements_ordered` returns a compile-time array
+of enum values in declaration order. It preserves gaps, explicit values and aliases.
+Use it directly in a static loop or bind it to a constant.
+
+```jsonui
+!language 10;
+!enum PanelType : Radix<8> { Pump = 5; Compressor = 2; }
+!const Array<PanelType> PANELS = !reflect<PanelType>::elements_ordered;
+
+!select_group<PanelType> PanelControlSelect !templated_as<... A> [
+    !select_as<PanelType::Pump>
+    !template<... T>
+    "pump<A>": { "type": "panel", "layer": T[0] },
+
+    !select_as<PanelType::Compressor>
+    !template<Integer Layer>
+    "compressor<A>": { "type": "panel", "layer": Layer }
+];
+
+{
+    "namespace": "example",
+    "root": {
+        "type": "panel",
+        "controls": [
+            !for type in PANELS {
+                !insert_control(!select_from<PanelControlSelect, 3>(type))
+            }
+        ]
+    }
+}
+```
+
+The group can appear before the document or among its root definitions.
+`!select_as` maps an enum value to a control. Two entries cannot claim the same
+value, including aliases. Looking up a missing value is a compile-time error.
+A group without parameters can omit `!templated_as`, the `<A>` suffix and
+`!template`. Use `!select_from<Group>(type)` to supply no arguments.
+
+`!templated_as<... A>` names the argument list supplied after the group name
+in `!select_from<Group, ...>(type)`. The selected control forwards that list
+through `<A>`. A typed template checks each argument, including `Instance<S>`
+references to ancestor data. A variadic `!template<... T>` exposes static
+values as an array supporting `T[i]` and `!length(T)`.
+
+Insertion expands into an ordinary control instance. The example emits Pump
+first, then Compressor, with no lookup bindings. Use an explicit `visible`
+expression in each panel to compare its enum value against the runtime frame
+type. Runtime references cannot choose a template at compile time.
 
 ## Templates and repetition
 

@@ -13,7 +13,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Result, verbose, languageVersion, document, l
                                    optimizationStatistics)
 } // namespace jsonuic
 namespace jsonuic::detail {
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(EnumMember, value, source)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(EnumMember, value, source, ordinal)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Enumeration, name, min, max, source, exported, members)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Field, name, kind, collection, scope, condition, min, max, radix,
                                    multiplier, slot, source, explicitCollection, enumInfo, transform,
@@ -23,7 +23,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Structure, name, collection, fields, source, 
                                    binding, explicitTransport, frame, members, bases, packet)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(LayoutSelection, control, source)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(LayoutEmission, selections, destination, source)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Constant, value, source, exported)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Constant, value, source, exported, elementEnum)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Optimization, fold, constexprExpressions, bindings, trees, payloads,
                                    decoders, relays, placement, names)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(BuiltinAlias, target, source, exported)

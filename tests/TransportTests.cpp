@@ -223,6 +223,73 @@ int main() {
 
         // Language 10 packets.
         const std::string V10 = "!language 10;\n";
+        const std::string select = V10 + R"jx(
+!compiler optimize disable;
+!enum PanelType : Radix<8> { Pump = 5; Compressor = 2; }
+!const Array<PanelType> PANELS = !reflect<PanelType>::elements_ordered;
+!select_group<PanelType> PanelControlSelect !templated_as<... A> [
+    !select_as<PanelType::Compressor>
+    !template<String Text, PanelType Level>
+    "compressor<A>": {"type":"panel","name":Text,"layer":Level},
+    !select_as<PanelType::Pump>
+    !template<... T>
+    "pump<A>": {"type":"panel","name":T[0],"layer":T[1],"count":!length(T)}
+];
+{"namespace":"test","root":{"type":"panel","count":!length(PANELS),"controls":[
+    !for type in PANELS {
+        !insert_control(!select_from<PanelControlSelect, "a,b", type>(type))
+    }
+]}})jx";
+        const auto panels = ok(select);
+        const auto& instances = panels.document.at("root").at("controls");
+        check(instances.size() == 2 && panels.document.at("root").at("count") == 2 &&
+                  instances[0].begin().key().starts_with("pump@test.") &&
+                  instances[1].begin().key().starts_with("compressor@test."),
+              "Reflected enum values preserve declaration order regardless of name, value or group order");
+        const auto& pump = panels.document.at(instances[0].begin().key().substr(std::string("pump@test.").size()));
+        const auto& compressor = panels.document.at(instances[1].begin().key().substr(std::string("compressor@test.").size()));
+        check(pump.at("name") == "a,b" && pump.at("layer") == 5 && pump.at("count") == 2 &&
+                  compressor.at("layer") == 2 && compressor.at("name") == "a,b" &&
+                  panels.document.dump().find("bindings") == std::string::npos,
+              "A pack or a typed template receives the selection arguments without runtime selection bindings");
+        const auto inlineGroup = ok(V10 + R"jx(
+!enum Mode : Radix<4> { Off; On; }
+!structure Data { State: Mode; } !transport(Binding, "#title");
+{"namespace":"test","root":{"controls":[{"owner":{"controls":[!use Data as p;
+    !for type in !reflect<Mode>::elements_ordered {
+        !insert_control(!select_from<Panels, p>(type))
+    }
+]}}]},
+!select_group<Mode> Panels !templated_as<... A> [
+    !select_as<Mode::Off> !template<Instance<Data> F> "off<A>": {"visible":!expr(!ref(F.State) = Mode::Off)},
+    !select_as<Mode::On> !template<Instance<Data> F> "on<A>": {"visible":!expr(!ref(F.State) = Mode::On)}
+];
+})jx");
+        check(find(inlineGroup.document, "off")["$jx_instance_F"] == "owner" &&
+                  find(inlineGroup.document, "on")["$jx_instance_F"] == "owner",
+              "Root selection declarations can follow uses and forward ancestor instances");
+        const std::string choices = V10 + R"jx(
+!enum Mode : Radix<4> { Off; On; }
+!enum Other : Radix<4> { Off; }
+!select_group<Mode> Choices [!select_as<Mode::Off> "off":{"type":"panel"}];
+)jx";
+        const auto pick = [&](const std::string& arg) {
+            return choices + R"jx({"root":{"controls":[!insert_control(!select_from<Choices>()jx" + arg + "))]}}";
+        };
+        check(ok(pick("Mode::Off")).document.at("root").at("controls").size() == 1,
+              "A single selector can instantiate a control without arguments");
+        error(pick("Other::Off"), "static member of Mode");
+        error(pick("Mode::On"), "No selection");
+        error(choices + R"jx({"root":{"controls":[!for v in !reflect<Other>::elements_ordered {
+            !insert_control(!select_from<Choices>(v))
+        }]}})jx", "static member of Mode");
+        error(choices + R"jx(!select_group<Mode> Bad [
+            !select_as<Mode::On> "a":{}, !select_as<Mode::On> "b":{}
+        ]; {})jx", "Duplicate selection");
+        error(choices + R"jx(!select_group<Mode> Bad !templated_as<... Args> [
+            !select_as<Mode::On> !template<... T> "x<Wrong>":{}
+        ]; {})jx", "must forward <Args>");
+        error(V9 + "!select_group<Mode> X []; {}", "requires !language 10");
         const auto packet = ok(V10 + Frame + R"(!compiler_assert(!validate(HudFrame));
 {"namespace":"hud","root":{"type":"panel","controls":[{"holder":{"type":"panel","controls":[!use HudFrame as p;
  {"a":{"type":"label","text":!ref(p.Wrench.Rows[1].Label),"property_bag":{"#c":!ref(p.Wrench.Rows[0].Code),

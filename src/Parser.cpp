@@ -38,7 +38,8 @@ private:
     const Json* staticVariable(const std::string& name) const;
     bool staticLength() const;
     int64_t length();
-    Json staticValue(size_t depth = 0);
+    Json staticValue(size_t depth = 0, std::string* enumType = nullptr);
+    std::map<std::string, std::string> iterationEnums;
     Token memberName();
     void staticLoop(const Token& variable, Json& output, const std::string& path, size_t depth);
     size_t expandedValues = 0;
@@ -103,7 +104,16 @@ private:
     Token typeIdentifier();
     void requireVersion(int minimum, const std::string& feature, const SourceSpan& source) const;
     bool simpleInteger(size_t begin, size_t end) const;
-    void controlTemplate();
+    struct SelectionGroup {
+        Token type;
+        SourceSpan source;
+        std::string pack;
+        std::map<int64_t, std::string> controls;
+    };
+    std::map<std::string, SelectionGroup> selectionGroups;
+    void selectionGroup();
+    Json insertControl(const std::string& path);
+    std::string controlTemplate(const SelectionGroup* group = nullptr);
     void discoverTemplates();
     std::string specializeKey(std::string key, const SourceSpan& source);
     std::string specialize(const std::string& name, const std::vector<TemplateArgument>& arguments,
@@ -228,7 +238,9 @@ void Parser::languageHeader() {
             token.text == "ResizableString" ||
             (token.text == "Instance" && tokens[i + 1].text == "<"))
             requireVersion(9, token.text == "Instance" ? "Instance template parameters" : token.text, token.span);
-        if (packetInfoToken(token.text) || token.text == "!inherit" || token.text == "!reflect" || token.text == "!name")
+        if (packetInfoToken(token.text) || token.text == "!inherit" || token.text == "!reflect" ||
+            token.text == "!name" || token.text == "!select_group" || token.text == "!select_as" ||
+            token.text == "!templated_as" || token.text == "!select_from" || token.text == "!insert_control")
             requireVersion(10, token.text, token.span);
         if (token.text == "#definition" || token.text == "!using" || token.text == "using" ||
             token.text == "!transform")
@@ -352,6 +364,8 @@ Json Parser::reflect(const std::string& name, const SourceSpan& span) {
     return result;
 }
 const Json* Parser::staticVariable(const std::string& name) const {
+    if (const auto it = templateArguments.find(name); it != templateArguments.end() && it->second.kind == "Pack")
+        return &it->second.value;
     if (const auto it = iterations.find(name); it != iterations.end())
         return &it->second;
     if (const auto it = module.constants.find(name);
@@ -399,12 +413,30 @@ int64_t Parser::length() {
     const auto& text = data.get_ref<const std::string&>();
     return std::count_if(text.begin(), text.end(), [](unsigned char ch) { return (ch & 0xc0) != 0x80; });
 }
-Json Parser::staticValue(size_t depth) {
+Json Parser::staticValue(size_t depth, std::string* enumType) {
     if (depth > 128)
         fail("Static value nesting limit exceeded");
     const auto start = peek();
     Json result;
-    if (accept("!reflect")) {
+    if (peek().text == "!reflect" && tokens.at(position + 1).text == "<") {
+        take();
+        expect("<");
+        const auto type = typeIdentifier();
+        expect(">");
+        expect(":");
+        expect(":");
+        expect("elements_ordered");
+        const auto found = module.enumerations.find(type.text);
+        if (found == module.enumerations.end())
+            throw Failure("elements_ordered expects an enum type", type.span);
+        c.result.references.push_back({type.span, found->second.source});
+        if (enumType)
+            *enumType = type.text;
+        result = Json::array();
+        result.get_ref<Json::array_t&>().resize(found->second.members.size());
+        for (const auto& [name, member] : found->second.members)
+            result.at(member.ordinal) = member.value;
+    } else if (accept("!reflect")) {
         expect("(");
         std::string name;
         if (staticVariable(peek().text) || templateArguments.contains(peek().text)) {
@@ -429,6 +461,12 @@ Json Parser::staticValue(size_t depth) {
     } else if (const auto* variable = staticVariable(start.text)) {
         take();
         result = *variable;
+        if (enumType) {
+            if (iterations.contains(start.text) && iterationEnums.contains(start.text))
+                *enumType = iterationEnums.at(start.text);
+            else if (module.constants.contains(start.text))
+                *enumType = module.constants.at(start.text).elementEnum;
+        }
     } else if (start.text.starts_with('"'))
         result = string();
     else if (templateArguments.contains(start.text))
@@ -504,7 +542,8 @@ Token Parser::memberName() {
 }
 void Parser::staticLoop(const Token& variable, Json& output, const std::string& path, size_t depth) {
     requireVersion(10, "Static iteration", variable.span);
-    const auto values = staticValue();
+    std::string enumType;
+    const auto values = staticValue(0, &enumType);
     if (!values.is_array())
         throw Failure("!for expects a static array or range", variable.span);
     if (values.size() > 10000)
@@ -530,11 +569,20 @@ void Parser::staticLoop(const Token& variable, Json& output, const std::string& 
         return;
     }
     const auto body = position;
+    const bool insert = peek().text == "{" && tokens.at(position + 1).text == "!insert_control";
+    iterationEnums[variable.text] = enumType;
     for (const auto& item : values) {
         iterations[variable.text] = item;
         position = body;
+        if (insert)
+            expect("{");
         output.push_back(value(path + "/" + std::to_string(output.size()), depth + 1));
+        if (insert) {
+            accept(";");
+            expect("}");
+        }
     }
+    iterationEnums.erase(variable.text);
     iterations.erase(variable.text);
 }
 Token Parser::typeIdentifier() {
@@ -703,7 +751,11 @@ Token Parser::constantToken() {
     requireVersion(6, "Enum values", token.span);
     const auto& enumeration = module.enumerations.at(token.text);
     const auto typeSource = token.span;
-    expect(".");
+    if (accept(":")) {
+        requireVersion(10, "Scoped enum members", token.span);
+        expect(":");
+    } else
+        expect(".");
     const auto member = memberName();
     if (!enumeration.members.contains(member.text))
         throw Failure("Unknown enum member '" + token.text + "." + member.text + "'", member.span);
@@ -747,20 +799,36 @@ int64_t Parser::integer() {
     }
 }
 void Parser::constant(bool exported) {
+    std::string elementEnum;
+    if (peek().text == "Array" && tokens.at(position + 1).text == "<") {
+        const auto array = take();
+        requireVersion(10, "Static enum arrays", array.span);
+        expect("<");
+        const auto type = typeIdentifier();
+        if (!module.enumerations.contains(type.text))
+            throw Failure("Static enum arrays need an enum element type", type.span);
+        elementEnum = type.text;
+        c.result.references.push_back({type.span, module.enumerations.at(type.text).source});
+        expect(">");
+    }
     auto name = identifier();
     expect("=");
     if (module.constants.contains(name.text))
         throw Failure("Duplicate or reserved declaration '" + name.text + "'", name.span);
-    if (peek().text == "[" || peek().text.starts_with('"') || peek().text == "!reflect" || staticVariable(peek().text)) {
+    if (!elementEnum.empty() || peek().text == "[" || peek().text.starts_with('"') ||
+        peek().text == "!reflect" || staticVariable(peek().text)) {
         requireVersion(10, "Static constants", name.span);
         if (module.structures.contains(name.text) || module.enumerations.contains(name.text) ||
             module.builtinAliases.contains(name.text) || constants.contains(name.text))
             throw Failure("Duplicate declaration '" + name.text + "'", name.span);
-        auto data = staticValue();
+        std::string enumType;
+        auto data = staticValue(0, &enumType);
+        if (!elementEnum.empty() && (enumType != elementEnum || !data.is_array()))
+            throw Failure("Expected a reflected array of " + elementEnum, name.span);
         expect(";");
         if (data.is_number_integer())
             constants[name.text] = data.get<int64_t>();
-        module.constants[name.text] = {data, name.span, exported};
+        module.constants[name.text] = {data, name.span, exported, enumType};
         c.result.symbols.push_back({name.text, "constant", "Static " + std::string(data.type_name()), name.span});
         return;
     }
@@ -884,7 +952,7 @@ void Parser::enumeration(bool exported) {
         }
         if (number < minimum || number > maximum)
             throw Failure("Enum member value exceeds its radix bounds", member.span);
-        enumeration.members[member.text] = {number, member.span};
+        enumeration.members.emplace(member.text, EnumMember{number, member.span, enumeration.members.size()});
         constants[name.text + "." + member.text] = number;
         shadowed[member.text] = {constants.contains(member.text)
                                      ? std::optional<int64_t>(constants.at(member.text))
@@ -1574,13 +1642,25 @@ Parser::TemplateArgument Parser::templateArgument(const TemplateParameter& param
     return argument;
 }
 
-void Parser::controlTemplate() {
+std::string Parser::controlTemplate(const SelectionGroup* group) {
     const auto start = position;
-    auto directive = expect("!template");
-    expect("<");
+    const auto directive = peek();
+    const bool templated = !group || peek().text == "!template";
+    if (templated) {
+        expect("!template");
+        expect("<");
+    }
     ControlTemplate declaration;
     std::set<std::string> names;
-    if (!accept(">")) {
+    if (templated && group && accept(".")) {
+        expect(".");
+        expect(".");
+        TemplateParameter pack;
+        static_cast<Token&>(pack) = identifier();
+        pack.kind = "Pack";
+        declaration.parameters.push_back(pack);
+        expect(">");
+    } else if (templated && !accept(">")) {
         do {
             const auto type = typeIdentifier();
             if (type.text != "Integer")
@@ -1625,6 +1705,14 @@ void Parser::controlTemplate() {
     if (!key.text.starts_with('"'))
         throw Failure("Expected control declaration after !template", key.span);
     declaration.key = Json::parse(key.text).get<std::string>();
+    if (group && !group->pack.empty()) {
+        const auto end = declaration.key.find('@');
+        const auto name = declaration.key.substr(0, end);
+        const auto marker = "<" + group->pack + ">";
+        if (!name.ends_with(marker))
+            throw Failure("Selected control name must forward " + marker, key.span);
+        declaration.key.erase(name.size() - marker.size(), marker.size());
+    }
     const auto name = declaration.key.substr(0, declaration.key.find('@'));
     if (!validIdentifier(name))
         throw Failure("Template control name must be an identifier", key.span);
@@ -1684,7 +1772,144 @@ void Parser::controlTemplate() {
     declaration.requirements = std::move(pendingTemplateRequirements);
     pendingTemplateRequirements.clear();
     templates.emplace(name, std::move(declaration));
+    return name;
 }
+void Parser::selectionGroup() {
+    const auto begin = position;
+    expect("!select_group");
+    expect("<");
+    const auto type = typeIdentifier();
+    expect(">");
+    if (!module.enumerations.contains(type.text))
+        throw Failure("Selection group requires an enum", type.span);
+    const auto& enumeration = module.enumerations.at(type.text);
+    c.result.references.push_back({type.span, enumeration.source});
+    const auto name = identifier();
+    auto [it, inserted] = selectionGroups.emplace(name.text, SelectionGroup{type, name.span, {}, {}});
+    if (!inserted)
+        throw Failure("Duplicate selection group '" + name.text + "'", name.span);
+    auto& group = it->second;
+    c.result.symbols.push_back({name.text, "selection group", type.text, name.span});
+    if (accept("!templated_as")) {
+        expect("<");
+        expect(".");
+        expect(".");
+        expect(".");
+        group.pack = identifier().text;
+        expect(">");
+    }
+    expect("[");
+    while (!accept("]")) {
+        expect("!select_as");
+        expect("<");
+        if (peek().text != type.text)
+            fail("Selection requires a member of " + type.text);
+        const auto member = constantToken();
+        const auto tag = constants.at(member.text);
+        expect(">");
+        if (group.controls.contains(tag))
+            throw Failure("Duplicate selection for " + member.text, member.span);
+        const auto control = controlTemplate(&group);
+        if (group.pack.empty() && !templates.at(control).parameters.empty())
+            throw Failure("Template arguments require !templated_as", member.span);
+        group.controls.emplace(tag, control);
+        if (accept("]"))
+            break;
+        expect(",");
+    }
+    expect(";");
+    templateEnds[begin] = position;
+}
+
+Json Parser::insertControl(const std::string& path) {
+    const auto start = expect("!insert_control");
+    if (!path.substr(0, path.rfind('/')).ends_with("/controls"))
+        throw Failure("!insert_control belongs in a controls array", start.span);
+    expect("(");
+    expect("!select_from");
+    expect("<");
+    const auto name = identifier();
+    const auto found = selectionGroups.find(name.text);
+    if (found == selectionGroups.end())
+        throw Failure("Unknown selection group '" + name.text + "'", name.span);
+    const auto& group = found->second;
+    c.result.references.push_back({name.span, group.source});
+
+    // The trailing enum value selects the signature. Keep the caller's tokens
+    // intact until we know how each argument should be interpreted.
+    std::vector<std::pair<size_t, size_t>> ranges;
+    while (accept(",")) {
+        const auto begin = position;
+        int nesting = 0;
+        while (nesting || (peek().text != "," && peek().text != ">")) {
+            if (peek().text.empty())
+                fail("Unterminated selection arguments");
+            const auto token = take();
+            if (token.text == "<" || token.text == "(" || token.text == "[")
+                ++nesting;
+            if (token.text == ">" || token.text == ")" || token.text == "]")
+                --nesting;
+            if (nesting < 0)
+                throw Failure("Unbalanced selection argument", token.span);
+        }
+        if (begin == position)
+            fail("Expected a selection argument");
+        ranges.emplace_back(begin, position);
+    }
+    expect(">");
+    expect("(");
+    const auto key = peek();
+    std::string type;
+    if (module.enumerations.contains(key.text))
+        type = key.text;
+    else if (templateArguments.contains(key.text))
+        type = templateArguments.at(key.text).kind;
+    const auto tag = staticValue(0, &type);
+    expect(")");
+    expect(")");
+    if (type != group.type.text || !tag.is_number_integer())
+        throw Failure("Selection requires a static member of " + group.type.text, key.span);
+    const auto selected = group.controls.find(tag.get<int64_t>());
+    if (selected == group.controls.end())
+        throw Failure("No selection in " + name.text + " for " + type + " value " + tag.dump(), key.span);
+    const auto& control = selected->second;
+    const auto& parameters = templates.at(control).parameters;
+    const bool pack = parameters.size() == 1 && parameters.front().kind == "Pack";
+    if (!pack && parameters.size() != ranges.size())
+        throw Failure("Template argument count mismatch for " + control, name.span);
+
+    const auto resume = position;
+    std::vector<TemplateArgument> arguments;
+    Json values = Json::array();
+    for (const auto& [begin, end] : ranges) {
+        if (pack) {
+            position = begin;
+            values.push_back(staticValue());
+            if (position != end)
+                fail("Expected a static selection argument");
+        } else {
+            auto span = tokens[begin].span;
+            span.end = tokens[end - 1].span.end;
+            std::string text;
+            for (auto i = begin; i < end; ++i)
+                text += tokens[i].text;
+            arguments.push_back(templateArgument(parameters[arguments.size()], text, span));
+        }
+    }
+    if (pack)
+        arguments.push_back({"Pack", std::move(values)});
+    position = resume;
+    const auto base = specialize(control, arguments, name.span);
+    const auto instance = control + "@" + (currentNamespace.empty() ? "" : currentNamespace + ".") + base;
+    const auto site = path + "/" + pointerKey(instance);
+    module.declarations[site] = start.span;
+    if (!pendingInstanceArguments.empty()) {
+        module.instanceArguments[site] = std::move(pendingInstanceArguments);
+        pendingInstanceArguments = Json::array();
+    }
+    return Json{{instance, Json::object()}};
+}
+
 void Parser::discoverTemplates() {
     const auto saved = position;
     int nesting = 0;
@@ -1693,6 +1918,11 @@ void Parser::discoverTemplates() {
         if (nesting == 1 && peek().text == "!requires") {
             pendingTemplateRequirements.push_back(position);
             position = skipDirective(position) - 1;
+            continue;
+        }
+        if (nesting == 1 && peek().text == "!select_group") {
+            selectionGroup();
+            --position;
             continue;
         }
         if (nesting == 1 && peek().text == "!template") {
@@ -1927,6 +2157,8 @@ std::string Parser::specialize(const std::string& name, const std::vector<Templa
     pendingInstanceArguments = Json::array();
     specializing.insert(signature);
     const auto savedPosition = position;
+    auto savedIterationEnums = std::move(iterationEnums);
+    iterationEnums.clear();
     auto savedIterations = std::move(iterations);
     iterations.clear();
     auto savedConstants = std::move(constants);
@@ -1965,6 +2197,7 @@ std::string Parser::specialize(const std::string& name, const std::vector<Templa
     generatedTemplates[outputKey] = value("/" + pointerKey(outputKey), 1);
     pendingInstanceArguments = std::move(sitePending);
     position = savedPosition;
+    iterationEnums = std::move(savedIterationEnums);
     iterations = std::move(savedIterations);
     constants = std::move(savedConstants);
     parameterSources = std::move(savedParameters);
@@ -2438,7 +2671,7 @@ Json Parser::value(const std::string& path, size_t depth) {
         if (token.text.empty()) return valueUncached(path, depth);
         if (token.text == "{" || token.text == "[") ++balance;
         if (token.text == "}" || token.text == "]") --balance;
-        if (token.text == "!for" || token.text == "!template" ||
+        if (token.text == "!for" || token.text == "!template" || token.text == "!insert_control" ||
             (token.text == "!use" && tokens.at(endPosition).text == "in") ||
             (token.text.starts_with('"') && (token.text.find('<') != std::string::npos ||
                                              token.text.find("${") != std::string::npos))) eligible = false;
@@ -2572,13 +2805,22 @@ Json Parser::valueUncached(const std::string& path, size_t depth) {
     Json result;
     if (peek().text == "{" && path.empty())
         discoverTemplates();
-    if (staticLength())
+    if (peek().text == "!insert_control")
+        result = insertControl(path);
+    else if (staticLength())
         result = length();
     else if (peek().text == "!reflect" || staticVariable(peek().text))
         result = staticValue();
     else if (accept("{")) {
         result = Json::object();
         while (!accept("}")) {
+            if (peek().text == "!select_group") {
+                if (!path.empty())
+                    fail("Selection groups belong at the document root");
+                position = templateEnds.at(position);
+                accept(",");
+                continue;
+            }
             if (peek().text == "!compiler_assert") {
                 if (!path.empty())
                     fail("!compiler_assert belongs at the document root or among declarations");
@@ -2806,7 +3048,9 @@ Module Parser::parse() {
     expandDefinitions();
     profile.step("Parse declarations and imports");
     while (peek().text.starts_with("!")) {
-        if (peek().text == "!compiler")
+        if (peek().text == "!select_group")
+            selectionGroup();
+        else if (peek().text == "!compiler")
             compilerOptions();
         else if (peek().text == "!compiler_assert") {
             module.assertions.push_back(condition("!compiler_assert"));
