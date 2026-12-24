@@ -626,6 +626,47 @@ int main() {
         check(countReads(rowLabel, "#__jxrecord_") == 1 && countReads(rowLabel, "#__jxdata_") == 0 &&
                   countReads(rowLabel, " + 17)") == 1,
               "Rebase both text pointers past the sentinel and the 16-byte record");
+        const std::string diamond = V10 + R"jx(
+!enum Mode : Radix<5> { None; Tank; Pump; Basin; }
+!structure Base { Type: Mode; }
+!structure Row { Text: ResizableString; Tint: Radix<256>; }
+!structure Wet !inherit(Base) { Fluid: ResizableArray<Row, 3>; }
+!structure Tool !inherit(Base) { Held: Boolean; }
+!structure Tank !inherit(Wet) { Pressure: Boolean; }
+!structure Pump !inherit(Tool) { Power: Boolean; }
+!structure Basin !inherit(Wet, Tool) { Size: Radix<10>; }
+!structure Packet { Main: Variant<Base>; } !transport(Binding, "#title", FrameRecords);
+{"proof":!reflect(Basin),"root":{"controls":[{"owner":{"controls":[!use Packet as p;
+ {"row":{"visible":!ref(p.Main.!cast(Wet).Fluid[1].present),"text":!ref(p.Main.!cast(Wet).Fluid[1].Text)}},
+ {"flags":{"property_bag":{"#held":!ref(p.Main.!cast(Tool).Held),
+                            "#count":!length(!ref(p.Main.!cast(Wet).Fluid)),
+                            "#max":!max_length(!ref(p.Main.!cast(Basin).Fluid))}}}
+]}}]}})jx";
+        const auto merged = ok(diamond);
+        const auto& proofFields = merged.document["proof"]["fields"];
+        check(proofFields.size() == 4 && proofFields[0]["owner"] == "Base" &&
+                  proofFields[1]["owner"] == "Wet" && proofFields[2]["owner"] == "Tool" &&
+                  proofFields[2]["index"] == 2 && proofFields[3]["owner"] == "Basin" &&
+                  merged.document["proof"]["own_fields"].size() == 1 && merged.document["proof"]["bases"].size() == 3,
+              "Shared declarations appear once in left-to-right order with recomputed field indices");
+        const auto& mergedCases = merged.layout["structures"]["Packet"]["packet"]["fields"]["Main.Payload"]["variants"];
+        const auto& basin = mergedCases["Basin"];
+        check(mergedCases.size() == 3 && basin["stride"] == 12 &&
+                  basin["fields"]["Held"]["relative_offset"] == 10 &&
+                  basin["fields"]["Fluid"]["stride"] == 18 && basin["fields"]["Fluid"]["max_rows"] == 3 &&
+                  mergedCases["Pump"]["stride"] == 2 && !mergedCases["Tank"]["fields"].contains("Held"),
+              "Intermediate bases use no tag or record. Only the selected fields take space");
+        check(countReads(find(merged.document, "owner"), "#__jxv_") >= 3 &&
+                  countReads(find(merged.document, "row"), "#__jxrecord_") == 1,
+              "One shared static array reads only the selected vessel record");
+        auto wrong = diamond;
+        wrong.replace(wrong.find("Fluid[1]"), 8, "Fluid[3]");
+        error(wrong, "out of bounds");
+        wrong = diamond;
+        wrong.replace(wrong.find(", FrameRecords"), 14, "");
+        error(wrong, "requires FrameRecords");
+        error(V10 + "!structure A { X: Boolean; } !structure B { X: Boolean; } "
+                    "!structure C !inherit(A, B) {} {}", "Ambiguous inherited member");
         const auto adjacent = ok(V10 + R"jx(
 !structure Hud { Main: ResizableString; Notice: ResizableString; Air: Radix<10>; }
 !transport(Binding, "#hud_title_text_string", FrameRecords);

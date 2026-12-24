@@ -44,7 +44,14 @@ public:
         bool text = false;
     };
     // Only constant subscripts actually referenced by the document need gates.
-    std::map<std::string, std::map<std::string, std::map<uint64_t, StaticRow>>> staticRows;
+    struct StaticArray {
+        std::string input;
+        uint64_t at = 0, stride = 0;
+        bool inVariant = false;
+        std::map<uint64_t, StaticRow> slots;
+    };
+    std::map<std::string, std::map<std::string, StaticArray>> staticRows;
+    std::map<std::string, std::map<std::string, std::string>> baseViews;
     std::set<std::string> channels; // Language 10: one packet !use per channel.
     std::map<std::string, Instance> groupedInstances;
     std::map<std::string, std::string> groupOwners;
@@ -507,6 +514,17 @@ public:
     static std::string recordPrefix(uint64_t at, uint64_t width) {
         return "(('%.' + " + number("#__jxp", at, at + width) + " + 's') * #__jxp)";
     }
+    // Test the same snapshot that is forwarded, including for shared base views.
+    static std::string caseTest(const Json& tag, const std::string& frame, int64_t value) {
+        const auto pos = tag.at("relative_offset").get<uint64_t>();
+        const auto digits = tag.at("width").get<uint64_t>();
+        auto id = std::to_string(value);
+        if (pos != 2)
+            return number(frame, pos, pos + digits) + " = " + id;
+        if (id.size() < digits)
+            id.insert(0, digits - id.size(), '0');
+        return "'%." + std::to_string(pos + digits) + "s' * " + frame + " = '[1" + id + "'";
+    }
     Json packetControl(const Instance& i) {
         const auto& packet = i.structure.frame;
         const std::string binding = packet.at("binding"), header = packet.at("header");
@@ -598,22 +616,13 @@ public:
                     // A selector that watches both the tag and the frame can send a new
                     // frame to the previous case. Compare the encoded prefix directly
                     // when the tag follows the opening bracket and presence digit.
-                    const auto digits = tag.at("width").get<uint64_t>();
                     std::map<int64_t, std::string> cases;
                     for (const auto& [key, fields] : field.variants)
                         cases.emplace(tag.at("enum").at("members").at(key).get<int64_t>(), key);
                     for (const auto& [value, key] : cases) {
                         const auto property = variantProperty(field, key);
                         control["property_bag"][property] = "";
-                        auto id = std::to_string(value);
-                        std::string test;
-                        if (pos == 2) {
-                            if (id.size() < digits)
-                                id.insert(0, digits - id.size(), '0');
-                            test = "'%." + std::to_string(pos + digits) + "s' * " + frame + " = '[1" + id + "'";
-                        } else {
-                            test = number(frame, pos, pos + digits) + " = " + id;
-                        }
+                        const auto test = caseTest(tag, frame, value);
                         decode("(('%.' + ((" + test + ") * 99999) + 's') * " + frame + ")", property);
                     }
                     continue;
@@ -692,7 +701,7 @@ public:
     // Gate the address separately, since other heap entries can move.
     void staticRowGates() {
         for (const auto& owner : rowOwners) {
-            if (!staticRows.contains(owner.structure))
+            if (!staticRows.contains(owner.structure) && !baseViews.contains(owner.structure))
                 continue;
             const auto& structure = module.structures.at(owner.structure);
             auto& parent = module.document.at(Json::json_pointer(owner.declaration));
@@ -702,14 +711,19 @@ public:
                 gates.push_back({{"binding_type", "view"}, {"source_property_name", expression},
                                  {"target_property_name", target}});
             };
-            const auto& used = staticRows.at(owner.structure);
-            for (const auto& field : structure.fields) {
-                if (!used.contains(field.name))
-                    continue;
-                const auto stride = structure.frame.at("fields").at(field.name).at("stride").get<uint64_t>();
+            for (const auto& [property, expression] : baseViews[owner.structure])
+                bind(property, expression, "");
+            for (const auto& [name, array] : staticRows[owner.structure]) {
+                Field field;
+                field.name = name;
+                const auto stride = array.stride;
+                const auto at = array.at;
+                const auto width = structure.frame.at("address_width").get<uint64_t>();
                 std::vector<std::string> inputs;
-                const auto heap = packetHeap(structure.frame, field.section);
-                for (const auto& [index, needs] : used.at(field.name)) {
+                const auto& heap = array.input;
+                if (array.inVariant)
+                    bind(packetString("n", field), number(heap, at, at + width), 0);
+                for (const auto& [index, needs] : array.slots) {
                     const auto live = rowProperty(field, index, "live");
                     bind(live, "(" + packetString("n", field) + " > " + std::to_string(index) + ")", false);
                     if (!needs.record)
@@ -718,13 +732,11 @@ public:
                     const auto offset = rowProperty(field, index, "offset");
                     // Use the rank among actual record readers. Indices can be sparse and
                     // presence-only slots have no heap binding to forward.
-                    const auto& input = inputs.empty() ? heap : inputs[(inputs.size() - 1) / 2];
+                    const auto fanout = array.inVariant ? 4 : 2;
+                    const auto& input = inputs.empty() ? heap : inputs[(inputs.size() - 1) / fanout];
                     if (structure.frame.value("frame_records", false)) {
                         // Read count, address and row from the same snapshot. A separately
                         // notified offset can point into text while changing machines.
-                        const auto& layout = structure.frame.at("fields").at(field.name);
-                        const auto at = layout.at("relative_offset").get<uint64_t>();
-                        const auto width = structure.frame.at("address_width").get<uint64_t>();
                         const auto count = number(input, at, at + width);
                         bind(data, "(('%.' + ((" + count + " > " + std::to_string(index) +
                                        ") * 99999) + 's') * " + input + ")", "");
@@ -810,36 +822,153 @@ public:
             view(consumer, "(" + raw + " + " + std::to_string(value.min) + ")", target);
             return target;
         };
+        const auto staticRow = [&](const Field& array, const std::string& path, const std::string& input,
+                                   uint64_t at, uint64_t stride, bool inVariant) -> std::string {
+            const auto end = member.find(']', path.size());
+            const auto index = std::stoull(member.substr(path.size() + 1, end - path.size() - 1));
+            if (index >= uint64_t(array.max))
+                throw Failure("ResizableArray index out of bounds for '" + array.name + "'", span);
+            auto& slots = staticRows[structure.name][array.name];
+            slots.input = input;
+            slots.stride = stride;
+            slots.at = at;
+            slots.inVariant = inVariant;
+            auto& needs = slots.slots[index];
+            if (r.value("present", false) && end + 1 == member.size() && info.empty()) {
+                view(consumer, rowProperty(array, index, "live"), target, source);
+                return target;
+            }
+            if (end + 1 == member.size() || member[end + 1] != '.' || r.value("present", false))
+                throw Failure("Select a row field or .present after the index", span);
+            const auto key = member.substr(end + 2);
+            const auto leaf = std::find_if(array.rows.begin(), array.rows.end(),
+                                           [&](const auto& f) { return f.name == key; });
+            if (leaf == array.rows.end())
+                throw Failure("Unknown row field '" + key + "'", span);
+            if (info != "max_length")
+                needs.record = true;
+            const auto record = rowProperty(array, index, "record");
+            if (packet.value("frame_records", false)) {
+                needs.text |= textField(*leaf) && info.empty();
+                return recordField(*leaf, record, 1, record, nativeMember(array.name + "." + std::to_string(index) + "." + key), 1 + stride);
+            }
+            return recordField(*leaf, record, 1, rowProperty(array, index, "data"), nativeMember(member));
+        };
         if (member.find('[') != std::string::npos && !r.contains("row_index")) {
             for (const auto& array : structure.fields) {
                 if (!arrayField(array) || !member.starts_with(array.name + "["))
                     continue;
-                const auto end = member.find(']', array.name.size());
-                const auto index = std::stoull(member.substr(array.name.size() + 1, end - array.name.size() - 1));
-                if (index >= uint64_t(array.max))
-                    throw Failure("ResizableArray index out of bounds for '" + array.name + "'", span);
-                auto& needs = staticRows[structure.name][array.name][index];
-                if (r.value("present", false) && end + 1 == member.size() && info.empty()) {
-                    view(consumer, rowProperty(array, index, "live"), target, source);
-                    return target;
-                }
-                if (end + 1 == member.size() || member[end + 1] != '.' || r.value("present", false))
-                    throw Failure("Select a row field or .present after the index", span);
-                const auto key = member.substr(end + 2);
-                const auto leaf = std::find_if(array.rows.begin(), array.rows.end(),
-                                               [&](const auto& f) { return f.name == key; });
-                if (leaf == array.rows.end())
-                    throw Failure("Unknown row field '" + key + "'", span);
-                if (info != "max_length")
-                    needs.record = true;
-                const auto record = rowProperty(array, index, "record");
-                if (packet.value("frame_records", false)) {
-                    needs.text |= textField(*leaf) && info.empty();
-                    const auto stride = packet.at("fields").at(array.name).at("stride").get<uint64_t>();
-                    return recordField(*leaf, record, 1, record, nativeMember(member), 1 + stride);
-                }
-                return recordField(*leaf, record, 1, rowProperty(array, index, "data"), nativeMember(member));
+                const auto& layout = packet.at("fields").at(array.name);
+                return staticRow(array, array.name, packetHeap(packet, array.section),
+                                 layout.at("relative_offset"), layout.at("stride"), false);
             }
+        }
+        for (const auto& field : structure.fields) {
+            if (field.variants.empty())
+                continue;
+            const auto prefix = variantPrefix(field);
+            if (member == prefix + "Type" && info.empty()) {
+                view(consumer, packetString("tag", field), target, source);
+                return target;
+            }
+            if (!member.starts_with(prefix + "!"))
+                continue;
+            const auto dot = member.find('.', prefix.size() + 1);
+            const auto key = member.substr(prefix.size() + 1, dot - prefix.size() - 1);
+            const auto leaf = member.substr(dot + 1);
+            const bool concrete = field.variants.contains(key);
+            if (!concrete && !module.structures.contains(key))
+                throw Failure("Invalid variant cast to '" + key + "'", span);
+            const auto& declared = concrete ? field.variants.at(key) : module.structures.at(key).fields;
+            const auto arrayMember = std::find_if(declared.begin(), declared.end(), [&](const auto& item) {
+                return arrayField(item) && leaf.starts_with(item.name + "[");
+            });
+            const auto path = arrayMember == declared.end() ? leaf : arrayMember->name;
+            const auto& layout = packet.at("fields").at(field.name);
+            const auto lead = packet.value("frame_records", false)
+                                  ? layout.at("relative_offset").get<uint64_t>()
+                                  : 3;
+            // Group the descendants of a shared base by the actual offset of this member.
+            std::map<uint64_t, std::vector<std::string>> inputs;
+            const Field* value = nullptr;
+            std::string first;
+            for (const auto& [name, fields] : field.variants) {
+                if (name != key) {
+                    if (concrete || !module.structures.contains(name))
+                        continue;
+                    const auto& bases = module.structures.at(name).bases;
+                    if (std::find(bases.begin(), bases.end(), key) == bases.end())
+                        continue;
+                }
+                const auto it = std::find_if(fields.begin(), fields.end(),
+                                             [&](const auto& item) { return item.name == path; });
+                if (it == fields.end() || (!value && !concrete &&
+                    std::none_of(declared.begin(), declared.end(), [&](const auto& f) { return f.name == path; })))
+                    throw Failure("Unknown variant member '" + key + "." + path + "'", span);
+                if (!value) {
+                    value = &*it;
+                    first = name;
+                }
+                inputs[it->offset].push_back(name);
+            }
+            if (!value)
+                throw Failure("Invalid variant cast to '" + key + "'", span);
+            const auto input = [&](const std::vector<std::string>& cases) {
+                if (cases.size() == 1)
+                    return variantProperty(field, cases.front());
+                const auto& tag = packet.at("fields").at(prefix + "Type");
+                const auto frame = sectionProperty(field.section);
+                const bool records = packet.value("frame_records", false);
+                std::string combined;
+                for (const auto& name : cases) {
+                    if (records) {
+                        const auto id = tag.at("enum").at("members").at(name).get<int64_t>();
+                        combined += (combined.empty() ? "(" : " or (") + caseTest(tag, frame, id) + ")";
+                    } else {
+                        combined += (combined.empty() ? "" : " + ") + variantProperty(field, name);
+                    }
+                }
+                auto& views = baseViews[structure.name];
+                const auto expression = records ? "(('%.' + ((" + combined + ") * 99999) + 's') * " + frame + ")"
+                                                : "(" + combined + ")";
+                for (const auto& [name, existing] : views)
+                    if (existing == expression)
+                        return name;
+                const auto name = "#__jxbase_" + std::to_string(views.size());
+                views[name] = expression;
+                return name;
+            };
+            if (inputs.size() > 1) {
+                // A secondary base can start at different offsets in different cases.
+                if (value->kind != "radix" || !info.empty() || leaf != path || r.value("present", false))
+                    throw Failure("Cast to a concrete case for a non-numeric field at different offsets", span);
+                std::string sum;
+                for (const auto& [offset, cases] : inputs)
+                    sum += number(input(cases), lead + offset, lead + offset + value->width) + " + ";
+                return sliceInto(consumer, "(" + sum + std::to_string(value->min) + ")", target, source);
+            }
+            const auto prop = input(inputs.begin()->second);
+            const auto id = field.name + "." + key + "." + path;
+            if (arrayField(*value)) {
+                const auto at = lead + value->offset;
+                const auto width = packet.at("address_width").get<uint64_t>();
+                if (leaf == path) {
+                    if (info == "max_length")
+                        return std::to_string(value->max);
+                    if (info == "length")
+                        return sliceInto(consumer, number(prop, at, at + width), target, source);
+                    throw Failure("Select a variant array row or take its !length", span);
+                }
+                if (r.contains("row_index"))
+                    throw Failure("Variant array rows need a compile-time index", span);
+                auto array = *value;
+                array.name = id;
+                const auto stride = layout.at("variants").at(first).at("fields").at(path).at("stride");
+                return staticRow(array, member.substr(0, member.find('[')), prop, at, stride, true);
+            }
+            if (leaf != path || r.value("present", false))
+                throw Failure("Expected a ResizableArray field", span);
+            return recordField(*value, prop, lead, prop, nativeMember(id));
         }
         if (r.value("present", false)) {
             if (!info.empty())
@@ -853,31 +982,6 @@ public:
         }
         if (const auto row = member.find("[#]"); row != std::string::npos)
             return rowRef(structure, r, member.substr(0, row), member.substr(row + 3), consumer, target, source);
-        for (const auto& field : structure.fields) {
-            if (field.variants.empty())
-                continue;
-            const auto prefix = variantPrefix(field);
-            if (member == prefix + "Type" && info.empty()) {
-                view(consumer, packetString("tag", field), target, source);
-                return target;
-            }
-            if (!member.starts_with(prefix + "!"))
-                continue;
-            const auto dot = member.find('.', prefix.size() + 1);
-            const auto key = member.substr(prefix.size() + 1, dot - prefix.size() - 1);
-            if (!field.variants.contains(key))
-                throw Failure("Invalid variant cast to '" + key + "'", span);
-            const auto& fields = field.variants.at(key);
-            const auto leaf = member.substr(dot + 1);
-            const auto value = std::find_if(fields.begin(), fields.end(), [&](const auto& f) { return f.name == leaf; });
-            if (value == fields.end())
-                throw Failure("Unknown variant member '" + key + "." + leaf + "'", span);
-            const auto prop = variantProperty(field, key);
-            const auto lead = packet.value("frame_records", false)
-                                  ? packet.at("fields").at(field.name).at("relative_offset").get<uint64_t>()
-                                  : 3;
-            return recordField(*value, prop, lead, prop, nativeMember(field.name + "." + key + "." + leaf));
-        }
         const auto found = std::find_if(structure.fields.begin(), structure.fields.end(),
                                         [&](const auto& f) { return f.name == member; });
         if (found != structure.fields.end() && !found->variants.empty() && packet.value("frame_records", false))

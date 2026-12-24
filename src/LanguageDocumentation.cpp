@@ -86,7 +86,7 @@ Use `FrameRecords` to follow each bracketed frame immediately with its own strin
         {"ResizableString", "Binding heap text: `Label: ResizableString;` or `ResizableString<40>` (at most 40 UTF-8 bytes). Language 9 heap entries follow declaration order with a length prefix. Language 10 frames hold the entry's offset, end and character count; the heap has no separators and the encoder may order or share entries. Without a Max the script sets the limit, and !validate cannot prove a worst case."},
         {"Variant", "Variant<Base> stores an inherited Type enum and the payload of one derived structure. Declare cases before instantiating the variant."},
         {"!cast", "Select a variant layout at compile time, e.g. !ref(p.Frame.!cast(Boiler).Temperature). No runtime cast is emitted."},
-        {"!inherit", "Prepend the fields of an earlier structure with !structure Child !inherit(Base) { ... }. Field names must remain unique."},
+        {"!inherit", "Inherit earlier structures with !structure Child !inherit(A, B) { ... }. Shared ancestors contribute fields once. Unrelated names must remain unique."},
         {"!select_group", "Declare a root group of controls indexed by one enum. Each !select_as entry maps a distinct value to a control."},
         {"!select_as", "Map an enum value to a control in a !select_group, for example !select_as<PanelType::Pump>."},
         {"!templated_as", "Name the argument list supplied to !select_from. A member named pump<A> forwards the list to its template."},

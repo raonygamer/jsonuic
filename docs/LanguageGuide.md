@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **10**, compiler **0.1.0-alpha.60**. The compiler produces ordinary
+Language version **10**, compiler **0.1.0-alpha.61**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -273,9 +273,11 @@ native producer. The fixed slot bus and pack groups require collection scope.
 ### Inheritance and reflection (language 10)
 
 `!inherit(Base)` prepends the base's declarations in order, including nested types, array
-bounds and transforms. The base must be an earlier data structure without an explicit
-transport. Redeclaring an inherited member is an error. The derived structure receives its
-own layout when it is packed or embedded.
+bounds and transforms. Use `!inherit(A, B)` to combine earlier data structures without
+explicit transports. The compiler visits bases from left to right. When two paths reach
+the same declaration, its first occurrence determines its position. Independently
+declared fields with the same name are ambiguous, even if their types match. A child
+cannot redeclare an inherited field. Each child gets its own layout.
 
 ```jsonui
 !structure TextRow { Text: ResizableString; }
@@ -289,7 +291,8 @@ own layout when it is packed or embedded.
 ```
 
 `!reflect(T)` accepts a declared structure or a template type argument. The result has
-`name`, `base` (empty for a root), `fields` and `derived`. Fields preserve declaration order
+`name`, `base` (first parent or empty for a root), `bases` (all unique ancestors in
+depth-first order), `own_fields`, `fields` and `derived`. Fields preserve declaration order
 and have `name`, `type`, `owner`, zero-based `index`, and `length` for fixed arrays. A nested
 structure remains one field. The `derived` array enumerates visible descendants, including
 indirect descendants, in declaration or import order at the point of reflection. Each
@@ -325,7 +328,8 @@ The existing `!length(!ref(...))` packet syntax is unchanged.
 ### One active frame layout
 
 A language 10 packet can store a tagged variant. Declare the base with just a zero-based
-enum named `Type`. Each derived structure must have a distinct matching enum member.
+enum named `Type`. Each concrete case needs a distinct matching enum member.
+An intermediate base may omit its tag when it has descendants.
 An unused member such as `None` can represent an inactive frame.
 
 ```jsonui
@@ -337,16 +341,37 @@ An unused member such as `None` can represent an inactive frame.
 ```
 
 Read `!ref(p.Frame.Type)` to select the panel. Inside it, `!ref(p.Frame.!cast(Oven).Temperature)`
-resolves a field offset at compile time. The cast emits no binding. In a static loop over
+resolves a field offset at compile time. The concrete cast emits no binding.
+When every descendant has a tag, loop over
 `!reflect(Inspect).derived`, use `MachineKind.!name(item.name)` for the selector and
 `!cast(!name(item.name))` for the layout. Each descriptor's `own_fields` excludes inherited
-members. Declare all cases before using `Variant`. Case fields can be numbers and strings,
+members. Declare all cases before using `Variant`. Case fields can be numbers, strings or (in `FrameRecords`) row arrays,
 including nested structures of those fields, without transforms.
 
 With `FrameRecords`, the frame contains the tag and the selected case's digits. The
 compiler resolves `!cast` against the tail of the frame. The layout exposes
 `Frame.Payload` as a zero-width descriptor with a `tag_field` and a `variants` map.
 Use `!cast` to read the record. A tag without a corresponding structure adds no bytes.
+
+A shared base can expose the same fields to several cases. For example, given a
+`BlockInspect` root with a `Type` enum containing Tank, Pump and Basin, and a
+declared `LiquidRow` type, use these declarations before the packet.
+
+```jsonui
+!structure WrenchInspect !inherit(BlockInspect) { IsWrenchActive: Boolean; }
+!structure LiquidInspect !inherit(BlockInspect) { Liquids: ResizableArray<LiquidRow, 15>; }
+!structure Tank !inherit(LiquidInspect) {}
+!structure Pump !inherit(WrenchInspect) {}
+!structure Basin !inherit(LiquidInspect, WrenchInspect) {}
+```
+
+Basin has one tag and both fields. A shared `!cast(LiquidInspect)` selects Tank
+or Basin. Use the enum's `elements_ordered` for a control loop since `derived`
+also includes intermediate bases. A numeric member can occur at different offsets
+in different cases. For other fields, put the shared base first to keep the same
+offset or cast to the concrete case. Variant arrays require `FrameRecords` and
+compile-time indices. Use `!max_length` for the static limit, `!length` for the
+runtime count and `[i].present` for a slot's visibility.
 
 The default and `FrameHeaps` layouts expose `Frame.Type` and a single heap string
 `Frame.Payload`. Its `variants` map
@@ -903,8 +928,9 @@ Each later frame starts at the preceding end. The last frame extends to the end
 of the packet. Text may contain brackets, so use the boundaries to find each frame.
 
 Within each pair of frame brackets, write the fixed prefix, the selected variant
-record (at most one per frame), then the live rows of each array in declaration
-order. The prefix already holds the tag. Omit unused slots and use offset zero
+record (at most one per frame), its live array rows in declaration order, then
+the live rows of frame-level arrays in declaration order. The fixed stride of a
+case includes the count and offset of each array declared by that case. The prefix already holds the tag. Omit unused slots and use offset zero
 for empty arrays. Each array offset and each string address or end counts UTF-8
 bytes from the opening frame bracket. For example, if the bracketed digits take
 40 bytes including both brackets, the first string lead starts at offset 40.

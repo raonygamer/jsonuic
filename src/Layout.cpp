@@ -300,16 +300,22 @@ void packetLayout(Structure& s, int languageVersion, bool frameHeaps, bool frame
             if (f.transform.is_array())
                 field["transform"] = f.transform;
         };
-        const auto record = [&](std::vector<Field>& fields) {
+        const auto record = [&](auto&& self, std::vector<Field>& fields) -> Json {
             Json rows = Json::object();
             uint64_t at = 0;
             for (auto& row : fields) {
                 row.offset = at;
-                row.width = fieldWidth(row, width);
+                row.width = arrayField(row) ? 2 * width : fieldWidth(row, width);
                 Json entry = {{"kind", row.kind}, {"relative_offset", at}, {"width", row.width}};
                 if (row.kind == "radix")
                     numberInfo(row, entry);
-                else {
+                else if (arrayField(row)) {
+                    if (!frameRecords)
+                        throw Failure("ResizableArray in a variant requires FrameRecords", row.source);
+                    auto cells = self(self, row.rows);
+                    entry.update({{"count_at", at}, {"offset_at", at + width}, {"max_rows", row.max},
+                                  {"stride", cells.at("stride")}, {"row_fields", std::move(cells.at("fields"))}});
+                } else {
                     entry["offset_at"] = at;
                     if (row.kind == "string") {
                         entry["bytes"] = row.max;
@@ -326,7 +332,7 @@ void packetLayout(Structure& s, int languageVersion, bool frameHeaps, bool frame
             return Json{{"stride", at}, {"fields", std::move(rows)}};
         };
         for (auto& [key, members] : f.variants) {
-            auto entry = record(members);
+            auto entry = record(record, members);
             if (entry.at("stride").get<uint64_t>() >= FrameCeiling)
                 throw Failure("Variant record exceeds packet ceiling", f.source);
             field["variants"][key] = std::move(entry);
@@ -341,7 +347,7 @@ void packetLayout(Structure& s, int languageVersion, bool frameHeaps, bool frame
             numberInfo(f, field);
         } else if (arrayField(f)) {
             // [count][offset] addresses consecutive records in the frame or the heap.
-            auto row = record(f.rows);
+            auto row = record(record, f.rows);
             field.update({{"count_at", f.offset},
                           {"offset_at", f.offset + width},
                           {"max_rows", f.max},

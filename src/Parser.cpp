@@ -349,6 +349,7 @@ Json Parser::reflect(const std::string& name, const SourceSpan& span) {
         return Json{{"name", type.name},
                     {"own_fields", std::move(own)},
                     {"fields", type.members},
+                    {"bases", type.bases},
                     {"base", type.bases.empty() ? "" : type.bases.front()}};
     };
     auto result = descriptor(structure);
@@ -1080,6 +1081,12 @@ std::vector<Field> Parser::fieldType(const std::string& name, const SourceSpan& 
             const auto key = item.at("name").get<std::string>();
             const auto& child = module.structures.at(key);
             const auto& members = tag.enumInfo.at("members");
+            // Intermediate bases describe shared capabilities without consuming an enum value.
+            if (!members.contains(key) && std::any_of(cases.begin(), cases.end(), [&](const Json& item) {
+                    const auto& bases = module.structures.at(item.at("name").get<std::string>()).bases;
+                    return std::find(bases.begin(), bases.end(), key) != bases.end();
+                }))
+                continue;
             if (!members.contains(key) || !tags.insert(members.at(key).get<int64_t>()).second)
                 throw Failure("Variant needs a distinct Type enum member for '" + key + "'", child.source);
             if (child.transport == "Binding" || child.fields.empty() || child.fields.front().name != "Type")
@@ -1088,8 +1095,9 @@ std::vector<Field> Parser::fieldType(const std::string& name, const SourceSpan& 
             for (const auto& leaf : child.fields) {
                 if (leaf.name == "Type")
                     continue;
-                if ((leaf.kind != "radix" && !textField(leaf)) || !leaf.variants.empty() || leaf.transform.is_array())
-                    throw Failure("Variant fields must be numbers or strings without transforms", leaf.source);
+                if ((leaf.kind != "radix" && !textField(leaf) && !arrayField(leaf)) ||
+                    !leaf.variants.empty() || leaf.transform.is_array())
+                    throw Failure("Variant fields must be numbers, strings or row arrays without transforms", leaf.source);
                 fields.push_back(leaf);
             }
         }
@@ -1213,24 +1221,46 @@ void Parser::structure(bool exported) {
     std::set<std::string> memberNames;
     if (accept("!inherit")) {
         const bool wrapped = accept("(");
-        const auto parent = typeIdentifier();
+        std::set<std::string> ancestors;
+        std::map<std::string, std::string> owners;
+        do {
+            const auto parent = typeIdentifier();
+            if (!module.structures.contains(parent.text))
+                throw Failure("Unknown base structure '" + parent.text + "'", parent.span);
+            const auto& base = module.structures.at(parent.text);
+            if (base.explicitTransport)
+                throw Failure("Inherit a data structure before transport is attached", parent.span);
+            c.result.references.push_back({parent.span, base.source});
+            if (ancestors.insert(parent.text).second)
+                s.bases.push_back(parent.text);
+            for (const auto& ancestor : base.bases)
+                if (ancestors.insert(ancestor).second)
+                    s.bases.push_back(ancestor);
+            // Merge a diamond by declaration identity, never by matching field types.
+            std::set<std::string> added;
+            for (auto member : base.members) {
+                const auto key = member.at("name").get<std::string>();
+                const auto owner = member.at("owner").get<std::string>();
+                if (!memberNames.insert(key).second) {
+                    if (owners.at(key) != owner)
+                        throw Failure("Ambiguous inherited member '" + key + "' from " +
+                                          owners.at(key) + " and " + owner, parent.span);
+                    continue;
+                }
+                owners[key] = owner;
+                added.insert(key);
+                member["index"] = s.members.size();
+                s.members.push_back(std::move(member));
+            }
+            for (const auto& leaf : base.fields)
+                if (added.contains(leaf.name.substr(0, leaf.name.find_first_of(".["))))
+                    s.fields.push_back(leaf);
+            s.nestedTypes.insert(base.nestedTypes.begin(), base.nestedTypes.end());
+            s.arrays.insert(base.arrays.begin(), base.arrays.end());
+            s.arraySources.insert(base.arraySources.begin(), base.arraySources.end());
+        } while (wrapped && accept(","));
         if (wrapped)
             expect(")");
-        if (!module.structures.contains(parent.text))
-            throw Failure("Unknown base structure '" + parent.text + "'", parent.span);
-        const auto& base = module.structures.at(parent.text);
-        if (base.explicitTransport)
-            throw Failure("Inherit a data structure before transport is attached", parent.span);
-        c.result.references.push_back({parent.span, base.source});
-        s.bases = base.bases;
-        s.bases.insert(s.bases.begin(), parent.text);
-        s.members = base.members;
-        s.nestedTypes = base.nestedTypes;
-        s.arrays = base.arrays;
-        s.arraySources = base.arraySources;
-        s.fields = base.fields;
-        for (const auto& field : s.members)
-            memberNames.insert(field.at("name").get<std::string>());
         for (auto& field : s.fields) {
             field.slot = 0;
             field.multiplier = 1;
