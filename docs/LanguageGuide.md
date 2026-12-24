@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **10**, compiler **0.1.0-alpha.59**. The compiler produces ordinary
+Language version **10**, compiler **0.1.0-alpha.60**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -310,7 +310,7 @@ into control or template names. For example, if the packet contains a frame name
 
 ```jsonui
 !for row in !reflect(Cooler).fields {
-    "${row.name}@hud.${row.type}<\"${row.name}\">": {
+    "${row.name}@hud.${row.type}<'${row.name}'>": {
         "property_bag": { "#line": !ref(p.Cooler.!name(row.name).Text) }
     }
 }
@@ -410,18 +410,19 @@ Use it directly in a static loop or bind it to a constant.
 !enum PanelType : Radix<8> { Pump = 5; Compressor = 2; }
 !const Array<PanelType> PANELS = !reflect<PanelType>::elements_ordered;
 
-!select_group<PanelType> PanelControlSelect !templated_as<... A> [
-    !select_as<PanelType::Pump>
-    !template<... T>
-    "pump<A>": { "type": "panel", "layer": T[0] },
-
-    !select_as<PanelType::Compressor>
-    !template<Integer Layer>
-    "compressor<A>": { "type": "panel", "layer": Layer }
-];
-
 {
     "namespace": "example",
+
+    !select_group<PanelType> PanelControlSelect !templated_as<... A> [
+        !select_as<PanelType::Pump>
+        !template<... T>
+        "pump<A>": { "type": "panel", "layer": T[0] },
+
+        !select_as<PanelType::Compressor>
+        !template<Integer Layer>
+        "compressor<A>": { "type": "panel", "layer": Layer }
+    ];
+
     "root": {
         "type": "panel",
         "controls": [
@@ -433,7 +434,7 @@ Use it directly in a static loop or bind it to a constant.
 }
 ```
 
-The group can appear before the document or among its root definitions.
+Declare the group inside the document root alongside the other control definitions.
 `!select_as` maps an enum value to a control. Two entries cannot claim the same
 value, including aliases. Looking up a missing value is a compile-time error.
 A group without parameters can omit `!templated_as`, the `<A>` suffix and
@@ -462,7 +463,7 @@ storage types and do not acquire template parameters from this syntax.
 | Parameter | Argument | Use in the template |
 | --- | --- | --- |
 | `Integer N` | `3`, `COUNT` | Numeric JSON values, expressions and offsets |
-| `String Text` | `\"Hello\"` inside the JSON control key | `"text": Text`, `${Text}`, `!expr(Text + "!")` |
+| `String Text` | `'Hello'` inside the JSON control key | `"text": Text`, `${Text}`, `!expr(Text + "!")` |
 | `Boolean Enabled` | `true`, `false` | Boolean JSON values and expressions |
 | `Radix<16> Level` | An integer from 0 through 15 | Numeric values and expressions |
 | `Mode State` | `Mode.Active` or a declared member's numeric value | Numeric enum values |
@@ -473,16 +474,18 @@ storage types and do not acquire template parameters from this syntax.
 !language 8;
 {
     "namespace": "example",
-    !template<Control C, String Text, Boolean Enabled> "wrapper@C": {
+    !template<Control C, String Text, Boolean Enabled>
+    "wrapper@C": {
         "text": Text,
         "visible": Enabled
     },
-    "main@wrapper<common.button,\"Hello, world\",true>": {}
+    "main@wrapper<common.button, 'Hello, world', true>": {}
 }
 ```
 
 Forward parameters by name (`"child@wrapper<C,Text,Enabled>"`). String literals
-use JSON escaping inside the quoted control key; their decoded text is preserved.
+inside a control key can use single quotes or JSON-escaped double quotes. Both forms
+produce the same string.
 String and Boolean parameters do not implicitly become integers or control references.
 Storage-type arguments are compile-time types, never emitted as JSON values.
 Specializations retain argument kinds and values when deduplicating.
@@ -905,6 +908,13 @@ order. The prefix already holds the tag. Omit unused slots and use offset zero
 for empty arrays. Each array offset and each string address or end counts UTF-8
 bytes from the opening frame bracket. For example, if the bracketed digits take
 40 bytes including both brackets, the first string lead starts at offset 40.
+
+Each case selector tests the same frame it forwards. For a leading two-digit
+tag such as 09, it compares the first four bytes against `[109`. A static array
+slot reads its count and record address from the incoming frame. When the slot
+uses text, the decoder keeps the row and the frame together and adjusts the
+text offsets by the size of the row plus its leading colon. These operations
+are local to the UI and add no bytes to the packet.
 
 The layout's frame positions, widths and `fixed_size` describe the packet with
 empty tails and no strings. Advance each end by all tails and strings through

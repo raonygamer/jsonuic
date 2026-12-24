@@ -1994,7 +1994,7 @@ std::string Parser::specializeKey(std::string key, const SourceSpan& source) {
     if (!templates.contains(name))
         throw Failure("Unknown template control: " + name, source);
     const auto& parameters = templates.at(name).parameters;
-    const auto argumentTokens = lex(source.file, argumentsText);
+    const auto argumentTokens = lex(source.file, argumentsText, true);
     std::vector<TemplateArgument> arguments;
     size_t start = 0;
     int nesting = 0;
@@ -2008,7 +2008,8 @@ std::string Parser::specializeKey(std::string key, const SourceSpan& source) {
             const auto begin = argumentTokens[start].span.begin;
             const auto end = argumentTokens[i - 1].span.end;
             const auto base = referenceBegin + angle + 1;
-            arguments.push_back(templateArgument(parameters[arguments.size()], argumentsText.substr(begin, end - begin),
+            const auto text = i == start + 1 ? argumentTokens[start].text : argumentsText.substr(begin, end - begin);
+            arguments.push_back(templateArgument(parameters[arguments.size()], text,
                 {source.file, base + begin, base + end}));
             start = i + 1;
         } else if (token.text == "<" || token.text == "(") ++nesting;
@@ -3050,7 +3051,7 @@ Module Parser::parse() {
     profile.step("Parse declarations and imports");
     while (peek().text.starts_with("!")) {
         if (peek().text == "!select_group")
-            selectionGroup();
+            fail("Selection groups belong inside the document root");
         else if (peek().text == "!compiler")
             compilerOptions();
         else if (peek().text == "!compiler_assert") {

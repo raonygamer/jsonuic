@@ -2,7 +2,7 @@
 #include <cctype>
 
 namespace jsonuic::detail {
-std::vector<Token> lex(const std::string& file, const std::string& text) {
+std::vector<Token> lex(const std::string& file, const std::string& text, bool templateArguments) {
     const auto letter = [](unsigned char ch) {
         return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_';
     };
@@ -30,9 +30,9 @@ std::vector<Token> lex(const std::string& file, const std::string& text) {
                 continue;
             }
         }
-        if (ch == '"') {
+        if (ch == '"' || (templateArguments && ch == '\'')) {
             ++offset;
-            while (offset < text.size() && text[offset] != '"' && text[offset] != '\r' &&
+            while (offset < text.size() && text[offset] != ch && text[offset] != '\r' &&
                    text[offset] != '\n') {
                 if (text[offset] == '\\') {
                     ++offset;
@@ -41,10 +41,26 @@ std::vector<Token> lex(const std::string& file, const std::string& text) {
                 }
                 ++offset;
             }
-            if (offset == text.size() || text[offset] != '"')
+            if (offset == text.size() || text[offset] != ch)
                 throw Failure("Unexpected character or unterminated string/comment",
                               {file, begin, begin + 1});
             ++offset;
+            if (ch == '\'') {
+                // Canonicalize only the inner literal. Keep the original byte span for diagnostics.
+                std::string quoted = "\"";
+                for (auto i = begin + 1; i < offset - 1; ++i) {
+                    if (text[i] == '\\') {
+                        if (text[i + 1] != '\'')
+                            quoted += '\\';
+                        ++i;
+                    } else if (text[i] == '"')
+                        quoted += '\\';
+                    quoted += text[i];
+                }
+                quoted += '"';
+                result.push_back({std::move(quoted), {file, begin, offset}});
+                continue;
+            }
         } else if (letter(ch) ||
                    ((ch == '!' || ch == '#') && offset + 1 < text.size() && letter(text[offset + 1]))) {
             ++offset;

@@ -41,6 +41,7 @@ public:
     std::vector<PacketOwner> packetOwners, rowOwners;
     struct StaticRow {
         bool record = false;
+        bool text = false;
     };
     // Only constant subscripts actually referenced by the document need gates.
     std::map<std::string, std::map<std::string, std::map<uint64_t, StaticRow>>> staticRows;
@@ -594,16 +595,26 @@ public:
                 control["property_bag"][type] = 0;
                 decode(number(frame, pos, pos + tag.at("width").get<uint64_t>()), type);
                 if (records) {
-                    // Reuse the decoded tag. Nested range filters inside a dynamic
-                    // precision can leave valid records blank in Bedrock.
+                    // A selector that watches both the tag and the frame can send a new
+                    // frame to the previous case. Compare the encoded prefix directly
+                    // when the tag follows the opening bracket and presence digit.
+                    const auto digits = tag.at("width").get<uint64_t>();
                     std::map<int64_t, std::string> cases;
                     for (const auto& [key, fields] : field.variants)
                         cases.emplace(tag.at("enum").at("members").at(key).get<int64_t>(), key);
                     for (const auto& [value, key] : cases) {
                         const auto property = variantProperty(field, key);
                         control["property_bag"][property] = "";
-                        decode("(('%.' + ((" + type + " = " + std::to_string(value) + ") * 99999) + 's') * " +
-                                   frame + ")", property);
+                        auto id = std::to_string(value);
+                        std::string test;
+                        if (pos == 2) {
+                            if (id.size() < digits)
+                                id.insert(0, digits - id.size(), '0');
+                            test = "'%." + std::to_string(pos + digits) + "s' * " + frame + " = '[1" + id + "'";
+                        } else {
+                            test = number(frame, pos, pos + digits) + " = " + id;
+                        }
+                        decode("(('%.' + ((" + test + ") * 99999) + 's') * " + frame + ")", property);
                     }
                     continue;
                 }
@@ -708,6 +719,27 @@ public:
                     // Use the rank among actual record readers. Indices can be sparse and
                     // presence-only slots have no heap binding to forward.
                     const auto& input = inputs.empty() ? heap : inputs[(inputs.size() - 1) / 2];
+                    if (structure.frame.value("frame_records", false)) {
+                        // Read count, address and row from the same snapshot. A separately
+                        // notified offset can point into text while changing machines.
+                        const auto& layout = structure.frame.at("fields").at(field.name);
+                        const auto at = layout.at("relative_offset").get<uint64_t>();
+                        const auto width = structure.frame.at("address_width").get<uint64_t>();
+                        const auto count = number(input, at, at + width);
+                        bind(data, "(('%.' + ((" + count + " > " + std::to_string(index) +
+                                       ") * 99999) + 's') * " + input + ")", "");
+                        const auto base = number(data, at + width, at + 2 * width);
+                        const auto prefix = [&](uint64_t row) {
+                            return "('%.' + (" + base + " + " + std::to_string(row * stride) + ") + 's') * " + data;
+                        };
+                        // Keep the row first for short numeric reads. Only text readers
+                        // need its associated frame appended for frame-relative pointers.
+                        bind(rowProperty(field, index, "record"),
+                             "(':' + " + prefix(index + 1) + " - " + prefix(index) +
+                                 (needs.text ? " + " + data : "") + ")", ":");
+                        inputs.push_back(data);
+                        continue;
+                    }
                     bind(data, "(('%.' + (" + live + " * 99999) + 's') * " + input + ")", "");
                     bind(offset, "((" + packetString("a", field) + " + " + std::to_string(index * stride) +
                                      ") * " + live + ")", 0);
@@ -749,7 +781,7 @@ public:
         // Static rows start with a colon and address the packet heap. A variant starts
         // with the three-byte text lead and carries its own heap after the record.
         const auto recordField = [&](const Field& value, const std::string& record, uint64_t lead,
-                                     const std::string& heap, const std::string& id) {
+                                     const std::string& heap, const std::string& id, uint64_t heapStart = 0) {
             c.result.references.push_back({getSpan(r.at("member_source")), value.source});
             const auto at = lead + value.offset;
             if (textField(value)) {
@@ -758,8 +790,14 @@ public:
                         throw Failure("Unbounded string has no !max_length", span);
                     return std::to_string(value.max);
                 }
-                return packetText(consumer, value, info, target, source, id, packet.at("address_width").get<uint64_t>(),
-                                  [&](uint64_t b, uint64_t e) { return number(record, at + b, at + e); }, false, heap);
+                const auto width = packet.at("address_width").get<uint64_t>();
+                const auto digits = [&](uint64_t b, uint64_t e) {
+                    auto result = number(record, at + b, at + e);
+                    if (heapStart && (b == 0 || (value.kind == "heap" && b == width)))
+                        result = "(" + result + " + " + std::to_string(heapStart) + ")";
+                    return result;
+                };
+                return packetText(consumer, value, info, target, source, id, width, digits, false, heap);
             }
             if (!info.empty())
                 throw Failure("!" + info + " takes a string or an array", span);
@@ -794,8 +832,13 @@ public:
                     throw Failure("Unknown row field '" + key + "'", span);
                 if (info != "max_length")
                     needs.record = true;
-                return recordField(*leaf, rowProperty(array, index, "record"), 1, rowProperty(array, index, "data"),
-                                   nativeMember(member));
+                const auto record = rowProperty(array, index, "record");
+                if (packet.value("frame_records", false)) {
+                    needs.text |= textField(*leaf) && info.empty();
+                    const auto stride = packet.at("fields").at(array.name).at("stride").get<uint64_t>();
+                    return recordField(*leaf, record, 1, record, nativeMember(member), 1 + stride);
+                }
+                return recordField(*leaf, record, 1, rowProperty(array, index, "data"), nativeMember(member));
             }
         }
         if (r.value("present", false)) {

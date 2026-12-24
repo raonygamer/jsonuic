@@ -227,6 +227,7 @@ int main() {
 !compiler optimize disable;
 !enum PanelType : Radix<8> { Pump = 5; Compressor = 2; }
 !const Array<PanelType> PANELS = !reflect<PanelType>::elements_ordered;
+{"namespace":"test",
 !select_group<PanelType> PanelControlSelect !templated_as<... A> [
     !select_as<PanelType::Compressor>
     !template<String Text, PanelType Level>
@@ -235,7 +236,7 @@ int main() {
     !template<... T>
     "pump<A>": {"type":"panel","name":T[0],"layer":T[1],"count":!length(T)}
 ];
-{"namespace":"test","root":{"type":"panel","count":!length(PANELS),"controls":[
+"root":{"type":"panel","count":!length(PANELS),"controls":[
     !for type in PANELS {
         !insert_control(!select_from<PanelControlSelect, "a,b", type>(type))
     }
@@ -271,25 +272,43 @@ int main() {
         const std::string choices = V10 + R"jx(
 !enum Mode : Radix<4> { Off; On; }
 !enum Other : Radix<4> { Off; }
-!select_group<Mode> Choices [!select_as<Mode::Off> "off":{"type":"panel"}];
+{!select_group<Mode> Choices [!select_as<Mode::Off> "off":{"type":"panel"}];
 )jx";
         const auto pick = [&](const std::string& arg) {
-            return choices + R"jx({"root":{"controls":[!insert_control(!select_from<Choices>()jx" + arg + "))]}}";
+            return choices + R"jx("root":{"controls":[!insert_control(!select_from<Choices>()jx" + arg + "))]}}";
         };
         check(ok(pick("Mode::Off")).document.at("root").at("controls").size() == 1,
               "A single selector can instantiate a control without arguments");
         error(pick("Other::Off"), "static member of Mode");
         error(pick("Mode::On"), "No selection");
-        error(choices + R"jx({"root":{"controls":[!for v in !reflect<Other>::elements_ordered {
+        error(choices + R"jx("root":{"controls":[!for v in !reflect<Other>::elements_ordered {
             !insert_control(!select_from<Choices>(v))
         }]}})jx", "static member of Mode");
         error(choices + R"jx(!select_group<Mode> Bad [
             !select_as<Mode::On> "a":{}, !select_as<Mode::On> "b":{}
-        ]; {})jx", "Duplicate selection");
+        ]; })jx", "Duplicate selection");
         error(choices + R"jx(!select_group<Mode> Bad !templated_as<... Args> [
             !select_as<Mode::On> !template<... T> "x<Wrong>":{}
-        ]; {})jx", "must forward <Args>");
+        ]; })jx", "must forward <Args>");
         error(V9 + "!select_group<Mode> X []; {}", "requires !language 10");
+        error(V10 + "!enum Mode : Radix<2> { A; B; } !select_group<Mode> X []; {}", "inside the document root");
+        error(V10 + R"(!enum Mode : Radix<2> { A; B; } {"nested":{!select_group<Mode> X [];}})",
+              "belong at the document root");
+        const auto quoted = ok(V10 + R"jx(
+!compiler optimize disable;
+{
+    !template<String Text>
+    "caption": { "text": Text },
+    "a@caption<'pump_panel'>": {},
+    "b@caption<\"pump_panel\">": {},
+    "c@caption<'A, B > C'>": {},
+    "d@caption<'it\\'s \"ready\"'>": {}
+})jx");
+        const auto captions = quoted.document.dump();
+        check(captions.find("pump_panel") != std::string::npos &&
+                  captions.find("A, B > C") != std::string::npos &&
+                  captions.find(R"(it's \"ready\")") != std::string::npos,
+              "Single-quoted key arguments preserve commas, angle brackets and escapes");
         const auto packet = ok(V10 + Frame + R"(!compiler_assert(!validate(HudFrame));
 {"namespace":"hud","root":{"type":"panel","controls":[{"holder":{"type":"panel","controls":[!use HudFrame as p;
  {"a":{"type":"label","text":!ref(p.Wrench.Rows[1].Label),"property_bag":{"#c":!ref(p.Wrench.Rows[0].Code),
@@ -560,33 +579,53 @@ int main() {
                   recordLatch.find("(#__jxp - ('%.27s' * #__jxp))") != std::string::npos,
               "A single frame takes the rest of the packet without directory boundaries");
         std::string kinds, layouts;
-        for (int i = 1; i <= 9; ++i) {
+        for (int i = 1; i <= 10; ++i) {
             const auto name = "Case" + std::to_string(i);
             kinds += name + " = " + std::to_string(i) + "; ";
             layouts += "!structure " + name + " !inherit(Base) { Value: Boolean; } ";
         }
-        const auto many = ok(V10 + "!enum Kind : Radix<10> { None = 0; " + kinds +
+        const auto many = ok(V10 + "!enum Kind : Radix<11> { None = 0; " + kinds +
                              "} !structure Base { Type: Kind; } " + layouts + R"jx(
 !structure Packet { Frame: Variant<Base>; } !transport(Binding, "#hud_title_text_string", FrameRecords);
 {"root":{"controls":[{"owner":{"controls":[!use Packet as p;]}}]}})jx");
         const auto& recordSelectors = find(many.document, "p");
-        std::string decodedTag;
         int selectors = 0;
         for (const auto& b : recordSelectors["bindings"]) {
             const auto target = b.value("target_property_name", "");
-            if (target.starts_with("#__jxtag_"))
-                decodedTag = target;
             if (!target.starts_with("#__jxv_"))
                 continue;
             ++selectors;
-            check(!decodedTag.empty() && target.ends_with("_Case" + std::to_string(selectors)) &&
-                      b.at("source_property_name") == "(('%.' + ((" + decodedTag + " = " +
-                          std::to_string(selectors) + ") * 99999) + 's') * #__jxf_Frame)" &&
+            const auto id = std::to_string(selectors);
+            const auto prefix = selectors < 10 ? "[10" + id : "[1" + id;
+            check(target.ends_with("_Case" + id) &&
+                      b.at("source_property_name") == "(('%.' + (('%.4s' * #__jxf_Frame = '" + prefix +
+                          "') * 99999) + 's') * #__jxf_Frame)" &&
                       b.at("binding_condition") == "visibility_changed",
-                  "Large record selectors use the decoded tag directly on the frame");
+                  "Select from the frame alone, including zero padding and presence");
         }
-        check(selectors == 9 && recordSelectors.dump().find("#__jxbranch_") == std::string::npos,
+        check(selectors == 10 && recordSelectors.dump().find("#__jxbranch_") == std::string::npos,
               "One selector per case without intermediate range filters");
+        const auto nested = ok(V10 + R"jx(
+!enum Kind : Radix<2> { None = 0; Pump = 1; }
+!structure Base { Type: Kind; }
+!structure Pump !inherit(Base) { Pressure: Boolean; }
+!structure Row { Text: ResizableString; Level: Boolean; }
+!structure Main { Active: Boolean; Machine: Variant<Base>; Rows: ResizableArray<Row, 3>; }
+!structure Packet { Frame: Main; } !transport(Binding, "#hud_title_text_string", FrameRecords);
+{"root":{"controls":[{"owner":{"controls":[!use Packet as p;
+ {"label":{"text":!ref(p.Frame.Rows[1].Text)}},
+ {"level":{"property_bag":{"#n":!ref(p.Frame.Rows[2].Level)}}}
+]}}]}})jx");
+        const auto& rowOwner = find(nested.document, "owner");
+        const auto& rowLabel = find(nested.document, "label");
+        check(countReads(find(nested.document, "p"), "+ 0) = 1) * 99999") == 1,
+              "A non-leading tag is compared at its position within the same frame");
+        check(countReads(rowOwner, "#__jxoffset_") == 0 && countReads(rowOwner, " + 32) + 's'") == 2 &&
+                  countReads(rowOwner, " + #__jxdata_") == 1 && countReads(rowOwner, "#__jxlive_") == 0,
+              "Static slots read their own count and address and append the frame only for text");
+        check(countReads(rowLabel, "#__jxrecord_") == 1 && countReads(rowLabel, "#__jxdata_") == 0 &&
+                  countReads(rowLabel, " + 17)") == 1,
+              "Rebase both text pointers past the sentinel and the 16-byte record");
         const auto adjacent = ok(V10 + R"jx(
 !structure Hud { Main: ResizableString; Notice: ResizableString; Air: Radix<10>; }
 !transport(Binding, "#hud_title_text_string", FrameRecords);

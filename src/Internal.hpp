@@ -186,7 +186,7 @@ std::string pointerKey(std::string s);
 std::string nativeMember(const std::string& name);
 Json spanJson(const SourceSpan& span);
 SourceSpan getSpan(const Json& value);
-std::vector<Token> lex(const std::string& file, const std::string& text);
+std::vector<Token> lex(const std::string& file, const std::string& text, bool templateArguments = false);
 void pack(Structure& structure);
 void packFree(Structure& structure);
 void lower(Context& context, Module& module);
