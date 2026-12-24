@@ -343,7 +343,13 @@ resolves a field offset at compile time. The cast emits no binding. In a static 
 members. Declare all cases before using `Variant`. Case fields can be numbers and strings,
 including nested structures of those fields, without transforms.
 
-The layout exposes `Frame.Type` and a single heap string `Frame.Payload`. Its `variants` map
+With `FrameRecords`, the frame contains the tag and the selected case's digits. The
+compiler resolves `!cast` against the tail of the frame. The layout exposes
+`Frame.Payload` as a zero-width descriptor with a `tag_field` and a `variants` map.
+Use `!cast` to read the record. A tag without a corresponding structure adds no bytes.
+
+The default and `FrameHeaps` layouts expose `Frame.Type` and a single heap string
+`Frame.Payload`. Its `variants` map
 gives each case's `stride` and `fields`. After the standard three-byte text lead, write one
 record using the same decimal digits as an array row, followed by its strings with their
 own leads. Record offsets start after the payload lead. String pointers count bytes from
@@ -877,11 +883,30 @@ packet. Heap slicing reads both bounds in the same expression to avoid mixing ol
 addresses with new data. Consumers watch these local results. Moving an unchanged
 heap does not change either local input. A numeric-only frame needs no heap slice.
 
+#### Variable frame records
+
+Use `!transport(Binding, "#hud_title_text_string", FrameRecords)` for the same directory
+with variable-size frames and text-only heaps. Within each pair of frame brackets, write
+the fixed prefix, the selected variant record (at most one per frame), then the live
+rows of each array in declaration order. Each array's offset counts bytes from the
+opening frame bracket and is zero for an empty array. Omit unused slots. The record
+contains only its own fields, since the prefix already holds the tag.
+
+The layout's frame positions, widths and `heap_start` describe the packet with empty
+tails. Add each tail's byte count to its frame size and advance subsequent addresses
+accordingly. Write the actual starts and sizes into the directory.
+
+The decoder combines the entire bracketed frame, the virtual `heap_prefix` and its heap
+contents in one binding. All string addresses and ends count UTF-8 bytes from the
+beginning of this combined view. For example, a 40-byte frame and an 8-byte prefix
+put the first string lead at offset 48. Only the frame and the heap travel on the wire.
+A change in another frame can shift either range without changing this local value.
+
 #### ResizableArray
 
 `Rows: ResizableArray<Row, Max>;` holds 0 to Max rows of a structure whose fields are numbers
 and strings (no `!transform` yet). The frame holds the row count and the offset of row 0, each
-A digits. The rows sit back to back in the heap at a fixed stride: numbers as zero-padded
+A digits. Outside `FrameRecords`, rows sit back to back in the heap at a fixed stride: numbers as zero-padded
 digits, strings as pointers into the heap, as in frames.
 
 Use a static loop to keep controls instantiated. The type-level `!max_length` reads

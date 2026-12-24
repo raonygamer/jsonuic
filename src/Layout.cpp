@@ -168,7 +168,7 @@ namespace {
 // "JSONUIC/" + two version digits + "/" + five hash digits + "/" + the address width + ":".
 constexpr uint64_t PacketHeaderSize = 19;
 } // namespace
-void packetLayout(Structure& s, int languageVersion, bool frameHeaps) {
+void packetLayout(Structure& s, int languageVersion, bool frameHeaps, bool frameRecords) {
     std::set<std::string> nativeNames;
     for (const auto& f : s.fields)
         if (!nativeNames.insert(nativeMember(f.name)).second)
@@ -191,8 +191,10 @@ void packetLayout(Structure& s, int languageVersion, bool frameHeaps) {
                 if (textField(row))
                     addText(row, uint64_t(f.max));
     }
-    // A row is its fields' digits at fixed row-relative offsets; rows sit back to back in the heap.
-    const auto fieldWidth = [](const Field& f, uint64_t a) -> uint64_t {
+    // FrameRecords keeps one selected record in the variable tail, with no pointer in the prefix.
+    const auto fieldWidth = [frameRecords](const Field& f, uint64_t a) -> uint64_t {
+        if (frameRecords && !f.variants.empty())
+            return 0;
         return f.kind == "radix" ? decimalDigits(f.radix - 1) : f.kind == "string" ? 2 * a : 3 * a;
     };
     const auto stride = [&](const Field& f, uint64_t a) {
@@ -246,10 +248,16 @@ void packetLayout(Structure& s, int languageVersion, bool frameHeaps) {
     uint64_t start = 0;
     std::string current;
     bool open = false;
+    std::string variant;
     const auto close = [&] {
         if (!open)
             return;
         auto& last = frames.back();
+        if (!variant.empty()) {
+            fields[variant]["relative_offset"] = offset - start;
+            fields[variant]["offset"] = offset;
+            variant.clear();
+        }
         last["end"] = offset + 1;
         last["width"] = offset + 1 - start;
         offset += 1;
@@ -310,10 +318,22 @@ void packetLayout(Structure& s, int languageVersion, bool frameHeaps) {
             }
             return Json{{"stride", at}, {"fields", std::move(rows)}};
         };
-        if (f.kind == "radix") {
+        for (auto& [key, members] : f.variants) {
+            auto entry = record(members);
+            if (entry.at("stride").get<uint64_t>() >= FrameCeiling)
+                throw Failure("Variant record exceeds packet ceiling", f.source);
+            field["variants"][key] = std::move(entry);
+        }
+        if (frameRecords && !f.variants.empty()) {
+            if (!variant.empty())
+                throw Failure("FrameRecords supports one variant per frame", f.source);
+            variant = f.name;
+            field["kind"] = "variant";
+            field["tag_field"] = f.name.substr(0, f.name.size() - std::string_view("Payload").size()) + "Type";
+        } else if (f.kind == "radix") {
             numberInfo(f, field);
         } else if (arrayField(f)) {
-            // [count][offset]: the rows start at offset, each `stride` digits, in row order.
+            // [count][offset] addresses consecutive records in the frame or the heap.
             auto row = record(f.rows);
             field.update({{"count_at", f.offset},
                           {"offset_at", f.offset + width},
@@ -324,12 +344,6 @@ void packetLayout(Structure& s, int languageVersion, bool frameHeaps) {
             // ConstantString: [offset][characters]; ResizableString: [offset][end][characters].
             f.heap = int64_t(strings.size());
             strings.push_back(f.name);
-            for (auto& [key, fields] : f.variants) {
-                auto entry = record(fields);
-                if (entry.at("stride").get<uint64_t>() >= FrameCeiling)
-                    throw Failure("Variant record exceeds packet ceiling", f.source);
-                field["variants"][key] = std::move(entry);
-            }
             field["string_index"] = f.heap;
             field["offset_at"] = f.offset;
             if (f.kind == "string") {
@@ -363,6 +377,10 @@ void packetLayout(Structure& s, int languageVersion, bool frameHeaps) {
                    {"frames", frames},
                    {"fields", fields},
                    {"strings", strings}};
+    if (frameRecords) {
+        packet["frame_records"] = true;
+        packet["heap_capacity"] = bounded ? Json(textCapacity) : Json(nullptr);
+    }
     if (frameHeaps) {
         // Each decoder prepends this reserved marker locally so prefix subtraction is unambiguous.
         packet["heap_prefix"] = packet.at("forbidden_text");

@@ -399,13 +399,23 @@ public:
         return "#__jxf_" + nativeMember(section);
     }
     static std::string packetHeap(const Json& packet, const std::string& section) {
+        if (packet.value("frame_records", false))
+            return sectionProperty(section);
         return packet.contains("heap_prefix") ? "#__jxheap_" + nativeMember(section) : "#__jxp";
     }
     static std::set<std::string> heapSections(const Structure& structure) {
         std::set<std::string> sections;
-        for (const auto& field : structure.fields)
-            if (textField(field) || arrayField(field))
+        const bool records = structure.frame.value("frame_records", false);
+        for (const auto& field : structure.fields) {
+            if (records && (!field.variants.empty() || arrayField(field))) {
+                if (std::any_of(field.rows.begin(), field.rows.end(), textField))
+                    sections.insert(field.section);
+                for (const auto& [name, members] : field.variants)
+                    if (std::any_of(members.begin(), members.end(), textField))
+                        sections.insert(field.section);
+            } else if (textField(field) || arrayField(field))
                 sections.insert(field.section);
+        }
         return sections;
     }
     static std::string heapText(int64_t entry) {
@@ -499,6 +509,16 @@ public:
     static std::string variantProperty(const Field& payload, const std::string& key) {
         return packetString("v", payload) + "_" + key;
     }
+    // Both slices come from one packet property. A frame update exposes its tag,
+    // record and text together, so readers cannot observe a mix of two packets.
+    static std::string directorySlice(uint64_t at, uint64_t width, uint64_t knownStart = 0, uint64_t knownSize = 0) {
+        if (knownStart && knownSize)
+            return slice("#__jxp", knownStart, knownStart + knownSize);
+        const auto start = knownStart ? std::to_string(knownStart) : number("#__jxp", at, at + width);
+        const auto size = knownSize ? std::to_string(knownSize) : number("#__jxp", at + width, at + 2 * width);
+        const auto prefix = knownStart ? "('%." + start + "s' * #__jxp)" : "(('%.' + " + start + " + 's') * #__jxp)";
+        return "((('%.' + (" + start + " + " + size + ") + 's') * #__jxp) - " + prefix + ")";
+    }
     Json packetControl(const Instance& i) {
         const auto& packet = i.structure.frame;
         const std::string binding = packet.at("binding"), header = packet.at("header");
@@ -532,14 +552,36 @@ public:
         const auto heapSize = packet.at("heap_size_offset").get<uint64_t>();
         control["property_bag"]["#__jxhs"] = 0;
         decode(number("#__jxp", heapSize, heapSize + width), "#__jxhs");
+        const bool records = packet.value("frame_records", false);
+        const auto sections = heapSections(i.structure);
+        std::set<std::string> variableFrames;
+        if (records)
+            for (const auto& field : i.structure.fields)
+                if (arrayField(field) || !field.variants.empty())
+                    variableFrames.insert(field.section);
+        bool moving = false;
         for (const auto& frame : packet.at("frames")) {
             const auto property = sectionProperty(frame.at("name"));
+            if (records) {
+                const auto at = frame.at("directory_at").get<uint64_t>();
+                // A variable tail moves subsequent starts but leaves fixed sizes known.
+                const auto name = frame.at("name").get<std::string>();
+                const bool variable = variableFrames.contains(name);
+                auto expression = directorySlice(at, width, moving ? 0 : frame.at("offset").get<uint64_t>(),
+                                                 variable ? 0 : frame.at("width").get<uint64_t>());
+                moving |= variable;
+                if (sections.contains(name))
+                    expression = "(" + expression + " + '" + packet.at("heap_prefix").get<std::string>() +
+                                 "' + " + directorySlice(at + 2 * width, width) + " + '')";
+                control["property_bag"][property] = "";
+                decode(expression, property);
+                continue;
+            }
             control["property_bag"][property] = "";
             decode(slice("#__jxp", frame.at("offset").get<uint64_t>(), frame.at("end").get<uint64_t>()),
                    property);
         }
-        if (packet.contains("heap_prefix")) {
-            const auto sections = heapSections(i.structure);
+        if (!records && packet.contains("heap_prefix")) {
             for (const auto& frame : packet.at("frames")) {
                 const auto name = frame.at("name").get<std::string>();
                 if (!sections.contains(name))
@@ -573,6 +615,39 @@ public:
                 const auto pos = tag.at("relative_offset").get<uint64_t>();
                 control["property_bag"][type] = 0;
                 decode(number(frame, pos, pos + tag.at("width").get<uint64_t>()), type);
+                if (records) {
+                    // Route by the tag inside the same view as the data. Large enums use
+                    // two levels so a packet change only reaches one group of readers.
+                    const auto end = pos + tag.at("width").get<uint64_t>();
+                    std::map<int64_t, std::string> cases;
+                    for (const auto& [key, fields] : field.variants)
+                        cases.emplace(tag.at("enum").at("members").at(key).get<int64_t>(), key);
+                    const auto gate = [&](const std::string& input, const std::string& condition,
+                                          const std::string& target) {
+                        control["property_bag"][target] = "";
+                        decode("(('%.' + (" + condition + " * 99999) + 's') * " + input + ")", target);
+                    };
+                    size_t step = 1;
+                    while (step * step < cases.size())
+                        ++step;
+                    auto input = frame;
+                    size_t index = 0;
+                    for (auto it = cases.begin(); it != cases.end(); ++it, ++index) {
+                        if (cases.size() > 8 && index % step == 0 && cases.size() - index > 1) {
+                            const auto last = std::next(it, std::min(step, cases.size() - index) - 1);
+                            const auto id = number(frame, pos, end);
+                            input = packetString("branch", field) + "_" + std::to_string(index);
+                            const auto below = "(" + id + " < " + std::to_string(last->first + 1) + ")";
+                            const auto test = it->first == 0 ? below :
+                                "((" + id + " > " + std::to_string(it->first - 1) + ") and " + below + ")";
+                            gate(frame, test, input);
+                        } else if (index % step == 0)
+                            input = frame;
+                        gate(input, "(" + number(input, pos, end) + " = " + std::to_string(it->first) + ")",
+                             variantProperty(field, it->second));
+                    }
+                    continue;
+                }
                 const auto start = control["bindings"].size();
                 const auto at = field.offset - frameStart(field);
                 control["property_bag"][data] = "";
@@ -624,8 +699,9 @@ public:
                         properties.push_back({variantProperty(field, key), ""});
                 } else if (textField(field))
                     heaps.insert(packetHeap(structure.frame, field.section));
-            for (const auto& heap : heaps)
-                properties.push_back({heap, ""});
+            if (!structure.frame.value("frame_records", false))
+                for (const auto& heap : heaps)
+                    properties.push_back({heap, ""});
             if (!node.contains("bindings"))
                 node["bindings"] = Json::array();
             for (const auto& [property, initial] : properties) {
@@ -795,10 +871,15 @@ public:
             if (value == fields.end())
                 throw Failure("Unknown variant member '" + key + "." + leaf + "'", span);
             const auto prop = variantProperty(field, key);
-            return recordField(*value, prop, 3, prop, nativeMember(field.name + "." + key + "." + leaf));
+            const auto lead = packet.value("frame_records", false)
+                                  ? packet.at("fields").at(field.name).at("relative_offset").get<uint64_t>()
+                                  : 3;
+            return recordField(*value, prop, lead, prop, nativeMember(field.name + "." + key + "." + leaf));
         }
         const auto found = std::find_if(structure.fields.begin(), structure.fields.end(),
                                         [&](const auto& f) { return f.name == member; });
+        if (found != structure.fields.end() && !found->variants.empty() && packet.value("frame_records", false))
+            throw Failure("Read a FrameRecords variant through !cast", span);
         if (found != structure.fields.end() && arrayField(*found)) {
             c.result.references.push_back(
                 {r.contains("member_source") ? getSpan(r.at("member_source")) : span, found->source});

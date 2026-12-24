@@ -542,6 +542,26 @@ int main() {
                   countReads(find(selected.document, "right"), "* #__jxv_") == 0 &&
                   countReads(find(selected.document, "left"), "* #__jxv_") == 1,
               "Read the tag and pointers once, share cast temperature, keep text local");
+        auto records = variants;
+        records.insert(records.find(");", records.find("!transport")), ", FrameRecords");
+        const auto tx = ok(records);
+        const auto& recordLayout = tx.layout["structures"]["Packet"]["packet"];
+        const auto& payload = recordLayout["fields"]["Frame.Payload"];
+        check(recordLayout["frame_records"] && recordLayout["strings"].empty() && payload["kind"] == "variant" &&
+                  payload["tag_field"] == "Frame.Type" && payload["width"] == 0 && payload["relative_offset"] == 3 &&
+                  payload["variants"]["Boiler"]["stride"] == 18 && recordLayout["frames"][0]["width"] == 4,
+              "FrameRecords stores one tag followed by a variable record before the closing bracket");
+        const auto recordLatch = find(tx.document, "p").dump();
+        check(recordLatch.find("#__jxdata_") == std::string::npos && recordLatch.find("#__jxheap_") == std::string::npos &&
+                  countReads(find(tx.document, "group"), "* #__jxv_") == 1,
+              "Record casts share their common field and read one frame view");
+        auto raw = records;
+        raw.replace(raw.find("!cast(Boiler).Text"), std::string("!cast(Boiler).Text").size(), "Payload");
+        error(raw, "through !cast");
+        auto duplicate = records;
+        duplicate.insert(duplicate.find("!structure Packet"), "!structure Pair { A: Variant<Base>; B: Variant<Base>; } ");
+        duplicate.replace(duplicate.find("Frame: Variant<Base>"), std::string("Frame: Variant<Base>").size(), "Frame: Pair");
+        error(duplicate, "one variant per frame");
         auto badCast = variants;
         badCast.replace(badCast.find("!cast(Boiler)"), 13, "!cast(Other)");
         error(badCast, "Invalid variant cast");

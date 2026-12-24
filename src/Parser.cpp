@@ -1346,7 +1346,7 @@ void Parser::structure(bool exported) {
                 throw Failure("Structure expansion exceeds 100000 fields", f.source);
         }
     }
-    bool frameHeaps = false;
+    bool frameHeaps = false, frameRecords = false;
     while (peek().text == "!collection" || peek().text == "!pack_aggressive" ||
            peek().text == "!aggressive" || peek().text == "!pack_sequential_radixes" || peek().text == "!transport") {
         auto modifier = take();
@@ -1371,8 +1371,9 @@ void Parser::structure(bool exported) {
                 if (accept(",")) {
                     requireVersion(10, "FrameHeaps", modifier.span);
                     const auto mode = identifier();
-                    if (mode.text != "FrameHeaps")
-                        throw Failure("Expected FrameHeaps as the Binding packet mode", mode.span);
+                    frameRecords = mode.text == "FrameRecords";
+                    if (mode.text != "FrameHeaps" && !frameRecords)
+                        throw Failure("Expected FrameHeaps or FrameRecords as the Binding packet mode", mode.span);
                     frameHeaps = true;
                 }
             } else if (accept(",")) {
@@ -1405,7 +1406,7 @@ void Parser::structure(bool exported) {
                               f.source);
         }
         if (module.languageVersion >= 10)
-            packetLayout(s, module.languageVersion, frameHeaps);
+            packetLayout(s, module.languageVersion, frameHeaps, frameRecords);
         else
             frameLayout(s);
     } else if (text && s.explicitTransport)
