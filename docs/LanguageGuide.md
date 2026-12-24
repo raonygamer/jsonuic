@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **10**, compiler **0.1.0-alpha.57**. The compiler produces ordinary
+Language version **10**, compiler **0.1.0-alpha.58**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -885,22 +885,32 @@ heap does not change either local input. A numeric-only frame needs no heap slic
 
 #### Variable frame records
 
-Use `!transport(Binding, "#hud_title_text_string", FrameRecords)` for the same directory
-with variable-size frames and text-only heaps. Within each pair of frame brackets, write
-the fixed prefix, the selected variant record (at most one per frame), then the live
-rows of each array in declaration order. Each array's offset counts bytes from the
-opening frame bracket and is zero for an empty array. Omit unused slots. The record
-contains only its own fields, since the prefix already holds the tag.
+Use `!transport(Binding, "#hud_title_text_string", FrameRecords)` for a variable-size
+frame followed immediately by its private string contents. The directory stores
+the total string bytes for `!heap_size`, followed by one A-digit absolute end per
+frame except the last. For three frames, the packet looks like this.
 
-The layout's frame positions, widths and `heap_start` describe the packet with empty
-tails. Add each tail's byte count to its frame size and advance subsequent addresses
-accordingly. Write the actual starts and sizes into the directory.
+```text
+JSONUIC/10/<hash>/<A>:[total end0 end1]:[frame0]strings0[frame1]strings1[frame2]strings2
+```
 
-The decoder combines the entire bracketed frame, the virtual `heap_prefix` and its heap
-contents in one binding. All string addresses and ends count UTF-8 bytes from the
-beginning of this combined view. For example, a 40-byte frame and an 8-byte prefix
-put the first string lead at offset 48. Only the frame and the heap travel on the wire.
-A change in another frame can shift either range without changing this local value.
+Spaces between numbers are for readability only. Each `end_at` names the location
+of an exclusive end in the directory. The first frame starts at its static `offset`.
+Each later frame starts at the preceding end. The last frame extends to the end
+of the packet. Text may contain brackets, so use the boundaries to find each frame.
+
+Within each pair of frame brackets, write the fixed prefix, the selected variant
+record (at most one per frame), then the live rows of each array in declaration
+order. The prefix already holds the tag. Omit unused slots and use offset zero
+for empty arrays. Each array offset and each string address or end counts UTF-8
+bytes from the opening frame bracket. For example, if the bracketed digits take
+40 bytes including both brackets, the first string lead starts at offset 40.
+
+The layout's frame positions, widths and `fixed_size` describe the packet with
+empty tails and no strings. Advance each end by all tails and strings through
+that frame. The latch reads the bounds and data from one packet property.
+Moving an unchanged frame leaves its local slice unchanged. This format replaces
+the separate heap ranges used by FrameRecords in alpha.57. Deploy both sides together.
 
 #### ResizableArray
 

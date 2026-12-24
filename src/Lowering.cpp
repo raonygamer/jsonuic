@@ -405,17 +405,9 @@ public:
     }
     static std::set<std::string> heapSections(const Structure& structure) {
         std::set<std::string> sections;
-        const bool records = structure.frame.value("frame_records", false);
-        for (const auto& field : structure.fields) {
-            if (records && (!field.variants.empty() || arrayField(field))) {
-                if (std::any_of(field.rows.begin(), field.rows.end(), textField))
-                    sections.insert(field.section);
-                for (const auto& [name, members] : field.variants)
-                    if (std::any_of(members.begin(), members.end(), textField))
-                        sections.insert(field.section);
-            } else if (textField(field) || arrayField(field))
+        for (const auto& field : structure.fields)
+            if (textField(field) || arrayField(field))
                 sections.insert(field.section);
-        }
         return sections;
     }
     static std::string heapText(int64_t entry) {
@@ -509,15 +501,10 @@ public:
     static std::string variantProperty(const Field& payload, const std::string& key) {
         return packetString("v", payload) + "_" + key;
     }
-    // Both slices come from one packet property. A frame update exposes its tag,
-    // record and text together, so readers cannot observe a mix of two packets.
-    static std::string directorySlice(uint64_t at, uint64_t width, uint64_t knownStart = 0, uint64_t knownSize = 0) {
-        if (knownStart && knownSize)
-            return slice("#__jxp", knownStart, knownStart + knownSize);
-        const auto start = knownStart ? std::to_string(knownStart) : number("#__jxp", at, at + width);
-        const auto size = knownSize ? std::to_string(knownSize) : number("#__jxp", at + width, at + 2 * width);
-        const auto prefix = knownStart ? "('%." + start + "s' * #__jxp)" : "(('%.' + " + start + " + 's') * #__jxp)";
-        return "((('%.' + (" + start + " + " + size + ") + 's') * #__jxp) - " + prefix + ")";
+    // Keep the boundary and data on one source to avoid combining a new
+    // packet with a stale end offset. Only the resulting local slice is relayed.
+    static std::string recordPrefix(uint64_t at, uint64_t width) {
+        return "(('%.' + " + number("#__jxp", at, at + width) + " + 's') * #__jxp)";
     }
     Json packetControl(const Instance& i) {
         const auto& packet = i.structure.frame;
@@ -553,35 +540,26 @@ public:
         control["property_bag"]["#__jxhs"] = 0;
         decode(number("#__jxp", heapSize, heapSize + width), "#__jxhs");
         const bool records = packet.value("frame_records", false);
-        const auto sections = heapSections(i.structure);
-        std::set<std::string> variableFrames;
-        if (records)
-            for (const auto& field : i.structure.fields)
-                if (arrayField(field) || !field.variants.empty())
-                    variableFrames.insert(field.section);
-        bool moving = false;
+        std::string previous;
         for (const auto& frame : packet.at("frames")) {
             const auto property = sectionProperty(frame.at("name"));
             if (records) {
-                const auto at = frame.at("directory_at").get<uint64_t>();
-                // A variable tail moves subsequent starts but leaves fixed sizes known.
-                const auto name = frame.at("name").get<std::string>();
-                const bool variable = variableFrames.contains(name);
-                auto expression = directorySlice(at, width, moving ? 0 : frame.at("offset").get<uint64_t>(),
-                                                 variable ? 0 : frame.at("width").get<uint64_t>());
-                moving |= variable;
-                if (sections.contains(name))
-                    expression = "(" + expression + " + '" + packet.at("heap_prefix").get<std::string>() +
-                                 "' + " + directorySlice(at + 2 * width, width) + " + '')";
+                if (previous.empty())
+                    previous = "('%." + std::to_string(frame.at("offset").get<uint64_t>()) + "s' * #__jxp)";
+                const auto end = frame.contains("end_at")
+                                     ? recordPrefix(frame.at("end_at").get<uint64_t>(), width)
+                                     : "#__jxp";
                 control["property_bag"][property] = "";
-                decode(expression, property);
+                decode("(" + end + " - " + previous + ")", property);
+                previous = end;
                 continue;
             }
             control["property_bag"][property] = "";
             decode(slice("#__jxp", frame.at("offset").get<uint64_t>(), frame.at("end").get<uint64_t>()),
                    property);
         }
-        if (!records && packet.contains("heap_prefix")) {
+        if (packet.contains("heap_prefix")) {
+            const auto sections = heapSections(i.structure);
             for (const auto& frame : packet.at("frames")) {
                 const auto name = frame.at("name").get<std::string>();
                 if (!sections.contains(name))

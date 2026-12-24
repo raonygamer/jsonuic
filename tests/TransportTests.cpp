@@ -555,6 +555,32 @@ int main() {
         check(recordLatch.find("#__jxdata_") == std::string::npos && recordLatch.find("#__jxheap_") == std::string::npos &&
                   countReads(find(tx.document, "group"), "* #__jxv_") == 1,
               "Record casts share their common field and read one frame view");
+        check(!recordLayout.contains("heap_prefix") && !recordLayout.contains("heap_start") &&
+                  !recordLayout["frames"][0].contains("end_at") && recordLayout["frames"][0]["offset"] == 27 &&
+                  recordLatch.find("(#__jxp - ('%.27s' * #__jxp))") != std::string::npos,
+              "A single frame takes the rest of the packet without directory boundaries");
+        const auto adjacent = ok(V10 + R"jx(
+!structure Hud { Main: ResizableString; Notice: ResizableString; Air: Radix<10>; }
+!transport(Binding, "#hud_title_text_string", FrameRecords);
+!compiler_assert(!validate(Hud));
+{"root":{"controls":[{"owner":{"controls":[!use Hud as p;
+ {"title":{"text":!ref(p.Main)}},{"notice":{"text":!ref(p.Notice)}}]}}]}})jx");
+        const auto& directory = adjacent.layout["structures"]["Hud"]["packet"];
+        const auto& spans = directory["frames"];
+        check(spans[0]["offset"] == 37 && spans[0]["end_at"] == 25 && spans[1]["end_at"] == 30 &&
+                  !spans[2].contains("end_at") && spans[2]["end"] == directory["fixed_size"],
+              "Three contiguous records need exactly two exclusive ends");
+        std::map<std::string, std::string> slices;
+        for (const auto& b : find(adjacent.document, "p")["bindings"]) {
+            const auto target = b.value("target_property_name", "");
+            if (target.starts_with("#__jxf_"))
+                slices[target] = b.at("source_property_name");
+        }
+        check(slices.size() == 3 && slices["#__jxf_Main"].ends_with(" - ('%.37s' * #__jxp))") &&
+                  slices["#__jxf_Main"].find("%.35s") == std::string::npos &&
+                  slices["#__jxf_Notice"].find("%.35s") != std::string::npos &&
+                  slices["#__jxf_Air"].starts_with("(#__jxp - ") && countReads(find(adjacent.document, "owner"), "#__jxp") == 0,
+              "Only the latch reads absolute boundaries and slices each record once");
         auto raw = records;
         raw.replace(raw.find("!cast(Boiler).Text"), std::string("!cast(Boiler).Text").size(), "Payload");
         error(raw, "through !cast");
