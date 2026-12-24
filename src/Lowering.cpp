@@ -594,35 +594,16 @@ public:
                 control["property_bag"][type] = 0;
                 decode(number(frame, pos, pos + tag.at("width").get<uint64_t>()), type);
                 if (records) {
-                    // Route by the tag inside the same view as the data. Large enums use
-                    // two levels so a packet change only reaches one group of readers.
-                    const auto end = pos + tag.at("width").get<uint64_t>();
+                    // Reuse the decoded tag. Nested range filters inside a dynamic
+                    // precision can leave valid records blank in Bedrock.
                     std::map<int64_t, std::string> cases;
                     for (const auto& [key, fields] : field.variants)
                         cases.emplace(tag.at("enum").at("members").at(key).get<int64_t>(), key);
-                    const auto gate = [&](const std::string& input, const std::string& condition,
-                                          const std::string& target) {
-                        control["property_bag"][target] = "";
-                        decode("(('%.' + (" + condition + " * 99999) + 's') * " + input + ")", target);
-                    };
-                    size_t step = 1;
-                    while (step * step < cases.size())
-                        ++step;
-                    auto input = frame;
-                    size_t index = 0;
-                    for (auto it = cases.begin(); it != cases.end(); ++it, ++index) {
-                        if (cases.size() > 8 && index % step == 0 && cases.size() - index > 1) {
-                            const auto last = std::next(it, std::min(step, cases.size() - index) - 1);
-                            const auto id = number(frame, pos, end);
-                            input = packetString("branch", field) + "_" + std::to_string(index);
-                            const auto below = "(" + id + " < " + std::to_string(last->first + 1) + ")";
-                            const auto test = it->first == 0 ? below :
-                                "((" + id + " > " + std::to_string(it->first - 1) + ") and " + below + ")";
-                            gate(frame, test, input);
-                        } else if (index % step == 0)
-                            input = frame;
-                        gate(input, "(" + number(input, pos, end) + " = " + std::to_string(it->first) + ")",
-                             variantProperty(field, it->second));
+                    for (const auto& [value, key] : cases) {
+                        const auto property = variantProperty(field, key);
+                        control["property_bag"][property] = "";
+                        decode("(('%.' + ((" + type + " = " + std::to_string(value) + ") * 99999) + 's') * " +
+                                   frame + ")", property);
                     }
                     continue;
                 }

@@ -559,6 +559,34 @@ int main() {
                   !recordLayout["frames"][0].contains("end_at") && recordLayout["frames"][0]["offset"] == 27 &&
                   recordLatch.find("(#__jxp - ('%.27s' * #__jxp))") != std::string::npos,
               "A single frame takes the rest of the packet without directory boundaries");
+        std::string kinds, layouts;
+        for (int i = 1; i <= 9; ++i) {
+            const auto name = "Case" + std::to_string(i);
+            kinds += name + " = " + std::to_string(i) + "; ";
+            layouts += "!structure " + name + " !inherit(Base) { Value: Boolean; } ";
+        }
+        const auto many = ok(V10 + "!enum Kind : Radix<10> { None = 0; " + kinds +
+                             "} !structure Base { Type: Kind; } " + layouts + R"jx(
+!structure Packet { Frame: Variant<Base>; } !transport(Binding, "#hud_title_text_string", FrameRecords);
+{"root":{"controls":[{"owner":{"controls":[!use Packet as p;]}}]}})jx");
+        const auto& recordSelectors = find(many.document, "p");
+        std::string decodedTag;
+        int selectors = 0;
+        for (const auto& b : recordSelectors["bindings"]) {
+            const auto target = b.value("target_property_name", "");
+            if (target.starts_with("#__jxtag_"))
+                decodedTag = target;
+            if (!target.starts_with("#__jxv_"))
+                continue;
+            ++selectors;
+            check(!decodedTag.empty() && target.ends_with("_Case" + std::to_string(selectors)) &&
+                      b.at("source_property_name") == "(('%.' + ((" + decodedTag + " = " +
+                          std::to_string(selectors) + ") * 99999) + 's') * #__jxf_Frame)" &&
+                      b.at("binding_condition") == "visibility_changed",
+                  "Large record selectors use the decoded tag directly on the frame");
+        }
+        check(selectors == 9 && recordSelectors.dump().find("#__jxbranch_") == std::string::npos,
+              "One selector per case without intermediate range filters");
         const auto adjacent = ok(V10 + R"jx(
 !structure Hud { Main: ResizableString; Notice: ResizableString; Air: Radix<10>; }
 !transport(Binding, "#hud_title_text_string", FrameRecords);
