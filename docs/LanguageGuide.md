@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **10**, compiler **0.1.0-alpha.61**. The compiler produces ordinary
+Language version **10**, compiler **0.1.0-alpha.62**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -366,7 +366,8 @@ declared `LiquidRow` type, use these declarations before the packet.
 ```
 
 Basin has one tag and both fields. A shared `!cast(LiquidInspect)` selects Tank
-or Basin. Use the enum's `elements_ordered` for a control loop since `derived`
+or Basin. The shared view joins the existing case inputs. Only the selected case
+has a nonempty record once the update settles. Use the enum's `elements_ordered` for a control loop since `derived`
 also includes intermediate bases. A numeric member can occur at different offsets
 in different cases. For other fields, put the shared base first to keep the same
 offset or cast to the concrete case. Variant arrays require `FrameRecords` and

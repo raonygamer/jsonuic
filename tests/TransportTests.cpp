@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <iostream>
 #include <map>
+#include <set>
 #include <stdexcept>
 using namespace jsonuic;
 namespace {
@@ -656,9 +657,37 @@ int main() {
                   basin["fields"]["Fluid"]["stride"] == 18 && basin["fields"]["Fluid"]["max_rows"] == 3 &&
                   mergedCases["Pump"]["stride"] == 2 && !mergedCases["Tank"]["fields"].contains("Held"),
               "Intermediate bases use no tag or record. Only the selected fields take space");
-        check(countReads(find(merged.document, "owner"), "#__jxv_") >= 3 &&
-                  countReads(find(merged.document, "row"), "#__jxrecord_") == 1,
-              "One shared static array reads only the selected vessel record");
+        const auto& owner = find(merged.document, "owner");
+        check(countReads(owner, "(#__jxv_Basin + #__jxv_Tank)") == 1 &&
+                  countReads(owner, " or ") == 0 &&
+                  countReads(find(merged.document, "row"), "#__jxrecord_Fluid_1") == 1,
+              "A base cast reuses the selected records once for all inherited array readers");
+        const auto repeated = ok(V10 + R"jx(
+!enum Mode : Radix<3> { None; Tank; Basin; }
+!structure Base { Type: Mode; }
+!structure Row { Text: ResizableString; }
+!structure Wet !inherit(Base) { Fluid: ResizableArray<Row, 3>; }
+!structure Tank !inherit(Wet) {}
+!structure Basin !inherit(Wet) {}
+!structure Packet { First: Variant<Base>; Second: Variant<Base>; Fluid: ResizableArray<Row, 2>; }
+!transport(Binding, "#title", FrameRecords);
+{"root":{"controls":[{"owner":{"controls":[!use Packet as p;
+ {"a":{"text":!ref(p.First.!cast(Wet).Fluid[0].Text)}},
+ {"b":{"text":!ref(p.Second.!cast(Wet).Fluid[0].Text)}},
+ {"c":{"text":!ref(p.First.!cast(Tank).Fluid[0].Text)}},
+ {"d":{"text":!ref(p.Fluid[0].Text)}}
+]}}]}})jx");
+        const auto& distinct = find(repeated.document, "owner");
+        std::set<std::string> rowTargets, baseSelectors;
+        for (const auto& binding : distinct["bindings"]) {
+            const auto target = binding.value("target_property_name", "");
+            if (target.starts_with("#__jxrecord_"))
+                rowTargets.insert(target);
+            if (target.starts_with("#__jxbase_"))
+                baseSelectors.insert(binding.at("source_property_name").get<std::string>());
+        }
+        check(rowTargets.size() == 4 && rowTargets.contains("#__jxrecord_Fluid_0") && baseSelectors.size() == 2,
+              "Short names keep repeated variant cases, concrete casts and a same-named frame array distinct");
         auto wrong = diamond;
         wrong.replace(wrong.find("Fluid[1]"), 8, "Fluid[3]");
         error(wrong, "out of bounds");

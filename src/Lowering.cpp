@@ -51,7 +51,7 @@ public:
         std::map<uint64_t, StaticRow> slots;
     };
     std::map<std::string, std::map<std::string, StaticArray>> staticRows;
-    std::map<std::string, std::map<std::string, std::string>> baseViews;
+    std::map<std::string, std::map<std::string, std::string>> rowAliases, baseViews;
     std::set<std::string> channels; // Language 10: one packet !use per channel.
     std::map<std::string, Instance> groupedInstances;
     std::map<std::string, std::string> groupOwners;
@@ -506,15 +506,33 @@ public:
     static std::string variantPrefix(const Field& payload) {
         return payload.name.substr(0, payload.name.size() - std::string("Payload").size());
     }
-    static std::string variantProperty(const Field& payload, const std::string& key) {
-        return packetString("v", payload) + "_" + key;
+    static std::string variantProperty(const Structure& packet, const Field& payload, const std::string& key) {
+        // A shared base can read many case properties in a single expression.
+        // Qualify only names that also occur in another variant of this packet.
+        for (const auto& other : packet.fields)
+            if (other.name != payload.name && other.variants.contains(key))
+                return "#__jxv_" + std::to_string(payload.offset) + "_" + key;
+        return "#__jxv_" + key;
+    }
+    std::string variantArrayName(const Structure& packet, const std::string& id, const std::string& path) {
+        auto& aliases = rowAliases[packet.name];
+        if (const auto it = aliases.find(id); it != aliases.end())
+            return it->second;
+        // Reserve frame-level array names even if their readers are lowered later.
+        auto name = nativeMember(path);
+        if (std::any_of(packet.fields.begin(), packet.fields.end(), [&](const auto& f) {
+                return arrayField(f) && nativeMember(f.name) == name;
+            }) || std::any_of(aliases.begin(), aliases.end(), [&](const auto& entry) { return entry.second == name; }))
+            name = std::to_string(aliases.size()) + "_" + name;
+        aliases.emplace(id, name);
+        return name;
     }
     // Keep the boundary and data on one source to avoid combining a new
     // packet with a stale end offset. Only the resulting local slice is relayed.
     static std::string recordPrefix(uint64_t at, uint64_t width) {
         return "(('%.' + " + number("#__jxp", at, at + width) + " + 's') * #__jxp)";
     }
-    // Test the same snapshot that is forwarded, including for shared base views.
+    // Test the same snapshot that is forwarded to each case.
     static std::string caseTest(const Json& tag, const std::string& frame, int64_t value) {
         const auto pos = tag.at("relative_offset").get<uint64_t>();
         const auto digits = tag.at("width").get<uint64_t>();
@@ -620,7 +638,7 @@ public:
                     for (const auto& [key, fields] : field.variants)
                         cases.emplace(tag.at("enum").at("members").at(key).get<int64_t>(), key);
                     for (const auto& [value, key] : cases) {
-                        const auto property = variantProperty(field, key);
+                        const auto property = variantProperty(i.structure, field, key);
                         control["property_bag"][property] = "";
                         const auto test = caseTest(tag, frame, value);
                         decode("(('%.' + ((" + test + ") * 99999) + 's') * " + frame + ")", property);
@@ -636,7 +654,7 @@ public:
                 for (auto k = start; k < control["bindings"].size(); ++k)
                     control["bindings"][k]["binding_condition"] = "visibility_changed";
                 for (const auto& [key, fields] : field.variants) {
-                    const auto property = variantProperty(field, key);
+                    const auto property = variantProperty(i.structure, field, key);
                     const auto value = tag.at("enum").at("members").at(key).dump();
                     control["property_bag"][property] = "";
                     decode("(('%.' + ((" + type + " = " + value + ") * 99999) + 's') * " + data + ")", property);
@@ -675,7 +693,7 @@ public:
                 } else if (!field.variants.empty()) {
                     properties.push_back({packetString("tag", field), 0});
                     for (const auto& [key, fields] : field.variants)
-                        properties.push_back({variantProperty(field, key), ""});
+                        properties.push_back({variantProperty(structure, field, key), ""});
                 } else if (textField(field))
                     heaps.insert(packetHeap(structure.frame, field.section));
             if (!structure.frame.value("frame_records", false))
@@ -915,22 +933,14 @@ public:
                 throw Failure("Invalid variant cast to '" + key + "'", span);
             const auto input = [&](const std::vector<std::string>& cases) {
                 if (cases.size() == 1)
-                    return variantProperty(field, cases.front());
-                const auto& tag = packet.at("fields").at(prefix + "Type");
-                const auto frame = sectionProperty(field.section);
-                const bool records = packet.value("frame_records", false);
+                    return variantProperty(structure, field, cases.front());
+                // Unselected cases already hold empty strings. Reuse those selectors
+                // instead of parsing a second chain of tag comparisons on the owner.
                 std::string combined;
-                for (const auto& name : cases) {
-                    if (records) {
-                        const auto id = tag.at("enum").at("members").at(name).get<int64_t>();
-                        combined += (combined.empty() ? "(" : " or (") + caseTest(tag, frame, id) + ")";
-                    } else {
-                        combined += (combined.empty() ? "" : " + ") + variantProperty(field, name);
-                    }
-                }
+                for (const auto& name : cases)
+                    combined += (combined.empty() ? "" : " + ") + variantProperty(structure, field, name);
                 auto& views = baseViews[structure.name];
-                const auto expression = records ? "(('%.' + ((" + combined + ") * 99999) + 's') * " + frame + ")"
-                                                : "(" + combined + ")";
+                const auto expression = "(" + combined + ")";
                 for (const auto& [name, existing] : views)
                     if (existing == expression)
                         return name;
@@ -962,7 +972,7 @@ public:
                 if (r.contains("row_index"))
                     throw Failure("Variant array rows need a compile-time index", span);
                 auto array = *value;
-                array.name = id;
+                array.name = variantArrayName(structure, id, path);
                 const auto stride = layout.at("variants").at(first).at("fields").at(path).at("stride");
                 return staticRow(array, member.substr(0, member.find('[')), prop, at, stride, true);
             }
