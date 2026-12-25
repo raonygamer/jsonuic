@@ -627,6 +627,29 @@ int main() {
         check(countReads(rowLabel, "#__jxrecord_") == 1 && countReads(rowLabel, "#__jxdata_") == 0 &&
                   countReads(rowLabel, " + 17)") == 1,
               "Rebase both text pointers past the sentinel and the 16-byte record");
+        const auto columns = ok(V10 + R"jx(
+!enum Kind : Radix<2> { None; Tank; }
+!structure Base { Type: Kind; }
+!structure Contents { Types: Array<Radix<30>, 4>; Shares: Array<Radix<101>, 4>; }
+!structure Tank !inherit(Base) { Liquid: Contents; Gas: Contents; }
+!structure Packet { Frame: Variant<Base>; Flags: Array<Boolean, 3>; } !transport(Binding, "#title", FrameRecords);
+{"root":{"controls":[{"owner":{"controls":[!use Packet as p;
+ {"reads":{"property_bag":{
+    "#a":!ref(p.Frame.!cast(Tank).Liquid.Types[1]), "#b":!ref(p.Frame.!cast(Tank).Liquid.Types[2]),
+    "#c":!ref(p.Frame.!cast(Tank).Liquid.Types[3]), "#one":!ref(p.Frame.!cast(Tank).Liquid.Shares[1]),
+    "#gas":!ref(p.Frame.!cast(Tank).Gas.Types[0]), "#last":!ref(p.Frame.!cast(Tank).Gas.Types[3]),
+    "#x":!ref(p.Flags[0]), "#y":!ref(p.Flags[1])
+ }}}
+]}}]}})jx");
+        const auto& columnOwner = find(columns.document, "owner");
+        const auto& reads = find(columns.document, "reads");
+        check(countReads(columnOwner, "('|' + ") == 3 && countReads(columnOwner, "* #__jxv_Tank") == 2 &&
+                  countReads(columnOwner, "'%.11s' * #__jxv_Tank) - ('%.5s'") == 1 &&
+                  countReads(reads, "* #__jxv_Tank") == 1,
+              "Fixed scalar columns share literal ranges, trim unused edges and leave single reads direct");
+        check(countReads(reads, "#__jxcol_") == 7 && countReads(reads, " - '|' + 0)") == 3 &&
+                  countReads(reads, "(#__jxcol_") == 3 && countReads(reads, "'%.5s' * #__jxcol_") == 2,
+              "First and last cells need one prefix and inner cells decode relative to a unique text marker");
         const std::string diamond = V10 + R"jx(
 !enum Mode : Radix<5> { None; Tank; Pump; Basin; }
 !structure Base { Type: Mode; }

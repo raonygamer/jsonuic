@@ -52,6 +52,9 @@ public:
     };
     std::map<std::string, std::map<std::string, StaticArray>> staticRows;
     std::map<std::string, std::map<std::string, std::string>> rowAliases, baseViews;
+    std::map<std::string, std::map<std::string, std::string>> columnViews;
+    // Indices used by this definition, after template expansion.
+    std::map<std::string, std::set<uint64_t>> columnReads;
     std::set<std::string> channels; // Language 10: one packet !use per channel.
     std::map<std::string, Instance> groupedInstances;
     std::map<std::string, std::string> groupOwners;
@@ -719,7 +722,8 @@ public:
     // Gate the address separately, since other heap entries can move.
     void staticRowGates() {
         for (const auto& owner : rowOwners) {
-            if (!staticRows.contains(owner.structure) && !baseViews.contains(owner.structure))
+            if (!staticRows.contains(owner.structure) && !baseViews.contains(owner.structure) &&
+                !columnViews.contains(owner.structure))
                 continue;
             const auto& structure = module.structures.at(owner.structure);
             auto& parent = module.document.at(Json::json_pointer(owner.declaration));
@@ -731,6 +735,8 @@ public:
             };
             for (const auto& [property, expression] : baseViews[owner.structure])
                 bind(property, expression, "");
+            for (const auto& [expression, property] : columnViews[owner.structure])
+                bind(property, expression, "|");
             for (const auto& [name, array] : staticRows[owner.structure]) {
                 Field field;
                 field.name = name;
@@ -798,6 +804,39 @@ public:
                 indices.insert(std::stoll(field.name.substr(prefix.size())));
         return indices.empty() ? -1 : int64_t(indices.size());
     }
+    static std::string columnKey(const Json& ref, const std::string& member, size_t bracket) {
+        return Json::array({ref.at("instance"), ref.value("parameter", ""), member.substr(0, bracket)}).dump();
+    }
+
+    // Fixed scalar arrays are contiguous on the wire. Keep the shared slice textual even for
+    // all-zero columns. Its unique marker also makes prefix subtraction safe for repeated digits.
+    std::string packetNumber(const Structure& structure, const Json& ref, const Field& field,
+                             const std::string& input, uint64_t at) {
+        const std::string member = ref.at("member");
+        const auto bracket = member.rfind('[');
+        if (bracket == std::string::npos || !member.ends_with(']') || !structure.frame.value("frame_records", false))
+            return number(input, at, at + field.width);
+        const auto reads = columnReads.find(columnKey(ref, member, bracket));
+        if (reads == columnReads.end() || reads->second.size() < 2)
+            return number(input, at, at + field.width);
+        const auto index = std::stoull(member.substr(bracket + 1));
+        const auto first = *reads->second.begin(), last = *reads->second.rbegin();
+        if (index < first || index > last)
+            return number(input, at, at + field.width);
+        const auto begin = at - (index - first) * field.width;
+        const auto end = at + (last - index + 1) * field.width;
+        const auto prefix = [](const std::string& property, uint64_t stop) {
+            return "('%." + std::to_string(stop) + "s' * " + property + ")";
+        };
+        auto& views = columnViews[structure.name];
+        const auto expression = "('|' + " + prefix(input, end) + " - " + prefix(input, begin) + ")";
+        const auto& column = views.try_emplace(expression, "#__jxcol_" + std::to_string(views.size())).first->second;
+        const auto offset = 1 + at - begin;
+        const auto left = index == first ? "'|'" : prefix(column, offset);
+        const auto right = index == last ? column : prefix(column, offset + field.width);
+        return "(" + right + " - " + left + " + 0)";
+    }
+
     std::string packetRef(const Structure& structure, const Json& r, Json& consumer, const std::string& requestedTarget,
                           const std::string& source) {
         const auto span = getSpan(r.at("source"));
@@ -831,7 +870,7 @@ public:
             }
             if (!info.empty())
                 throw Failure("!" + info + " takes a string or an array", span);
-            const auto digits = number(record, at, at + value.width);
+            const auto digits = packetNumber(structure, r, value, record, at);
             if (!value.min)
                 return sliceInto(consumer, digits, target, source);
             const auto raw = "#__jxr_" + std::to_string(bindingId++);
@@ -1044,7 +1083,7 @@ public:
         }
         const auto direct = [&](const Field& field) {
             const auto begin = field.offset - frameStart(field);
-            return number(sectionProperty(field.section), begin, begin + field.width);
+            return packetNumber(structure, r, field, sectionProperty(field.section), begin);
         };
         if (!found->transform.is_array() && found->min == 0)
             return sliceInto(consumer, direct(*found), target, source);
@@ -1244,6 +1283,7 @@ public:
         return at == std::string::npos ? "" : path.substr(0, at);
     }
     void planPacketReads(const std::string& root) {
+        columnReads.clear();
         packetPlans.clear();
         packetDecoders.clear();
         if (!module.optimization.placement || module.languageVersion < 10)
@@ -1263,6 +1303,14 @@ public:
             const auto record = [&](const Json& r) {
                 if (!r.is_object() || r.value("__jx", "") != "ref" || !r.contains("instance"))
                     return;
+                const std::string member = r.at("member");
+                const auto bracket = member.rfind('[');
+                if (module.optimization.decoders && !r.contains("row_index") && member.ends_with(']') &&
+                    bracket != std::string::npos) {
+                    const auto index = member.substr(bracket + 1, member.size() - bracket - 2);
+                    if (!index.empty() && index.size() <= 10 && index.find_first_not_of("0123456789") == std::string::npos)
+                        columnReads[columnKey(r, member, bracket)].insert(std::stoull(index));
+                }
                 auto& plan = packetPlans[packetKey(r, control)];
                 if (plan.reads++ == 0)
                     plan.owner = control;

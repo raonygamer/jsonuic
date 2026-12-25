@@ -914,6 +914,13 @@ heap does not change either local input. A numeric-only frame needs no heap slic
 
 #### Variable frame records
 
+With decoder optimization and placement enabled, `FrameRecords` shares a single
+text slice for multiple constant indices of a fixed scalar radix array in a control
+definition. This applies to variant fields too. Use separate arrays per measurement
+to isolate notifications. The compiler derives the byte bounds and protects leading
+zeros with a local `|` marker. A single index reads the record directly. The wire
+layout is unchanged.
+
 Use `!transport(Binding, "#hud_title_text_string", FrameRecords)` for a variable-size
 frame followed immediately by its private string contents. The directory stores
 the total string bytes for `!heap_size`, followed by one A-digit absolute end per
