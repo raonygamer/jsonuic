@@ -36,7 +36,7 @@ Each feature requires its introduction version or newer:
 | 8 | String, Control, Boolean, Radix, enum and Type template parameters; sizeof of storage types |
 | 9 | `Instance<S>` template parameters, template imports, `!requires`, `!ancestor_uses<S>`, `!compiler_assert`, `!transport`, `ConstantString`, `ResizableString` and `!validate`; structure-level `!collection` is replaced by `!transport(ItemSlot, ...)` |
 | 10 | Binding packets: one `!use` per channel, every string in a shared heap addressed from fixed frames, `!length`, `!byte_length`, `!max_length` and `!heap_size` |
-| 11 | Object iteration, loop-local constants, floating-point arithmetic, integer remainder, `!rand`, `!sin`, `!cos`, `!round` and JSON data imports |
+| 11 | Object iteration, loop-local constants, floating-point arithmetic, integer remainder, `!rand`, `!sin`, `!cos`, `!round`, JSON data imports, `[*]`, `!find`, `??` and runtime reads of static arrays |
 
 Builtin types use PascalCase: `Radix`, `Boolean`, `Array`, `ItemSlot` `Integer`, `String`, `Control`, `Type` and `Instance`.
 `Radix<B>` has a zero origin and B possible values. The old lowercase/two-bound
@@ -461,13 +461,97 @@ it is the constant:
 ```
 
 Read it like any other constant: `Quests[1].title`, `!length(Quests)`, nested arrays and
-objects, and `!for`. Everything is resolved while compiling; a number known only at
-runtime cannot select an entry. `${quest.title}` interpolates member paths but not
-indices, so name an entry with a loop or `!const quest = Quests[1];` first.
+objects, and `!for`. `${quest.title}` interpolates member paths but not indices, so name an
+entry with a loop or `!const quest = Quests[1];` first.
 
 The file can have any JSON value at its root and may contain comments. The constant is
 private to the importing module. The JSON file is one of its dependencies, so changing
 the data recompiles the module.
+
+### Reading static arrays
+
+These work on every static array, whether it comes from a JSON file or a `!const`.
+
+| Syntax | Result |
+| --- | --- |
+| `Book.pages[*].quests[*]` | One array with the quests of all pages. The path after `[*]` applies to every element |
+| `Quests[*].id` | The `id` of every quest |
+| `!find(IDS, "flint")` | The index of the first equal element, or -1 |
+| `quest.shape ?? "square"` | The value on the right when the member or element does not exist |
+
+The right side of `??` is a static value or an expression in parentheses. Several can be
+chained. After `[*]` it applies to each element.
+
+The examples below read this `book.json`:
+
+```json
+{
+    "pages": [
+        { "quests": [{ "id": "flint", "x": 1, "tasks": [{ "count": 1 }] }] },
+        { "quests": [{ "id": "coal", "x": 5, "after": "flint", "tasks": [{ "count": 8 }, { "count": 2 }] }] }
+    ]
+}
+```
+
+```jsonui
+!language 11;
+!import Book as data from "book.json";
+!const QUESTS = Book.pages[*].quests[*];
+!const IDS = QUESTS[*].id;
+
+{
+    "namespace": "book",
+    "map": {
+        "type": "panel",
+        "controls": [
+            !for quest in QUESTS {
+                "${quest.id}": {
+                    "type": "panel",
+                    "offset": [!expr(quest.x * 34), 0],
+                    "$parent": !find(IDS, quest.after ?? "")
+                }
+            }
+        ]
+    }
+}
+```
+
+### Reading a static array with a runtime number
+
+An index can also be a number known only at runtime, so one panel can show whichever entry
+is selected without a control per entry:
+
+```jsonui
+!language 11;
+!import Book as data from "book.json";
+!const QUESTS = Book.pages[*].quests[*];
+!structure State { quest: Radix<128>; }
+
+{
+    "namespace": "book",
+    "details": {
+        "type": "panel",
+        "controls": [
+            !use State as state;
+            { "title": { "type": "label", "text": QUESTS[!ref(state.quest)].id } },
+            { "count": { "type": "label", "text": QUESTS[!ref(state.quest)].tasks[0].count } },
+            { "second": { "type": "panel", "visible": !expr(!length(QUESTS[!ref(state.quest)].tasks) > 1) } }
+        ]
+    }
+}
+```
+
+The index is a `!ref` or a native property such as `this.property.quest`. The lookup is a
+value of its own or part of an `!expr`. It costs about three bindings, whatever the size
+of the array: the compiler writes the column into one string and cuts the row out of it.
+
+- The values read must be all strings, all booleans or all integers that fit signed int32.
+- An entry without the member gives `""`, `0` or `false`. Use `??` to give another value.
+- The index -1 and the index one past the end give `""`, `0` or `false` too, so -1 can mean
+  that nothing is selected. Other indices outside the array are not checked.
+- A lookup takes one runtime index. The other indices in its path are static.
+- The game turns strings of digits into numbers, so a text such as `"007"` shows as `7`.
+- Field transforms cannot contain a lookup.
 
 ## Selecting controls by enum
 

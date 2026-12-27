@@ -30,7 +30,9 @@ std::vector<Token> lex(const std::string& file, const std::string& text, bool te
                 continue;
             }
         }
-        if (ch == '"' || (templateArguments && ch == '\'')) {
+        if (text.compare(offset, 2, "??") == 0) {
+            offset += 2;
+        } else if (ch == '"' || (templateArguments && ch == '\'')) {
             ++offset;
             while (offset < text.size() && text[offset] != ch && text[offset] != '\r' &&
                    text[offset] != '\n') {

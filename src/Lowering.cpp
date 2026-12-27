@@ -1300,7 +1300,12 @@ public:
             const auto at = path.rfind("/controls/");
             const auto key = at == std::string::npos ? at : path.find('/', at + 10);
             const auto control = key == std::string::npos ? root : path.substr(0, path.find('/', key + 1));
-            const auto record = [&](const Json& r) {
+            const std::function<void(const Json&)> record = [&](const Json& r) {
+                if (r.is_object() && r.contains("lookup")) {
+                    for (const auto& part : r.at("index"))
+                        record(part);
+                    return;
+                }
                 if (!r.is_object() || r.value("__jx", "") != "ref" || !r.contains("instance"))
                     return;
                 const std::string member = r.at("member");
@@ -1718,6 +1723,68 @@ public:
         return field->collection;
     }
 
+    // Computes a runtime index into its own property, inside `before` and `after`.
+    void indexProperty(const Json& r, Json& consumer, const std::string& indexTarget,
+                       const std::string& before = {}, const std::string& after = {}) {
+        std::string indexExpression = before + "(";
+        bool definitionTime = true;
+        for (const auto& part : r.at("index")) {
+            std::string token;
+            if (part.is_object()) {
+                const auto kind = part.value("__jx", "");
+                if (kind == "indexof" || kind == "collectionof")
+                    token = slotMetadata(part).dump();
+                else if (kind == "static")
+                    token = std::to_string(allocation(part.at("value")));
+                else {
+                    definitionTime &= part.value("local", "") == "variable";
+                    token = ref(part, consumer);
+                }
+            } else {
+                token = part.get<std::string>();
+                const auto literal = Json::parse(token, nullptr, false);
+                if (literal.is_number_float() || literal.is_string()) {
+                    token = "#jx_literal_" + std::to_string(bindingId++);
+                    consumer["property_bag"][token] = literal;
+                    definitionTime = false;
+                }
+            }
+            indexExpression += token + " ";
+        }
+        indexExpression = nativeExpression(indexExpression + ")" + after);
+        if (definitionTime) {
+            const auto variable = "$" + indexTarget.substr(1);
+            consumer[variable] = indexExpression;
+            consumer["property_bag"][indexTarget] = variable;
+        } else
+            view(consumer, indexExpression, indexTarget);
+    }
+    std::string lookupRef(const Json& r, Json& consumer, const std::string& requestedTarget) {
+        const auto& table = r.at("lookup");
+        const auto id = std::to_string(bindingId++);
+        const auto data = "#jx_table_" + id, at = "#jx_at_" + id;
+        const auto width = std::to_string(table.at("width").get<size_t>());
+        const auto target = requestedTarget.empty() ? "#jx_ref_" + id : requestedTarget;
+        const std::string kind = table.at("kind"), pad = table.at("pad");
+        const auto minimum = table.at("minimum").get<int64_t>();
+        consumer["property_bag"][data] = table.at("data");
+        consumer["property_bag"][at] = 1;
+        indexProperty(r, consumer, at, "(((", " + 1) * " + width + ") + 1)");
+        // A slice only survives as a binding of its own: padding and offsets come off in a second one.
+        const bool direct = target != "#visible" && target != "#enabled" && pad.empty() && !minimum && kind != "boolean";
+        const auto row = direct ? target : "#jx_row_" + id;
+        if (!direct)
+            consumer["property_bag"][row] = kind == "string" ? Json("") : Json(0);
+        rawBinding(consumer, "((('%.' + (" + at + " + " + width + ") + 's') * " + data + ") - (('%.' + " + at +
+                                 " + 's') * " + data + ")" + (kind == "string" ? ")" : " + 0)"), row);
+        if (direct)
+            return target;
+        if (kind == "string")
+            rawBinding(consumer, "(" + row + " - '" + pad + "')", target);
+        else
+            view(consumer, "(" + row + (kind == "boolean" ? " = 1)" : " - " + std::to_string(-minimum) + ")"), target);
+        return target;
+    }
     std::string indexedRef(const Json& r, Json& consumer, const std::string& requestedTarget) {
         const auto span = getSpan(r.at("source"));
         const std::string name = r.at("instance");
@@ -1763,38 +1830,7 @@ public:
         }
 
         const auto indexTarget = "#jx_index_" + std::to_string(bindingId++);
-        std::string indexExpression = "(";
-        bool definitionTime = true;
-        for (const auto& part : r.at("index")) {
-            std::string token;
-            if (part.is_object()) {
-                const auto kind = part.value("__jx", "");
-                if (kind == "indexof" || kind == "collectionof")
-                    token = slotMetadata(part).dump();
-                else if (kind == "static")
-                    token = std::to_string(allocation(part.at("value")));
-                else {
-                    definitionTime &= part.value("local", "") == "variable";
-                    token = ref(part, consumer);
-                }
-            } else {
-                token = part.get<std::string>();
-                const auto literal = Json::parse(token, nullptr, false);
-                if (literal.is_number_float() || literal.is_string()) {
-                    token = "#jx_literal_" + std::to_string(bindingId++);
-                    consumer["property_bag"][token] = literal;
-                    definitionTime = false;
-                }
-            }
-            indexExpression += token + " ";
-        }
-        indexExpression = nativeExpression(indexExpression + ")");
-        if (definitionTime) {
-            const auto variable = "$" + indexTarget.substr(1);
-            consumer[variable] = indexExpression;
-            consumer["property_bag"][indexTarget] = variable;
-        } else
-            view(consumer, indexExpression, indexTarget);
+        indexProperty(r, consumer, indexTarget);
 
         // Readers remain statically allocated. Missing/sparse/negative indices
         // match no branch and return zero instead of clamping to a record.
@@ -1995,6 +2031,8 @@ public:
             }
             return token;
         }
+        if (r.contains("lookup"))
+            return lookupRef(r, consumer, requestedTarget);
         if (r.contains("parameter"))
             return parameterRef(r, consumer, requestedTarget);
         if (r.contains("index"))

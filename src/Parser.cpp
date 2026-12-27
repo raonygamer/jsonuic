@@ -24,7 +24,10 @@ bool builtinType(const std::string& name) {
     return names.contains(name);
 }
 bool mathToken(const std::string& text) {
-    return text == "!rand" || text == "!sin" || text == "!cos" || text == "!round";
+    return text == "!rand" || text == "!sin" || text == "!cos" || text == "!round" || text == "!find";
+}
+int64_t characters(const std::string& text) {
+    return std::count_if(text.begin(), text.end(), [](unsigned char ch) { return (ch & 0xc0) != 0x80; });
 }
 bool packetInfoToken(const std::string& text) {
     return text == "!length" || text == "!byte_length" || text == "!max_length" || text == "!heap_size";
@@ -160,6 +163,12 @@ private:
         throw Failure(message, peek().span);
     }
     Token identifier();
+    Json staticPath(const Json& base, const SourceSpan& source, size_t depth, bool* projected = nullptr,
+                    bool* absent = nullptr);
+    size_t lookupAt = std::string::npos; // Where a static path stops for its runtime index.
+    std::optional<size_t> runtimeIndex(size_t at) const;
+    bool runtimeLookup() const;
+    Json lookup();
     Token constantToken();
     Token instanceName(bool indexed = false);
     std::string string();
@@ -445,8 +454,7 @@ int64_t Parser::length() {
         return static_cast<int64_t>(data.size());
     if (!data.is_string())
         throw Failure("!length takes a static array, string or packet field", start.span);
-    const auto& text = data.get_ref<const std::string&>();
-    return std::count_if(text.begin(), text.end(), [](unsigned char ch) { return (ch & 0xc0) != 0x80; });
+    return characters(data);
 }
 Json Parser::mathCall(size_t depth) {
     const auto site = position;
@@ -454,6 +462,15 @@ Json Parser::mathCall(size_t depth) {
     requireVersion(11, function.text, function.span);
     expect("(");
     const auto first = staticExpression(depth + 1);
+    if (function.text == "!find") {
+        expect(",");
+        const auto wanted = staticExpression(depth + 1);
+        expect(")");
+        if (!first.is_array())
+            throw Failure("!find expects a static array", function.span);
+        const auto found = std::find(first.begin(), first.end(), wanted);
+        return found == first.end() ? int64_t(-1) : int64_t(found - first.begin());
+    }
     if (function.text == "!rand") {
         expect(",");
         const auto last = staticExpression(depth + 1);
@@ -589,16 +606,62 @@ Json Parser::staticValue(size_t depth, std::string* enumType) {
         result = length();
     else
         result = integer();
-    while (peek().text == "." || peek().text == "[") {
+    return staticPath(*view, start.span, depth);
+}
+// Follows `.member`, `[index]` and `[*]` from a static value, up to an optional `?? default`.
+// Without a default a missing entry fails, or yields null when `absent` can report it.
+Json Parser::staticPath(const Json& base, const SourceSpan& source, size_t depth, bool* projected,
+                        bool* absent) {
+    if (depth > 128)
+        fail("Static value nesting limit exceeded");
+    Json result;
+    const Json* view = &base;
+    std::optional<Failure> missing;
+    while ((peek().text == "." || peek().text == "[") && position != lookupAt) {
+        if (peek().text == "[" && tokens.at(position + 1).text == "*" && tokens.at(position + 2).text == "]") {
+            const auto star = tokens.at(position + 1).span;
+            requireVersion(11, "[*]", star);
+            position += 3;
+            if (missing)
+                continue;
+            if (!view->is_array())
+                throw Failure("[*] expects a static array", star);
+            // The rest of the path, default included, applies to every element.
+            const auto rest = position;
+            Json list = Json::array();
+            for (const auto& element : *view) {
+                position = rest;
+                bool nested = false;
+                auto item = staticPath(element, source, depth + 1, &nested, absent);
+                if (absent && *absent)
+                    return nullptr;
+                if (nested)
+                    for (auto& entry : item)
+                        list.push_back(std::move(entry));
+                else
+                    list.push_back(std::move(item));
+            }
+            if (list.size() > 100000)
+                throw Failure("[*] exceeds 100000 elements", star);
+            if (view->empty()) {
+                bool skipped = false;
+                staticPath(nullptr, source, depth + 1, nullptr, &skipped);
+            }
+            if (projected)
+                *projected = true;
+            return list;
+        }
         if (accept(".")) {
             const auto key = identifier();
             const bool first = key.text == "first_index" && view->is_array();
-            if (!first) {
-                if (!view->is_object() || !view->contains(key.text))
-                    throw Failure("Unknown static member '" + key.text + "'", key.span);
-                view = &view->at(key.text);
+            if (!first && !missing) {
+                if (view->is_object() && view->contains(key.text))
+                    view = &view->at(key.text);
+                else
+                    missing.emplace("Unknown static member '" + key.text + "'", key.span);
             }
-            if (first || ((key.text == "fields" || key.text == "own_fields") && peek().text == "(")) {
+            if (!missing &&
+                (first || ((key.text == "fields" || key.text == "own_fields") && peek().text == "("))) {
                 expect("(");
                 const auto base = memberName();
                 auto name = base.text;
@@ -633,17 +696,161 @@ Json Parser::staticValue(size_t depth, std::string* enumType) {
         } else {
             expect("[");
             const auto index = module.languageVersion >= 11
-                                   ? staticInteger(staticExpression(depth + 1), start.span)
+                                   ? staticInteger(staticExpression(depth + 1), source)
                                    : integer();
             expect("]");
-            if (!view->is_array() || index < 0 || static_cast<size_t>(index) >= view->size())
-                throw Failure("Static array index out of bounds", start.span);
-            view = &view->at(static_cast<size_t>(index));
+            if (missing)
+                continue;
+            if (view->is_array() && index >= 0 && static_cast<size_t>(index) < view->size())
+                view = &view->at(static_cast<size_t>(index));
+            else
+                missing.emplace("Static array index out of bounds", source);
         }
     }
-    if (view != &result)
-        return *view;
-    return result;
+    if (peek().text == "??") {
+        requireVersion(11, "Static defaults", take().span);
+        auto fallback = peek().text == "(" ? staticExpression(depth + 1) : staticValue(depth + 1);
+        if (missing)
+            return fallback;
+    } else if (missing) {
+        if (!absent)
+            throw *missing;
+        *absent = true;
+        return nullptr;
+    }
+    return *view;
+}
+// The `[` of the first index on a static path that is only known at runtime.
+std::optional<size_t> Parser::runtimeIndex(size_t at) const {
+    while (tokens[at].text == "." || tokens[at].text == "[") {
+        if (tokens[at].text == ".") {
+            at += 2;
+            if (at >= tokens.size())
+                return std::nullopt;
+            continue;
+        }
+        const auto bracket = at;
+        size_t nesting = 0;
+        do {
+            const auto& text = tokens[at].text;
+            if (text.empty())
+                return std::nullopt;
+            if (text == "!ref" || ((text == "this" || text == "ancestor" || text == "sibling") &&
+                                   (tokens[at + 1].text == "." || tokens[at + 1].text == "(")))
+                return bracket;
+            nesting += text == "[" || text == "(";
+            nesting -= text == "]" || text == ")";
+            ++at;
+        } while (nesting);
+    }
+    return std::nullopt;
+}
+bool Parser::runtimeLookup() const {
+    const auto at = peek().text == "!length" ? position + 2 : position;
+    return module.languageVersion >= 11 && at < tokens.size() && staticVariable(tokens[at].text) &&
+           runtimeIndex(at + 1);
+}
+// Entries become rows of equal width in one string, so a runtime index costs one slice however
+// long the table is. A blank row on either side makes -1 and the length mean "no entry".
+Json Parser::lookup() {
+    const bool length = accept("!length");
+    if (length)
+        expect("(");
+    const auto begin = peek().span;
+    if (transformActive)
+        throw Failure("Field transforms cannot look up a constant at runtime", begin);
+    const auto outer = std::exchange(lookupAt, *runtimeIndex(position + 1));
+    const auto table = staticValue();
+    lookupAt = outer;
+    if (!table.is_array() || table.empty())
+        throw Failure("A runtime index needs a static array with entries", begin);
+    expect("[");
+    if (++indexDepth > 128)
+        fail("Maximum reference index depth exceeded");
+    const auto indexSource = peek().span;
+    auto index = IntegerExpression(expression(), indexSource).lower(true, true);
+    --indexDepth;
+    expect("]");
+    if (runtimeIndex(position))
+        fail("A lookup takes one runtime index");
+    const auto rest = position;
+    std::vector<Json> values;
+    for (const auto& entry : table) {
+        position = rest;
+        bool absent = false;
+        auto item = staticPath(entry, begin, 0, nullptr, &absent);
+        if (length && !absent) {
+            if (!item.is_array() && !item.is_string())
+                throw Failure("!length takes a static array, string or packet field", begin);
+            item = static_cast<int64_t>(item.is_array() ? item.size() : characters(item));
+        } else if (length)
+            item = 0;
+        values.push_back(absent && !length ? Json() : std::move(item));
+    }
+    auto span = begin;
+    span.end = tokens.at(position - 1).span.end;
+    if (length)
+        expect(")");
+    const auto typed = std::find_if(values.begin(), values.end(), [](const Json& v) { return !v.is_null(); });
+    if (typed == values.end())
+        throw Failure("No entry of the static array has this member", span);
+    const std::string kind = typed->is_string()           ? "string"
+                             : typed->is_boolean()        ? "boolean"
+                             : typed->is_number_integer() ? "integer"
+                                                          : "";
+    for (const auto& item : values)
+        if (kind.empty() || !(item.is_null() || (kind == "string"    ? item.is_string()
+                                                 : kind == "boolean" ? item.is_boolean()
+                                                                     : item.is_number_integer())))
+            throw Failure("A runtime lookup needs entries that are all strings, all integers or all booleans",
+                          span);
+    int64_t minimum = 0;
+    if (kind == "integer")
+        for (const auto& item : values)
+            if (!item.is_null())
+                minimum = std::min(minimum, staticInteger(item, span));
+    std::vector<std::string> rows;
+    for (const auto& item : values) {
+        if (kind == "string")
+            rows.push_back(item.is_null() ? "" : item.get<std::string>());
+        else if (kind == "boolean")
+            rows.push_back(item == true ? "1" : "0");
+        else {
+            const auto number = item.is_null() ? 0 : staticInteger(item, span);
+            if (number > 2147483647LL || minimum < -2147483647LL || number - minimum > 2147483647LL)
+                throw Failure("A runtime lookup needs integers that fit in signed 32 bits", span);
+            rows.push_back(std::to_string(number - minimum));
+        }
+    }
+    size_t width = 1;
+    for (const auto& row : rows)
+        width = std::max(width, row.size());
+    // String subtraction deletes every occurrence, so the lead and the padding appear in no entry.
+    std::string marks;
+    for (const char mark : std::string("~^|`;:=<>+*&@!?_-"))
+        if (marks.size() < 2 && std::none_of(rows.begin(), rows.end(), [&](const std::string& row) {
+                return row.find(mark) != std::string::npos;
+            }))
+            marks += mark;
+    if (marks.size() < 2)
+        throw Failure("The entries use every separator a runtime lookup could reserve", span);
+    const bool text = kind == "string";
+    const std::string blank = text ? std::string(width, marks[1]) : [&] {
+        auto zero = std::to_string(-minimum);
+        width = std::max(width, zero.size());
+        return std::string(width - zero.size(), '0') + zero;
+    }();
+    std::string data = marks.substr(0, 1) + blank;
+    for (const auto& row : rows) {
+        const auto fill = width - row.size();
+        data += text ? row + std::string(fill, marks[1]) : std::string(fill, '0') + row;
+    }
+    data += blank;
+    return {{"__jx", "ref"},
+            {"lookup", {{"kind", kind}, {"data", data}, {"width", width}, {"minimum", minimum},
+                        {"pad", text ? marks.substr(1) : ""}}},
+            {"index", std::move(index)},
+            {"source", spanJson(span)}};
 }
 Token Parser::memberName() {
     if (peek().text != "!name")
@@ -963,6 +1170,10 @@ Token Parser::constantToken() {
 int64_t Parser::integer() {
     if (staticLength())
         return length();
+    if (mathToken(peek().text)) {
+        const auto source = peek().span;
+        return staticInteger(mathCall(0), source);
+    }
     if (staticVariable(peek().text)) {
         const auto number = staticValue();
         if (!number.is_number_integer())
@@ -1821,8 +2032,8 @@ Parser::TemplateArgument Parser::templateArgument(const TemplateParameter& param
             throw Failure("Instance template argument requires the name of an ancestor's !use instance", source);
         argument.value = {{"instance", text}, {"source", spanJson(source)}};
     } else if (module.languageVersion >= 11 && (parameter.kind == "String" || parameter.kind == "Boolean") &&
-               staticVariable(text.substr(0, text.find_first_of(".[")))) {
-        auto savedTokens = std::exchange(tokens, lex(source.file, text));
+               staticVariable(text.substr(0, text.find_first_of(".[ ?")))) {
+        auto savedTokens = std::exchange(tokens, lex(source.file, text, true));
         const auto savedPosition = std::exchange(position, 0);
         argument.value = staticValue();
         const bool complete = peek().text.empty();
@@ -1854,7 +2065,7 @@ Parser::TemplateArgument Parser::templateArgument(const TemplateParameter& param
     } else {
         auto savedTokens = std::move(tokens);
         const auto savedPosition = position;
-        tokens = lex(source.file, text);
+        tokens = lex(source.file, text, module.languageVersion >= 11);
         for (auto& token : tokens) {
             token.span.begin += source.begin;
             token.span.end += source.begin;
@@ -2268,8 +2479,8 @@ std::string Parser::specializeKey(std::string key, const SourceSpan& source) {
             arguments.push_back(templateArgument(parameters[arguments.size()], text,
                 {source.file, base + begin, base + end}));
             start = i + 1;
-        } else if (token.text == "<" || token.text == "(") ++nesting;
-        else if (token.text == ">" || token.text == ")") --nesting;
+        } else if (token.text == "<" || token.text == "(" || token.text == "[") ++nesting;
+        else if (token.text == ">" || token.text == ")" || token.text == "]") --nesting;
         if (nesting < 0) throw Failure("Unbalanced template argument", source);
     }
     if (nesting != 0) throw Failure("Unbalanced template argument", source);
@@ -2817,6 +3028,8 @@ Json Parser::expression(int minimum, size_t depth) {
         parts.push_back(slotMetadata());
     else if (peek().text == "!ref")
         parts.push_back(reference());
+    else if (runtimeLookup())
+        parts.push_back(lookup());
     else if (staticLength())
         parts.push_back(std::to_string(length()));
     else if (mathToken(peek().text) || peek().text == "!reflect" || staticVariable(peek().text)) {
@@ -3148,13 +3361,15 @@ Json Parser::valueUncached(const std::string& path, size_t depth) {
     const auto begin = peek().span;
     if (peek().text == "!ref" || peek().text == "!indexof" || peek().text == "!collectionof" ||
         peek().text == "!expr" || peek().text == "!use" || peek().text == "!packgroup" ||
-        (packetInfoToken(peek().text) && !staticLength()))
+        (packetInfoToken(peek().text) && !staticLength()) || runtimeLookup())
         module.directives.insert(path);
     Json result;
     if (peek().text == "{" && path.empty())
         discoverTemplates();
     if (peek().text == "!insert_control")
         result = insertControl(path);
+    else if (runtimeLookup())
+        result = lookup();
     else if (staticLength())
         result = length();
     else if (mathToken(peek().text) || peek().text == "!reflect" || staticVariable(peek().text))
