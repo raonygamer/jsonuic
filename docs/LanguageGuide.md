@@ -36,7 +36,7 @@ Each feature requires its introduction version or newer:
 | 8 | String, Control, Boolean, Radix, enum and Type template parameters; sizeof of storage types |
 | 9 | `Instance<S>` template parameters, template imports, `!requires`, `!ancestor_uses<S>`, `!compiler_assert`, `!transport`, `ConstantString`, `ResizableString` and `!validate`; structure-level `!collection` is replaced by `!transport(ItemSlot, ...)` |
 | 10 | Binding packets: one `!use` per channel, every string in a shared heap addressed from fixed frames, `!length`, `!byte_length`, `!max_length` and `!heap_size` |
-| 11 | Object iteration, loop-local constants, floating-point arithmetic, integer remainder, `!rand`, `!sin`, `!cos` and `!round` |
+| 11 | Object iteration, loop-local constants, floating-point arithmetic, integer remainder, `!rand`, `!sin`, `!cos`, `!round` and JSON data imports |
 
 Builtin types use PascalCase: `Radix`, `Boolean`, `Array`, `ItemSlot` `Integer`, `String`, `Control`, `Type` and `Instance`.
 `Radix<B>` has a zero origin and B possible values. The old lowercase/two-bound
@@ -427,6 +427,48 @@ in `jsonui.config.json`. Configured scope roots prevent traversal outside their
 directory. The pure compiler performs no filesystem IO; its callback can read
 unsaved buffers and its dependency list lets the host invalidate cached output.
 
+### JSON data
+
+In language 11, `as data` imports a whole `.json` file as a static constant. The name before
+it is the constant:
+
+```json
+[
+    { "id": "grass_fiber", "title": "Grass Fiber", "x": 1, "star": false },
+    { "id": "flint_axe", "title": "Flint Axe", "x": 4, "star": true }
+]
+```
+
+```jsonui
+!language 11;
+!import Quests as data from "@ages/core/quests.json";
+
+{
+    "namespace": "book",
+
+    !template<String Title, Boolean Star>
+    "title": { "type": "label", "text": Title, "enabled": Star },
+
+    "root": {
+        "type": "panel",
+        "controls": [
+            !for quest in Quests {
+                "${quest.id}@book.title<quest.title, quest.star>": { "offset": [!expr(quest.x * 34), 0] }
+            }
+        ]
+    }
+}
+```
+
+Read it like any other constant: `Quests[1].title`, `!length(Quests)`, nested arrays and
+objects, and `!for`. Everything is resolved while compiling; a number known only at
+runtime cannot select an entry. `${quest.title}` interpolates member paths but not
+indices, so name an entry with a loop or `!const quest = Quests[1];` first.
+
+The file can have any JSON value at its root and may contain comments. The constant is
+private to the importing module. The JSON file is one of its dependencies, so changing
+the data recompiles the module.
+
 ## Selecting controls by enum
 
 In language 10, `!reflect<PanelType>::elements_ordered` returns a compile-time array
@@ -517,6 +559,10 @@ produce the same string.
 String and Boolean parameters do not implicitly become integers or control references.
 Storage-type arguments are compile-time types, never emitted as JSON values.
 Specializations retain argument kinds and values when deduplicating.
+
+In language 11 a String or Boolean argument can also be a static value, such as
+`"row@book.title<quest.title, quest.star>"` inside `!for quest in Quests`. Its text needs
+no escaping.
 
 ### Instance parameters (language 9)
 

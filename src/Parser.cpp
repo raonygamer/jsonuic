@@ -5,6 +5,7 @@
 #include <cctype>
 #include <regex>
 #include <set>
+#include <utility>
 
 namespace jsonuic::detail {
 namespace {
@@ -170,6 +171,7 @@ private:
     Json transformSelf();
     void validateTransforms(const Structure& structure);
     void constant(bool exported);
+    void importData();
     void enumeration(bool exported);
     void compilerOptions();
     void emitLayout();
@@ -512,6 +514,7 @@ Json Parser::staticValue(size_t depth, std::string* enumType) {
         fail("Static value nesting limit exceeded");
     const auto start = peek();
     Json result;
+    const Json* view = &result; // Members are followed in place: an imported table can be large.
     if (mathToken(start.text))
         result = mathCall(depth);
     else if (module.languageVersion >= 11 &&
@@ -569,7 +572,7 @@ Json Parser::staticValue(size_t depth, std::string* enumType) {
         }
     } else if (const auto* variable = staticVariable(start.text)) {
         take();
-        result = *variable;
+        view = variable;
         if (enumType) {
             if (iterations.contains(start.text) && iterationEnums.contains(start.text))
                 *enumType = iterationEnums.at(start.text);
@@ -589,11 +592,11 @@ Json Parser::staticValue(size_t depth, std::string* enumType) {
     while (peek().text == "." || peek().text == "[") {
         if (accept(".")) {
             const auto key = identifier();
-            const bool first = key.text == "first_index" && result.is_array();
+            const bool first = key.text == "first_index" && view->is_array();
             if (!first) {
-                if (!result.is_object() || !result.contains(key.text))
+                if (!view->is_object() || !view->contains(key.text))
                     throw Failure("Unknown static member '" + key.text + "'", key.span);
-                result = Json(result.at(key.text));
+                view = &view->at(key.text);
             }
             if (first || ((key.text == "fields" || key.text == "own_fields") && peek().text == "(")) {
                 expect("(");
@@ -607,8 +610,8 @@ Json Parser::staticValue(size_t depth, std::string* enumType) {
                 expect(")");
                 Json matches = Json::array();
                 size_t matchIndex = 0;
-                for (; matchIndex < result.size(); ++matchIndex) {
-                    const auto& field = result.at(matchIndex);
+                for (; matchIndex < view->size(); ++matchIndex) {
+                    const auto& field = view->at(matchIndex);
                     if (!field.is_object() || !field.contains("type") || !field.at("type").is_string())
                         throw Failure("Expected reflected fields", key.span);
                     const auto type = module.structures.find(field.at("type").get<std::string>());
@@ -623,8 +626,9 @@ Json Parser::staticValue(size_t depth, std::string* enumType) {
                         matches.push_back(std::move(match));
                     }
                 }
-                result = first ? Json(matchIndex == result.size() ? int64_t(-1) : int64_t(matchIndex))
+                result = first ? Json(matchIndex == view->size() ? int64_t(-1) : int64_t(matchIndex))
                                : std::move(matches);
+                view = &result;
             }
         } else {
             expect("[");
@@ -632,11 +636,13 @@ Json Parser::staticValue(size_t depth, std::string* enumType) {
                                    ? staticInteger(staticExpression(depth + 1), start.span)
                                    : integer();
             expect("]");
-            if (!result.is_array() || index < 0 || static_cast<size_t>(index) >= result.size())
+            if (!view->is_array() || index < 0 || static_cast<size_t>(index) >= view->size())
                 throw Failure("Static array index out of bounds", start.span);
-            result = Json(result.at(static_cast<size_t>(index)));
+            view = &view->at(static_cast<size_t>(index));
         }
     }
+    if (view != &result)
+        return *view;
     return result;
 }
 Token Parser::memberName() {
@@ -1037,6 +1043,56 @@ void Parser::constant(bool exported) {
     constants[name.text] = number;
     module.constants[name.text] = {number, name.span, exported};
     c.result.symbols.push_back({name.text, "constant", std::to_string(number), name.span});
+}
+// `as data` imports a whole JSON file as one static constant of this module.
+void Parser::importData() {
+    const auto directive = expect("!import");
+    const auto name = identifier();
+    requireVersion(11, "JSON data import", directive.span);
+    expect("as");
+    expect("data");
+    expect("from");
+    const auto pathToken = peek();
+    const auto path = string();
+    expect(";");
+    if (builtinType(name.text) || declared(name.text))
+        throw Failure("Duplicate or reserved declaration '" + name.text + "'", name.span);
+    if (!path.ends_with(".json"))
+        throw Failure("Data imports read .json files; import declarations with !import { Name } from ...",
+                      pathToken.span);
+    if (!c.options.resolveImport)
+        throw Failure("Imports require a host resolver", pathToken.span);
+    Source source;
+    try {
+        ProfileScope profile(c.options, "Resolve and read import");
+        source = c.options.resolveImport(pathToken.span.file, path);
+    } catch (const Failure&) {
+        throw;
+    } catch (const std::exception& e) {
+        throw Failure(e.what(), pathToken.span);
+    }
+    // Hosts invalidate cached output when the data changes, as for a module.
+    if (std::find(c.result.dependencies.begin(), c.result.dependencies.end(), source.id) ==
+        c.result.dependencies.end())
+        c.result.dependencies.push_back(source.id);
+    if (c.incremental) {
+        c.sources[source.id] = source.text;
+        c.importEdges.push_back(
+            {{"importer", pathToken.span.file}, {"specifier", path}, {"resolved", source.id}});
+    }
+    Json data;
+    try {
+        data = Json::parse(source.text, nullptr, true, true);
+    } catch (const nlohmann::json::parse_error& e) {
+        const auto at = std::min(e.byte ? e.byte - 1 : 0, source.text.size());
+        throw Failure("Invalid JSON", {source.id, at, std::min(at + 1, source.text.size())});
+    }
+    const auto detail = "Static " + std::string(data.type_name());
+    if (data.is_number_integer())
+        constants[name.text] = staticInteger(data, pathToken.span);
+    module.constants[name.text] = {std::move(data), name.span, false};
+    c.result.references.push_back({name.span, {source.id, 0, 0}});
+    c.result.symbols.push_back({name.text, "constant", detail, name.span});
 }
 void Parser::compilerOptions() {
     expect("!compiler");
@@ -1764,6 +1820,17 @@ Parser::TemplateArgument Parser::templateArgument(const TemplateParameter& param
         if (!validIdentifier(text))
             throw Failure("Instance template argument requires the name of an ancestor's !use instance", source);
         argument.value = {{"instance", text}, {"source", spanJson(source)}};
+    } else if (module.languageVersion >= 11 && (parameter.kind == "String" || parameter.kind == "Boolean") &&
+               staticVariable(text.substr(0, text.find_first_of(".[")))) {
+        auto savedTokens = std::exchange(tokens, lex(source.file, text));
+        const auto savedPosition = std::exchange(position, 0);
+        argument.value = staticValue();
+        const bool complete = peek().text.empty();
+        tokens = std::move(savedTokens);
+        position = savedPosition;
+        if (!complete ||
+            !(parameter.kind == "String" ? argument.value.is_string() : argument.value.is_boolean()))
+            throw Failure("Template argument requires a static " + parameter.kind, source);
     } else if (parameter.kind == "String") {
         argument.value = Json::parse(text, nullptr, false);
         if (!argument.value.is_string())
@@ -3242,6 +3309,8 @@ Module Parser::parse() {
             emitLayout();
         else if (accept("!using"))
             usingAlias(false);
+        else if (peek().text == "!import" && tokens.at(position + 1).text != "{")
+            importData();
         else if (accept("!import")) {
             expect("{");
             std::vector<Token> names;
@@ -3257,6 +3326,9 @@ Module Parser::parse() {
             try {
                 if (!c.options.resolveImport)
                     throw Failure("Imports require a host resolver", pathToken.span);
+                if (path.ends_with(".json"))
+                    throw Failure("A .json file has no declarations; import it whole with "
+                                  "!import Name as data from \"" + path + "\";", pathToken.span);
                 ProfileScope importProfile(c.options, "Resolve and read import");
                 auto source = c.options.resolveImport(pathToken.span.file, path);
                 if (c.incremental) c.importEdges.push_back({{"importer", pathToken.span.file}, {"specifier", path}, {"resolved", source.id}});
