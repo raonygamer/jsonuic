@@ -36,7 +36,7 @@ Each feature requires its introduction version or newer:
 | 8 | String, Control, Boolean, Radix, enum and Type template parameters; sizeof of storage types |
 | 9 | `Instance<S>` template parameters, template imports, `!requires`, `!ancestor_uses<S>`, `!compiler_assert`, `!transport`, `ConstantString`, `ResizableString` and `!validate`; structure-level `!collection` is replaced by `!transport(ItemSlot, ...)` |
 | 10 | Binding packets: one `!use` per channel, every string in a shared heap addressed from fixed frames, `!length`, `!byte_length`, `!max_length` and `!heap_size` |
-| 11 | Object iteration, loop-local constants, floating-point arithmetic, integer remainder, `!rand`, `!sin`, `!cos`, `!round`, JSON data imports, `[*]`, `!find`, `??` and runtime reads of static arrays |
+| 11 | Object iteration, loop-local constants, floating-point arithmetic, integer remainder, `!rand`, `!sin`, `!cos`, `!round`, `!min`, `!max`, JSON data imports, `[*]`, `!find`, `??` and runtime reads of static arrays |
 
 Builtin types use PascalCase: `Radix`, `Boolean`, `Array`, `ItemSlot` `Integer`, `String`, `Control`, `Type` and `Instance`.
 `Radix<B>` has a zero origin and B possible values. The old lowercase/two-bound
@@ -462,7 +462,8 @@ it is the constant:
 
 Read it like any other constant: `Quests[1].title`, `!length(Quests)`, nested arrays and
 objects, and `!for`. `${quest.title}` interpolates member paths but not indices, so name an
-entry with a loop or `!const quest = Quests[1];` first.
+entry with a loop or `!const quest = Quests[1];` first. It also works in the strings of an
+`!expr`.
 
 The file can have any JSON value at its root and may contain comments. The constant is
 private to the importing module. The JSON file is one of its dependencies, so changing
@@ -550,7 +551,8 @@ of the array: the compiler writes the column into one string and cuts the row ou
 - The index -1 and the index one past the end give `""`, `0` or `false` too, so -1 can mean
   that nothing is selected. Other indices outside the array are not checked.
 - A lookup takes one runtime index. The other indices in its path are static.
-- The game turns strings of digits into numbers, so a text such as `"007"` shows as `7`.
+- Texts the game would not keep, such as `"3 logs"`, are errors; see
+  [text in expressions](#text-in-expressions).
 - Field transforms cannot contain a lookup.
 
 ## Selecting controls by enum
@@ -823,6 +825,8 @@ require an integer result.
 - `!sin(angle)` and `!cos(angle)` take radians.
 - `!round(value, digits)` rounds to 0–15 decimal places, with ties away from zero.
   Omitting `digits` rounds to the nearest whole number.
+- `!min(a, b, ...)` and `!max(a, b, ...)` return one of their numbers unchanged, so an
+  integer stays an integer.
 
 An earlier module constant named `SEED` supplies a signed 64-bit seed. It defaults
 to zero. Each draw depends on that seed, the call's order among `!rand` calls in
@@ -842,6 +846,24 @@ is intended; native integer division truncates. Floating constants are hoisted
 to property bags to retain their type. Generated grouping is made safe for the
 native evaluator. Raw layout-axis readers still impose their own limitations;
 an expression directive does not make every authored array axis dynamic.
+
+An `!expr` made only of numbers is computed while compiling. In language 11 this includes
+decimals, so `"offset": [!expr(2.5 * 34), 0]` is a plain number that a layout axis can read.
+
+### Text in expressions
+
+The game reads the result of every text `+`, `-` or `*` again as a new token (traced in the
+Windows build, `ExprToken::createStringToken`). A result does not stay text when it:
+
+- starts like a number: `"1/"`, `"3 logs"`, `" 7"`, `".5"`, `"infinite"`, `"nano"`. It becomes
+  that number and the rest is dropped;
+- starts with `*`, `+`, `-`, `/`, `<`, `=`, `>` or `#`;
+- is wrapped in quotes, or is one of the words `and`, `or`, `not`, `true` and `false`.
+
+So `!expr(!ref(p.done) + "/" + !ref(p.total))` shows the sum: `1 + "/"` is the number 1. Start
+a text that may begin with a number with `§r`: `!expr("§r" + !ref(p.done) + "/" + !ref(p.total))`.
+
+### Reference scopes
 
 Native scope references are distinct from structure fields:
 
@@ -951,9 +973,8 @@ and then the heap:
 - No string may contain the header text `jsonuictv1:`. Every slice removes its
   prefix with string `-`, which deletes every occurrence, and each prefix starts
   with the header.
-- Frames never contain NUL. The `§r` lead keeps digit-only text a string,
-  because a string `+`/`-` result that reads as a whole integer becomes a
-  number.
+- Frames never contain NUL. The `§r` lead keeps text that starts with a digit a
+  string; see [text in expressions](#text-in-expressions).
 - A row string read into `#texture` is a path, never shown as text, so it is
   sliced from after its `§r` lead.
 
@@ -1303,7 +1324,9 @@ into parameters. Raw layout/grid arrays (`size`, `min_size`, `max_size`,
 `offset`, `grid_position`, `grid_dimensions`) and color arrays (`color` and
 every `*_color` property) parameterize the whole array; the native readers do
 not resolve variables inside its axes or channels, so a parameterized channel
-would draw black. Repeated combinations of differences reuse one parameter.
+would draw black. A property bag with both `#item_id_aux` and `#item_name` is passed whole:
+the game looks up the item's number while it loads the definitions, before variables exist,
+so the name has to stay literal. Repeated combinations of differences reuse one parameter.
 Native `$name@$base` keys can parameterize child names and inheritance targets;
 instance names, order, collection indices and grid positions remain unchanged.
 

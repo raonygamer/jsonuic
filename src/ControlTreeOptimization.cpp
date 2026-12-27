@@ -161,9 +161,9 @@ public:
     bool valid = true;
     Unifier(std::string prefix, size_t count, const std::set<std::string>& reserved)
         : prefix(std::move(prefix)), overrides(count, Json::object()), locations(count), reserved(reserved) {}
-    Json hole(const std::vector<Json>& values, const std::vector<std::string>& paths, bool rawArray = false) {
+    Json hole(const std::vector<Json>& values, const std::vector<std::string>& paths, bool whole = false) {
         const auto& first = values.front();
-        if (first.is_object() || (first.is_array() && !rawArray) || first.is_null()) {
+        if ((first.is_structured() && !whole) || first.is_null()) {
             valid = false;
             return first;
         }
@@ -250,12 +250,12 @@ public:
         return removed;
     }
     Json hole(const std::vector<const Json*>& values, const std::vector<std::string>& paths,
-              bool rawArray = false) {
+              bool whole = false) {
         std::vector<Json> column;
         column.reserve(values.size());
         for (const auto* value : values)
             column.push_back(*value);
-        return hole(column, paths, rawArray);
+        return hole(column, paths, whole);
     }
     Json build(const std::vector<const Json*>& values, const std::vector<std::string>& paths,
                const std::string& output = "", bool namedControl = false, const std::string& field = {}) {
@@ -265,6 +265,16 @@ public:
         if (std::all_of(values.begin(), values.end(), [&](const auto& value) { return *value == first; }))
             return first;
         if (first.is_object()) {
+            // The game puts an item's number in #item_id_aux while it loads the definitions,
+            // before variables exist, so the #item_name beside it has to stay literal. Pass the
+            // whole bag instead.
+            if (first.contains("#item_id_aux") && first.contains("#item_name")) {
+                for (const auto* value : values)
+                    for (const auto& entry : *value)
+                        valid &= !entry.is_string() || !entry.get_ref<const std::string&>().starts_with('$');
+                valid &= field == "property_bag";
+                return valid ? hole(values, paths, true) : first;
+            }
             Json result = Json::object();
             if (namedControl && first.size() == 1) {
                 std::vector<Json> names, bases;

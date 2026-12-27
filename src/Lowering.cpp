@@ -3,6 +3,7 @@
 #include "Expression.hpp"
 #include "Internal.hpp"
 #include "NativeExpression.hpp"
+#include "StaticMath.hpp"
 #include <algorithm>
 #include <cctype>
 #include <regex>
@@ -1775,8 +1776,8 @@ public:
         const auto row = direct ? target : "#jx_row_" + id;
         if (!direct)
             consumer["property_bag"][row] = kind == "string" ? Json("") : Json(0);
-        rawBinding(consumer, "((('%.' + (" + at + " + " + width + ") + 's') * " + data + ") - (('%.' + " + at +
-                                 " + 's') * " + data + ")" + (kind == "string" ? ")" : " + 0)"), row);
+        rawBinding(consumer, "((('%.' + (" + at + " + " + width + ") + 's') * " + data + ") - (('%.' + (" + at +
+                                 " + 0) + 's') * " + data + ")" + (kind == "string" ? ")" : " + 0)"), row);
         if (direct)
             return target;
         if (kind == "string")
@@ -2131,6 +2132,12 @@ public:
                 v = optimized;
                 return;
             }
+            // A layout axis cannot read the text of an expression with decimals.
+            if (module.languageVersion >= 11 && (module.optimization.constexprExpressions || staticLayout))
+                if (const auto number = constantResult(optimized, getSpan(v["source"]))) {
+                    v = *number;
+                    return;
+                }
             v["pieces"] = optimized;
             // Definition-time expressions do not need a view binding. In
             // particular, size/grid coordinates cannot consume a #property,

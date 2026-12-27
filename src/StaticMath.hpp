@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <functional>
+#include <optional>
 
 namespace jsonuic::detail {
 inline int64_t staticInteger(const Json& value, const SourceSpan& source) {
@@ -49,6 +51,43 @@ inline double rounded(double value, int64_t digits, const SourceSpan& source) {
     for (int64_t i = 0; i < digits; ++i)
         scale *= 10;
     return finiteNumber(std::round(value * scale) / scale, source);
+}
+
+// The value of an expression made only of numbers, or nothing when it has text, comparisons,
+// references or a division by zero.
+inline std::optional<Json> constantResult(const Json& pieces, const SourceSpan& source) {
+    size_t at = 0;
+    const auto next = [&]() -> std::string {
+        return at < pieces.size() && pieces[at].is_string() ? pieces[at].get<std::string>() : "";
+    };
+    std::function<std::optional<Json>(int)> parse = [&](int minimum) -> std::optional<Json> {
+        std::optional<Json> left;
+        if (next() == "(") {
+            ++at;
+            left = parse(1);
+            if (!left || next() != ")")
+                return std::nullopt;
+        } else {
+            auto number = Json::parse(next(), nullptr, false);
+            if (!number.is_number())
+                return std::nullopt;
+            left = std::move(number);
+        }
+        ++at;
+        while (true) {
+            const auto op = next();
+            const int precedence = op == "+" || op == "-" ? 1 : op == "*" || op == "/" ? 2 : 0;
+            if (!precedence || precedence < minimum)
+                return left;
+            ++at;
+            const auto right = parse(precedence + 1);
+            if (!right || (op == "/" && right->get<double>() == 0))
+                return std::nullopt;
+            left = staticArithmetic(*left, {op, source}, *right);
+        }
+    };
+    auto result = parse(1);
+    return at == pieces.size() ? result : std::nullopt;
 }
 
 // SplitMix64. Use explicit bit-to-number conversions so the standard library's

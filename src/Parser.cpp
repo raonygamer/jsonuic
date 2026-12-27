@@ -24,7 +24,21 @@ bool builtinType(const std::string& name) {
     return names.contains(name);
 }
 bool mathToken(const std::string& text) {
-    return text == "!rand" || text == "!sin" || text == "!cos" || text == "!round" || text == "!find";
+    static const std::set<std::string> names{"!rand", "!sin", "!cos", "!round", "!min", "!max", "!find"};
+    return names.contains(text);
+}
+// The game turns the result of a string + or - into a token again: text that starts like a number
+// becomes that number, whatever follows it, and these starts and words become something else too.
+bool keptAsText(const std::string& text) {
+    static const std::regex number(R"([ \t\n\v\f\r]*[+-]?([0-9]|\.[0-9]|inf|nan))", std::regex::icase);
+    static const std::regex word("and|or|not|true|false", std::regex::icase);
+    if (text.empty())
+        return true;
+    const bool quoted = text.size() > 1 && (text.front() == '"' || text.front() == '\'') &&
+                        text.front() == text.back();
+    return !quoted && std::string_view("#*+-/<=>").find(text.front()) == std::string_view::npos &&
+           !std::regex_match(text, word) &&
+           !std::regex_search(text, number, std::regex_constants::match_continuous);
 }
 int64_t characters(const std::string& text) {
     return std::count_if(text.begin(), text.end(), [](unsigned char ch) { return (ch & 0xc0) != 0x80; });
@@ -471,6 +485,19 @@ Json Parser::mathCall(size_t depth) {
         const auto found = std::find(first.begin(), first.end(), wanted);
         return found == first.end() ? int64_t(-1) : int64_t(found - first.begin());
     }
+    if (function.text == "!min" || function.text == "!max") {
+        auto best = first;
+        staticNumber(best, function.span);
+        expect(",");
+        do {
+            auto next = staticExpression(depth + 1);
+            staticNumber(next, function.span);
+            if (function.text == "!min" ? next < best : best < next)
+                best = std::move(next);
+        } while (accept(","));
+        expect(")");
+        return best;
+    }
     if (function.text == "!rand") {
         expect(",");
         const auto last = staticExpression(depth + 1);
@@ -811,9 +838,13 @@ Json Parser::lookup() {
                 minimum = std::min(minimum, staticInteger(item, span));
     std::vector<std::string> rows;
     for (const auto& item : values) {
-        if (kind == "string")
+        if (kind == "string") {
             rows.push_back(item.is_null() ? "" : item.get<std::string>());
-        else if (kind == "boolean")
+            if (!keptAsText(rows.back()))
+                throw Failure("The game would not keep '" + rows.back() +
+                                  "' as text in a runtime lookup; use a number, or start a label with \\u00a7r",
+                              span);
+        } else if (kind == "boolean")
             rows.push_back(item == true ? "1" : "0");
         else {
             const auto number = item.is_null() ? 0 : staticInteger(item, span);
@@ -827,7 +858,7 @@ Json Parser::lookup() {
         width = std::max(width, row.size());
     // String subtraction deletes every occurrence, so the lead and the padding appear in no entry.
     std::string marks;
-    for (const char mark : std::string("~^|`;:=<>+*&@!?_-"))
+    for (const char mark : std::string("~^|`;:&@!?_"))
         if (marks.size() < 2 && std::none_of(rows.begin(), rows.end(), [&](const std::string& row) {
                 return row.find(mark) != std::string::npos;
             }))
@@ -3049,6 +3080,9 @@ Json Parser::expression(int minimum, size_t depth) {
         const auto parameter = take();
         parts.push_back({{"__jx", "transform_parameter"}});
         c.result.references.push_back({parameter.span, transformParameter->span});
+    } else if (module.languageVersion >= 11 && peek().text.starts_with('"') &&
+               peek().text.find("${") != std::string::npos) {
+        parts.push_back(Json(string()).dump());
     } else {
         auto token = constantToken();
         if (templateArguments.contains(token.text) && !constants.contains(token.text)) {
