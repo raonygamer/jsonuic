@@ -1,6 +1,6 @@
 # JSONUI language guide
 
-Language version **10**, compiler **0.1.0-alpha.64**. The compiler produces ordinary
+Language version **11**, compiler **0.1.0-alpha.65**. The compiler produces ordinary
 Bedrock JSONUI and a separate storage contract. Minecraft reads the generated
 JSON, not `.jsonui`. Register the generated file in `_ui_defs.json` and keep
 generated output outside source packs loaded by the editor.
@@ -8,9 +8,9 @@ generated output outside source packs loaded by the editor.
 ## Language version declaration
 
 Every source file, including imported declaration-only modules, must begin with
-`!language N;`. Comments and whitespace may precede it. `N` can be a literal integer from **1 through 8**, or **`latest`**;
+`!language N;`. Comments and whitespace may precede it. `N` can be a literal integer from **1 through 11**, or **`latest`**;
 the semicolon is required. `!language latest;` selects the compiler's highest
-supported version (currently 8), including future versions after upgrades. Numeric
+supported version (currently 11), including future versions after upgrades. Numeric
 declarations stay pinned. Metadata records the resolved numeric version. There is
 no implicit latest version. Missing, repeated, misplaced and unsupported versions are errors.
 Ordinary native `.json` files loaded directly by the editor do not use this header.
@@ -36,6 +36,7 @@ Each feature requires its introduction version or newer:
 | 8 | String, Control, Boolean, Radix, enum and Type template parameters; sizeof of storage types |
 | 9 | `Instance<S>` template parameters, template imports, `!requires`, `!ancestor_uses<S>`, `!compiler_assert`, `!transport`, `ConstantString`, `ResizableString` and `!validate`; structure-level `!collection` is replaced by `!transport(ItemSlot, ...)` |
 | 10 | Binding packets: one `!use` per channel, every string in a shared heap addressed from fixed frames, `!length`, `!byte_length`, `!max_length` and `!heap_size` |
+| 11 | Object iteration, loop-local constants, floating-point arithmetic, integer remainder, `!rand`, `!sin`, `!cos` and `!round` |
 
 Builtin types use PascalCase: `Radix`, `Boolean`, `Array`, `ItemSlot` `Integer`, `String`, `Control`, `Type` and `Instance`.
 `Radix<B>` has a zero origin and B possible values. The old lowercase/two-bound
@@ -77,9 +78,9 @@ state or a substitute for the corresponding native screen controller.
 }
 ```
 
-Numeric constants are signed 64-bit integers. They may use earlier constants, `+`, `-`,
+Through language 10, numeric constants are signed 64-bit integers. They may use earlier constants, `+`, `-`,
 `*`, `/`, unary minus and parentheses; `!expr(...)` is optional. Division of
-integers truncates toward zero. Forward names, runtime references, floats,
+integers truncates toward zero. Forward names, runtime references,
 division by zero and overflow are errors. Type parameters always evaluate at
 build time, even with optional optimizations disabled. Imported constants obey
 the same rules. Reference metadata permits navigation from a bound to its
@@ -651,6 +652,50 @@ that only one definition declares.
 range(COUNT)` expands source entries, with `i` available in integer expressions,
 offsets and `${i}` string interpolation. It is not a runtime loop. Indexed
 `!use` is convenient when consumers need compile-time or runtime array selection.
+
+## Static math and object iteration (language 11)
+
+```jsonui
+!language 11;
+!const SEED = 0;
+!const TIMES = [0.03, 0.05, 0.07, 0.05];
+!const COUNT = !length(TIMES);
+{
+    "namespace": "example",
+    !for i in range(COUNT) {
+        !const angle = !rand(0.0, 6.283185307179586);
+        !const radius = !rand(0.5, 1.05);
+        !const offset = [!round(radius * !cos(angle), 2), !round(radius * !sin(angle), 2)];
+        !const next = (i + 1) % COUNT;
+        "frame_${i}": {
+            "anim_type": "offset", "duration": TIMES[i],
+            "from": offset, "to": offset, "next": "@example.frame_${next}"
+        }
+    }
+}
+```
+
+In an object, each iteration adds its members directly to the surrounding object.
+Duplicate keys fail compilation. In an array, each iteration still adds one value.
+Within a loop's object body, `!const` evaluates once per iteration and stays in scope
+until the closing brace. This lets both endpoints reuse the same sampled offset.
+
+Static arithmetic accepts finite floating-point values. An operation with a float
+produces a float. Integer division still truncates toward zero and `%` takes the
+integer remainder. Array indices and range bounds must be integers.
+
+- `!rand(min, max)` samples an inclusive integer range when both bounds are integers.
+  A floating-point bound selects a floating-point sample. Reversed bounds are errors.
+- `!rand(min, max, digits)` rounds a floating-point sample and clamps it to the bounds.
+- `!sin(angle)` and `!cos(angle)` take radians.
+- `!round(value, digits)` rounds to 0–15 decimal places, with ties away from zero.
+  Omitting `digits` rounds to the nearest whole number.
+
+An earlier module constant named `SEED` supplies a signed 64-bit seed. It defaults
+to zero. Each draw depends on that seed, the call's order among `!rand` calls in
+the expanded module, and the enclosing range indices or array positions.
+Changing whitespace, paths or worker counts preserves the samples. Inserting an
+earlier call shifts later samples. All functions emit ordinary JSON numbers.
 
 ## Runtime references and expressions
 

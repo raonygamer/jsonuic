@@ -19,6 +19,51 @@ void equal(const Result& a, const Result& b) {
 int main() {
     try {
         Compiler compiler;
+        const std::string animation = R"jx(
+!const TIMES = [0.03, 0.04, 0.05, 0.07, 0.10];
+!const N = !length(TIMES);
+{"namespace":"demo",
+ !for i in range(N) {
+    !const angle = !rand(0.0, 6.283185307179586);
+    !const radius = !rand(0.5, 1.05);
+    !const offset = [!round(radius * !cos(angle), 2), !round(radius * !sin(angle), 2)];
+    !const next = (i + 1) % N;
+    "frame_${i}":{"from":offset, "to":offset, "next":"@demo.frame_${next}", "duration":TIMES[i]}
+ },
+ "extra":{"choice":TIMES[!rand(0, N - 1)], "fixed":!rand(-3, -3),
+          "sine":!sin(1.5707963267948966), "cosine":!cos(0), "scaled":!rand(0, 1, 2)},
+ "nested":[!for i in range(2) {
+    !const n = i * 2;
+    !for key in ["x","y"] { "${key}":[n, !rand(0, 1000000)] }
+ }],
+ !for empty in range(0) { "unused":{} }
+})jx";
+        const std::string seeded = "!language 11; !const SEED = 0;";
+        auto generated = compiler.compileObject("demo.jsonui", seeded + animation);
+        equal(generated.result, compiler.compileText("demo.jsonui", seeded + animation));
+        const auto& doc = generated.result.document;
+        require(doc.size() == 8 && doc["frame_0"]["from"] == Json::array({-0.4, -0.6}),
+                "Seed zero and the first radial sample must stay stable");
+        for (int i = 0; i < 5; ++i) {
+            const auto& frame = doc["frame_" + std::to_string(i)];
+            require(frame["from"] == frame["to"], "Loop-local samples are evaluated once");
+            require(frame["next"] == "@demo.frame_" + std::to_string((i + 1) % 5), "Loop wraparound");
+        }
+        require(doc["extra"]["fixed"] == -3 && doc["extra"]["sine"] == 1.0 &&
+                    doc["extra"]["cosine"] == 1.0 && doc["extra"]["scaled"].is_number_float(),
+                "Trigonometry uses radians and precision produces a float");
+        require(doc["nested"][1]["x"][0] == 2 && doc["nested"][0]["x"][1] != doc["nested"][1]["x"][1] &&
+                    doc["nested"][0]["x"][1] != doc["nested"][0]["y"][1],
+                "Sample keys include all enclosing iterations");
+        require(compiler.compileText("other.jsonui", "!language 11; /* no seed */" + animation).document == doc,
+                "The default seed is zero, independent of file location and comments");
+        for (const auto& header : {"!language 11; !const SEED = -7;", "!language 11; !const SEED = 90;"}) {
+            const auto changed = std::string(header) + animation;
+            auto incremental = compiler.compileObject("demo.jsonui", changed, &generated.object);
+            equal(compiler.linkObject(incremental.object), compiler.compileText("demo.jsonui", changed));
+            require(incremental.result.document["frame_0"]["from"] != doc["frame_0"]["from"],
+                    "Changing SEED must regenerate the animation");
+        }
         std::mt19937 rng(127);
         std::string header = "!language latest; !structure Data {Value:Radix<16>;} ";
         std::string body =

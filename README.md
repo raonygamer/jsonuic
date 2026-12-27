@@ -10,7 +10,7 @@ contracts. Hosts can use `jsonuic/LanguageDocumentation.hpp` for the same
 feature documentation supplied by the editor's hover and completion UI.
 
 Every `.jsonui` file and imported module must start with `!language N;`, where
-`N` is **1..10** or **`latest`** (the highest version supported by the compiler). Newer features produce a source-located error in older versions;
+`N` is **1..11** or **`latest`** (the highest version supported by the compiler). Newer features produce a source-located error in older versions;
 imports cannot declare a newer version than their importer. See the
 [version feature table](docs/LanguageGuide.md#language-version-declaration).
 Code snippets below are fragments to place after that header unless shown otherwise.
@@ -365,7 +365,7 @@ recreates technical bus items from application state.
 
 ### Released rgl filter
 
-Install with `rgl add github.com/raonygamer/jsonuic/jsonuic@v0.1.0-alpha.64`.
+Install with `rgl add github.com/raonygamer/jsonuic/jsonuic@v0.1.0-alpha.65`.
 Run this filter before script bundling. Node.js 18+ and an authenticated GitHub CLI (`gh auth login`) are required.
 The private repository must be accessible to that account. On Windows/Linux
 x64 the filter downloads the compiler from its pinned GitHub prerelease, verifies
@@ -775,6 +775,11 @@ and brackets. Every string lives in one shared heap, addressed by fixed-width of
 UI reads any text with one slice at runtime addresses. `!length`, `!byte_length`,
 `!max_length` and `!heap_size` read string and packet sizes. See
 [packets](docs/LanguageGuide.md#packets-language-10).
+
+## Language 11
+
+Use [static math and object iteration](docs/LanguageGuide.md#static-math-and-object-iteration-language-11)
+to generate named definitions with repeatable random samples, trigonometry and loop-local constants.
 
 ## CLI profiler
 

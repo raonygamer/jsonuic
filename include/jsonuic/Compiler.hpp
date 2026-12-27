@@ -6,8 +6,8 @@
 
 namespace jsonuic {
 using Json = nlohmann::ordered_json;
-inline constexpr int LanguageVersion = 10;
-inline constexpr const char* CompilerVersion = "0.1.0-alpha.64";
+inline constexpr int LanguageVersion = 11;
+inline constexpr const char* CompilerVersion = "0.1.0-alpha.65";
 struct SourceSpan {
     std::string file;
     size_t begin = 0, end = 0; // UTF-8 byte offsets; end is exclusive.

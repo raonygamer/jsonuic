@@ -86,7 +86,7 @@ std::vector<Token> lex(const std::string& file, const std::string& text, bool te
                         ++offset;
                 }
             }
-        } else if (std::string_view("{}[]():;,<>.+*/=-").find(ch) != std::string_view::npos)
+        } else if (std::string_view("{}[]():;,<>.+*/%=-").find(ch) != std::string_view::npos)
             ++offset;
         else
             throw Failure("Unexpected character or unterminated string/comment", {file, begin, begin + 1});

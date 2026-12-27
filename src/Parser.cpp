@@ -1,4 +1,4 @@
-#include "Expression.hpp"
+#include "StaticMath.hpp"
 #include "Internal.hpp"
 #include "ObjectSerialization.hpp"
 #include <algorithm>
@@ -15,6 +15,9 @@ bool validIdentifier(const std::string& value) {
     return !value.empty() && letter(value.front()) &&
            std::all_of(value.begin() + 1, value.end(),
                        [&](unsigned char ch) { return letter(ch) || (ch >= '0' && ch <= '9'); });
+}
+bool mathToken(const std::string& text) {
+    return text == "!rand" || text == "!sin" || text == "!cos" || text == "!round";
 }
 bool packetInfoToken(const std::string& text) {
     return text == "!length" || text == "!byte_length" || text == "!max_length" || text == "!heap_size";
@@ -38,10 +41,16 @@ private:
     const Json* staticVariable(const std::string& name) const;
     bool staticLength() const;
     int64_t length();
+    uint64_t iterationKey = 0;
+    std::map<size_t, uint64_t> randomSites;
+    Json staticExpression(size_t depth = 0, std::string* enumType = nullptr, int minimum = 0);
+    Json mathCall(size_t depth);
     Json staticValue(size_t depth = 0, std::string* enumType = nullptr);
     std::map<std::string, std::string> iterationEnums;
     Token memberName();
-    void staticLoop(const Token& variable, Json& output, const std::string& path, size_t depth);
+    void forLoop(Json& output, const std::string& path, size_t depth);
+    void objectMembers(Json& result, const std::string& path, size_t depth);
+    size_t loopDepth = 0;
     size_t expandedValues = 0;
     size_t documentStart = 0;
     bool environmentReady = false;
@@ -231,6 +240,8 @@ void Parser::languageHeader() {
         const auto& token = tokens[i];
         if (token.text == "!language")
             throw Failure("!language must appear exactly once, at the start of the file", token.span);
+        if (mathToken(token.text) || token.text == "%")
+            requireVersion(11, token.text, token.span);
         if (token.text == "!compiler" || token.text == "!alias")
             requireVersion(2, token.text, token.span);
         if (token.text == "!requires" || token.text == "!compiler_assert" || token.text == "!ancestor_uses" ||
@@ -414,12 +425,85 @@ int64_t Parser::length() {
     const auto& text = data.get_ref<const std::string&>();
     return std::count_if(text.begin(), text.end(), [](unsigned char ch) { return (ch & 0xc0) != 0x80; });
 }
+Json Parser::mathCall(size_t depth) {
+    const auto site = position;
+    const auto function = take();
+    requireVersion(11, function.text, function.span);
+    expect("(");
+    const auto first = staticExpression(depth + 1);
+    if (function.text == "!rand") {
+        expect(",");
+        const auto last = staticExpression(depth + 1);
+        std::optional<int64_t> digits;
+        if (accept(","))
+            digits = staticInteger(staticExpression(depth + 1), function.span);
+        expect(")");
+        uint64_t seed = 0;
+        if (const auto it = module.constants.find("SEED"); it != module.constants.end()) {
+            seed = staticInteger(it->second.value, it->second.source);
+            c.result.references.push_back({function.span, it->second.source});
+        }
+        const auto siteKey = mixSample(seed + mixSample(randomSites.at(site)));
+        return randomValue(first, last, digits, siteKey ^ iterationKey, function.span);
+    }
+    const auto number = staticNumber(first, function.span);
+    if (function.text == "!round") {
+        const auto digits = accept(",") ? staticInteger(staticExpression(depth + 1), function.span) : 0;
+        expect(")");
+        return rounded(number, digits, function.span);
+    }
+    expect(")");
+    return function.text == "!sin" ? std::sin(number) : std::cos(number);
+}
+
+// Evaluate only static operands. Native !expr trees retain their runtime types and operators.
+Json Parser::staticExpression(size_t depth, std::string* enumType, int minimum) {
+    if (depth > 128)
+        fail("Static expression nesting limit exceeded");
+    Json result;
+    if (peek().text == "(" || peek().text == "!expr") {
+        accept("!expr");
+        expect("(");
+        result = staticExpression(depth + 1, enumType);
+        expect(")");
+    } else if (peek().text == "-" && tokens.at(position + 1).text.find_first_of("0123456789") != 0) {
+        const auto op = take();
+        result = staticArithmetic(0, op, staticExpression(depth + 1, nullptr, 3));
+    } else {
+        result = staticValue(depth, enumType);
+    }
+    while (true) {
+        const auto& op = peek();
+        const int precedence = op.text == "+" || op.text == "-"                     ? 1
+                               : op.text == "*" || op.text == "/" || op.text == "%" ? 2
+                                                                                    : 0;
+        if (!precedence || precedence < minimum)
+            return result;
+        take();
+        auto rhs = staticExpression(depth + 1, nullptr, precedence + 1);
+        result = staticArithmetic(result, op, rhs);
+    }
+}
 Json Parser::staticValue(size_t depth, std::string* enumType) {
     if (depth > 128)
         fail("Static value nesting limit exceeded");
     const auto start = peek();
     Json result;
-    if (peek().text == "!reflect" && tokens.at(position + 1).text == "<") {
+    if (mathToken(start.text))
+        result = mathCall(depth);
+    else if (module.languageVersion >= 11 &&
+             (start.text == "-" || start.text.find_first_of("0123456789") == 0)) {
+        auto literal = take().text;
+        if (literal == "-")
+            literal += take().text;
+        result = Json::parse(literal, nullptr, false);
+        if (!result.is_number())
+            throw Failure("Expected a finite number", start.span);
+        if (result.is_number_integer())
+            result = staticInteger(result, start.span);
+        else if (literal.find_first_of(".eE") == std::string::npos)
+            throw Failure("Integer literal exceeds signed 64-bit range", start.span);
+    } else if (peek().text == "!reflect" && tokens.at(position + 1).text == "<") {
         take();
         expect("<");
         const auto type = typeIdentifier();
@@ -454,7 +538,8 @@ Json Parser::staticValue(size_t depth, std::string* enumType) {
         while (!accept("]")) {
             if (result.size() >= 10000)
                 fail("Static array exceeds 10000 elements");
-            result.push_back(staticValue(depth + 1));
+            result.push_back(module.languageVersion >= 11 ? staticExpression(depth + 1)
+                                                          : staticValue(depth + 1));
             if (accept("]"))
                 break;
             expect(",");
@@ -520,7 +605,9 @@ Json Parser::staticValue(size_t depth, std::string* enumType) {
             }
         } else {
             expect("[");
-            const auto index = integer();
+            const auto index = module.languageVersion >= 11
+                                   ? staticInteger(staticExpression(depth + 1), start.span)
+                                   : integer();
             expect("]");
             if (!result.is_array() || index < 0 || static_cast<size_t>(index) >= result.size())
                 throw Failure("Static array index out of bounds", start.span);
@@ -541,21 +628,56 @@ Token Parser::memberName() {
     name.text = result.get<std::string>();
     return name;
 }
-void Parser::staticLoop(const Token& variable, Json& output, const std::string& path, size_t depth) {
-    requireVersion(10, "Static iteration", variable.span);
+void Parser::forLoop(Json& output, const std::string& path, size_t depth) {
+    const auto variable = identifier();
+    expect("in");
+    if (depth > 128)
+        fail("Maximum nesting depth exceeded");
+    const bool members = output.is_object();
+    if (members)
+        requireVersion(11, "Object iteration", variable.span);
+    const bool range = accept("range");
     std::string enumType;
-    const auto values = staticValue(0, &enumType);
-    if (!values.is_array())
-        throw Failure("!for expects a static array or range", variable.span);
-    if (values.size() > 10000)
-        throw Failure("Static iteration exceeds 10000 elements", variable.span);
-    if (staticVariable(variable.text) || templateArguments.contains(variable.text) ||
-        constants.contains(variable.text))
+    Json values;
+    int64_t start = 0, step = 1, count;
+    if (range) {
+        expect("(");
+        const auto bound = [&]() {
+            return module.languageVersion >= 11 ? staticInteger(staticExpression(), variable.span)
+                                                : integer();
+        };
+        auto end = bound();
+        if (accept(",")) {
+            start = end;
+            end = bound();
+            if (accept(","))
+                step = bound();
+        }
+        expect(")");
+        if (step <= 0 || start < 0 || end < start || end > 1000000 ||
+            (end > start && (end - start - 1) / step >= 10000))
+            fail("range requires 0 <= start <= end <= 1000000, positive step and at most 10000 iterations");
+        count = start == end ? 0 : 1 + (end - start - 1) / step;
+    } else {
+        requireVersion(10, "Static iteration", variable.span);
+        values = staticValue(0, &enumType);
+        if (!values.is_array())
+            throw Failure("!for expects a static array or range", variable.span);
+        if (values.size() > 10000)
+            throw Failure("Static iteration exceeds 10000 elements", variable.span);
+        count = static_cast<int64_t>(values.size());
+    }
+    if ((!range || module.languageVersion >= 11) &&
+        (staticVariable(variable.text) || templateArguments.contains(variable.text) ||
+         constants.contains(variable.text)))
         throw Failure("Static iteration variable already declared", variable.span);
-    if (values.empty()) {
-        // Empty derived lists have no field type with which to specialize the body.
+    if (members && peek().text != "{")
+        fail("Object iteration requires a member block");
+    if (!count && (!range || module.languageVersion >= 11)) {
+        // An empty iterable has no element with which to specialize the body.
         size_t nesting = 0;
-        while (nesting || (peek().text != "," && peek().text != "]" && peek().text != ";")) {
+        while (nesting ||
+               (peek().text != "," && peek().text != "]" && peek().text != "}" && peek().text != ";")) {
             if (peek().text.empty())
                 fail("Unterminated static loop body");
             const auto token = take();
@@ -570,21 +692,47 @@ void Parser::staticLoop(const Token& variable, Json& output, const std::string& 
         return;
     }
     const auto body = position;
-    const bool insert = peek().text == "{" && tokens.at(position + 1).text == "!insert_control";
-    iterationEnums[variable.text] = enumType;
-    for (const auto& item : values) {
-        iterations[variable.text] = item;
+    const bool insert =
+        !range && !members && peek().text == "{" && tokens.at(position + 1).text == "!insert_control";
+    auto previous = constants.extract(variable.text);
+    if (!range)
+        iterationEnums[variable.text] = enumType;
+    const auto parentKey = iterationKey;
+    ++loopDepth;
+    for (int64_t n = 0; n < std::max<int64_t>(1, count); ++n) {
+        const auto index = start + n * step;
+        iterationKey = mixSample(parentKey + index);
+        if (range)
+            constants[variable.text] = index;
+        else
+            iterations[variable.text] = values.at(n);
         position = body;
-        if (insert)
+        if (members) {
+            if (++expandedValues > 100000)
+                fail("Expansion exceeds 100000 values");
             expect("{");
-        output.push_back(value(path + "/" + std::to_string(output.size()), depth + 1));
-        if (insert) {
-            accept(";");
-            expect("}");
+            objectMembers(output, path, depth + 1);
+        } else {
+            if (insert)
+                expect("{");
+            auto item = value(path + "/" + std::to_string(output.size()), depth + 1);
+            if (count)
+                output.push_back(std::move(item));
+            if (insert) {
+                accept(";");
+                expect("}");
+            }
         }
     }
-    iterationEnums.erase(variable.text);
-    iterations.erase(variable.text);
+    --loopDepth;
+    iterationKey = parentKey;
+    if (range) {
+        constants.erase(variable.text);
+        constants.insert(std::move(previous));
+    } else {
+        iterationEnums.erase(variable.text);
+        iterations.erase(variable.text);
+    }
 }
 Token Parser::typeIdentifier() {
     auto type = memberName();
@@ -814,23 +962,25 @@ void Parser::constant(bool exported) {
     }
     auto name = identifier();
     expect("=");
-    if (module.constants.contains(name.text))
+    if (constants.contains(name.text) || module.constants.contains(name.text) ||
+        module.structures.contains(name.text) || module.enumerations.contains(name.text) ||
+        module.builtinAliases.contains(name.text) || name.text == "Radix" || name.text == "Boolean" ||
+        name.text == "Array" || name.text == "Integer" || name.text == "Control" || name.text == "Type" ||
+        name.text == "String" || name.text == "ItemSlot")
         throw Failure("Duplicate or reserved declaration '" + name.text + "'", name.span);
-    if (!elementEnum.empty() || peek().text == "[" || peek().text.starts_with('"') ||
-        peek().text == "!reflect" || staticVariable(peek().text)) {
+    if (module.languageVersion >= 11 || !elementEnum.empty() || peek().text == "[" ||
+        peek().text.starts_with('"') || peek().text == "!reflect" || staticVariable(peek().text)) {
         requireVersion(10, "Static constants", name.span);
-        if (module.structures.contains(name.text) || module.enumerations.contains(name.text) ||
-            module.builtinAliases.contains(name.text) || constants.contains(name.text))
-            throw Failure("Duplicate declaration '" + name.text + "'", name.span);
         std::string enumType;
-        auto data = staticValue(0, &enumType);
+        auto data = module.languageVersion >= 11 ? staticExpression(0, &enumType) : staticValue(0, &enumType);
         if (!elementEnum.empty() && (enumType != elementEnum || !data.is_array()))
             throw Failure("Expected a reflected array of " + elementEnum, name.span);
         expect(";");
         if (data.is_number_integer())
             constants[name.text] = data.get<int64_t>();
         module.constants[name.text] = {data, name.span, exported, enumType};
-        c.result.symbols.push_back({name.text, "constant", "Static " + std::string(data.type_name()), name.span});
+        const auto detail = data.is_number() ? data.dump() : "Static " + std::string(data.type_name());
+        c.result.symbols.push_back({name.text, "constant", detail, name.span});
         return;
     }
     const auto source = peek().span;
@@ -848,11 +998,6 @@ void Parser::constant(bool exported) {
         throw Failure("Constant declarations require integer arithmetic using earlier constants", source);
     auto number = evaluated.get<int64_t>();
     expect(";");
-    if (constants.contains(name.text) || module.constants.contains(name.text) || module.structures.contains(name.text) ||
-        module.enumerations.contains(name.text) || module.builtinAliases.contains(name.text) ||
-        name.text == "Radix" || name.text == "Boolean" || name.text == "Array" || name.text == "Integer" || name.text == "Control" || name.text == "Type" || name.text == "String" ||
-        name.text == "ItemSlot")
-        throw Failure("Duplicate or reserved declaration '" + name.text + "'", name.span);
     constants[name.text] = number;
     module.constants[name.text] = {number, name.span, exported};
     c.result.symbols.push_back({name.text, "constant", std::to_string(number), name.span});
@@ -2191,6 +2336,10 @@ std::string Parser::specialize(const std::string& name, const std::vector<Templa
     const auto savedPosition = position;
     auto savedIterationEnums = std::move(iterationEnums);
     iterationEnums.clear();
+    const auto savedKey = iterationKey;
+    const auto savedDepth = loopDepth;
+    iterationKey = 0;
+    loopDepth = 0;
     auto savedIterations = std::move(iterations);
     iterations.clear();
     auto savedConstants = std::move(constants);
@@ -2230,6 +2379,8 @@ std::string Parser::specialize(const std::string& name, const std::vector<Templa
     pendingInstanceArguments = std::move(sitePending);
     position = savedPosition;
     iterationEnums = std::move(savedIterationEnums);
+    iterationKey = savedKey;
+    loopDepth = savedDepth;
     iterations = std::move(savedIterations);
     constants = std::move(savedConstants);
     parameterSources = std::move(savedParameters);
@@ -2599,7 +2750,7 @@ Json Parser::expression(int minimum, size_t depth) {
         parts.push_back(reference());
     else if (staticLength())
         parts.push_back(std::to_string(length()));
-    else if (peek().text == "!reflect" || staticVariable(peek().text)) {
+    else if (mathToken(peek().text) || peek().text == "!reflect" || staticVariable(peek().text)) {
         auto data = staticValue();
         if (!data.is_primitive())
             fail("Expected a scalar static expression");
@@ -2692,7 +2843,7 @@ Json Parser::allocationExpression(int minimum, size_t depth) {
     return value;
 }
 Json Parser::value(const std::string& path, size_t depth) {
-    if (!c.incremental || depth != 1 || peek().text != "{" || !templateArguments.empty())
+    if (!c.incremental || loopDepth || depth != 1 || peek().text != "{" || !templateArguments.empty())
         return valueUncached(path, depth);
     const auto begin = peek().span;
     size_t endPosition = position;
@@ -2703,7 +2854,7 @@ Json Parser::value(const std::string& path, size_t depth) {
         if (token.text.empty()) return valueUncached(path, depth);
         if (token.text == "{" || token.text == "[") ++balance;
         if (token.text == "}" || token.text == "]") --balance;
-        if (token.text == "!for" || token.text == "!template" || token.text == "!insert_control" ||
+        if (token.text == "!rand" || token.text == "!for" || token.text == "!template" || token.text == "!insert_control" ||
             (token.text == "!use" && tokens.at(endPosition).text == "in") ||
             (token.text.starts_with('"') && (token.text.find('<') != std::string::npos ||
                                              token.text.find("${") != std::string::npos))) eligible = false;
@@ -2824,6 +2975,102 @@ Json Parser::value(const std::string& path, size_t depth) {
     return parsed;
 }
 
+void Parser::objectMembers(Json& result, const std::string& path, size_t depth) {
+    std::vector<std::string> locals;
+    while (!accept("}")) {
+        if (accept("!for")) {
+            forLoop(result, path, depth);
+            if (accept("}"))
+                break;
+            expect(",");
+            continue;
+        }
+        if (loopDepth && accept("!const")) {
+            const auto name = identifier();
+            requireVersion(11, "Loop constants", name.span);
+            if (constants.contains(name.text) || staticVariable(name.text) ||
+                templateArguments.contains(name.text))
+                throw Failure("Duplicate loop constant '" + name.text + "'", name.span);
+            expect("=");
+            auto data = staticExpression();
+            expect(";");
+            if (data.is_number_integer())
+                constants[name.text] = staticInteger(data, name.span);
+            else
+                iterations[name.text] = std::move(data);
+            locals.push_back(name.text);
+            continue;
+        }
+        if (peek().text == "!select_group") {
+            if (!path.empty() || loopDepth)
+                fail("Selection groups belong at the document root");
+            position = templateEnds.at(position);
+            accept(",");
+            continue;
+        }
+        if (peek().text == "!compiler_assert") {
+            if (!path.empty() || loopDepth)
+                fail("!compiler_assert belongs at the document root or among declarations");
+            module.assertions.push_back(condition("!compiler_assert"));
+            if (accept("}"))
+                break;
+            expect(",");
+            continue;
+        }
+        std::vector<size_t> requirements;
+        while (peek().text == "!requires") {
+            // Nested controls are instantiated where they stand; only root definitions are reusable.
+            if (!path.empty() || loopDepth)
+                fail("!requires belongs above a root control definition");
+            requireVersion(9, "!requires", peek().span);
+            requirements.push_back(position);
+            position = skipDirective(position);
+        }
+        if (!requirements.empty() && !peek().text.starts_with('"') && peek().text != "!template")
+            throw Failure("!requires must precede a control definition", tokens[requirements.back()].span);
+        if (peek().text == "!template") {
+            if (!path.empty() || loopDepth)
+                fail("Control templates must be declared at the document root");
+            position = templateEnds.at(position);
+            if (accept("}"))
+                break;
+            expect(",");
+            continue;
+        }
+        auto keySource = peek().span;
+        pendingInstanceArguments = Json::array();
+        auto key = specializeKey(string(), keySource);
+        auto instanceArguments = std::move(pendingInstanceArguments);
+        pendingInstanceArguments = Json::array();
+        expect(":");
+        if (result.contains(key))
+            throw Failure("Duplicate object key '" + key + "'", keySource);
+        module.declarations[path + "/" + pointerKey(key)] = keySource;
+        result[key] = value(path + "/" + pointerKey(key), depth + 1);
+        if (!instanceArguments.empty()) {
+            if (!result[key].is_object())
+                throw Failure("Instance arguments require a control body object", keySource);
+            module.instanceArguments[path + "/" + pointerKey(key)] = std::move(instanceArguments);
+        }
+        if (!requirements.empty()) {
+            if (key == "namespace" || !result[key].is_object())
+                throw Failure("!requires must precede a control definition",
+                              tokens[requirements.front()].span);
+            for (const auto at : requirements)
+                module.requirements[key.substr(0, key.find('@'))].push_back(conditionAt(at));
+        }
+        if (path.empty() && key == "namespace" && result[key].is_string())
+            currentNamespace = result[key].get<std::string>();
+        if (accept("}"))
+            break;
+        expect(",");
+    }
+    for (const auto& name : locals) {
+        constants.erase(name);
+        iterations.erase(name);
+    }
+}
+
 Json Parser::valueUncached(const std::string& path, size_t depth) {
     if (depth > 128)
         fail("Maximum nesting depth exceeded");
@@ -2841,74 +3088,11 @@ Json Parser::valueUncached(const std::string& path, size_t depth) {
         result = insertControl(path);
     else if (staticLength())
         result = length();
-    else if (peek().text == "!reflect" || staticVariable(peek().text))
+    else if (mathToken(peek().text) || peek().text == "!reflect" || staticVariable(peek().text))
         result = staticValue();
     else if (accept("{")) {
         result = Json::object();
-        while (!accept("}")) {
-            if (peek().text == "!select_group") {
-                if (!path.empty())
-                    fail("Selection groups belong at the document root");
-                position = templateEnds.at(position);
-                accept(",");
-                continue;
-            }
-            if (peek().text == "!compiler_assert") {
-                if (!path.empty())
-                    fail("!compiler_assert belongs at the document root or among declarations");
-                module.assertions.push_back(condition("!compiler_assert"));
-                if (accept("}"))
-                    break;
-                expect(",");
-                continue;
-            }
-            std::vector<size_t> requirements;
-            while (peek().text == "!requires") {
-                // Nested controls are instantiated where they stand; only root definitions are reusable.
-                if (!path.empty())
-                    fail("!requires belongs above a root control definition");
-                requireVersion(9, "!requires", peek().span);
-                requirements.push_back(position);
-                position = skipDirective(position);
-            }
-            if (!requirements.empty() && !peek().text.starts_with('"') && peek().text != "!template")
-                throw Failure("!requires must precede a control definition", tokens[requirements.back()].span);
-            if (peek().text == "!template") {
-                if (!path.empty())
-                    fail("Control templates must be declared at the document root");
-                position = templateEnds.at(position);
-                if (accept("}"))
-                    break;
-                expect(",");
-                continue;
-            }
-            auto keySource = peek().span;
-            pendingInstanceArguments = Json::array();
-            auto key = specializeKey(string(), keySource);
-            auto instanceArguments = std::move(pendingInstanceArguments);
-            pendingInstanceArguments = Json::array();
-            expect(":");
-            if (result.contains(key))
-                throw Failure("Duplicate object key '" + key + "'", keySource);
-            module.declarations[path + "/" + pointerKey(key)] = keySource;
-            result[key] = value(path + "/" + pointerKey(key), depth + 1);
-            if (!instanceArguments.empty()) {
-                if (!result[key].is_object())
-                    throw Failure("Instance arguments require a control body object", keySource);
-                module.instanceArguments[path + "/" + pointerKey(key)] = std::move(instanceArguments);
-            }
-            if (!requirements.empty()) {
-                if (key == "namespace" || !result[key].is_object())
-                    throw Failure("!requires must precede a control definition", tokens[requirements.front()].span);
-                for (const auto at : requirements)
-                    module.requirements[key.substr(0, key.find('@'))].push_back(conditionAt(at));
-            }
-            if (path.empty() && key == "namespace" && result[key].is_string())
-                currentNamespace = result[key].get<std::string>();
-            if (accept("}"))
-                break;
-            expect(",");
-        }
+        objectMembers(result, path, depth);
     } else if (accept("[")) {
         result = Json::array();
         while (!accept("]")) {
@@ -2917,46 +3101,7 @@ Json Parser::valueUncached(const std::string& path, size_t depth) {
                 for (auto& item : items)
                     result.push_back(std::move(item));
             } else if (accept("!for")) {
-                auto variable = identifier();
-                expect("in");
-                if (peek().text != "range") {
-                    staticLoop(variable, result, path, depth);
-                    if (accept("]"))
-                        break;
-                    if (!accept(";"))
-                        expect(",");
-                    continue;
-                }
-                expect("range");
-                expect("(");
-                auto first = integer(), start = int64_t{0}, end = first, step = int64_t{1};
-                if (accept(",")) {
-                    start = first;
-                    end = integer();
-                    if (accept(","))
-                        step = integer();
-                }
-                expect(")");
-                if (step <= 0 || start < 0 || end < start || end > 1000000 || (end - start) / step > 10000)
-                    fail("range requires 0 <= start <= end <= 1000000, positive step and at most 10000 "
-                         "iterations");
-                auto old = constants.find(variable.text);
-                const bool shadowed = old != constants.end();
-                const auto previous = shadowed ? old->second : 0;
-                const auto body = position;
-                if (start == end) {
-                    constants[variable.text] = start;
-                    value(path + "/" + std::to_string(result.size()), depth + 1);
-                }
-                for (auto i = start; i < end; i += std::min(step, end - i)) {
-                    position = body;
-                    constants[variable.text] = i;
-                    result.push_back(value(path + "/" + std::to_string(result.size()), depth + 1));
-                }
-                if (shadowed)
-                    constants[variable.text] = previous;
-                else
-                    constants.erase(variable.text);
+                forLoop(result, path, depth);
             } else
                 result.push_back(value(path + "/" + std::to_string(result.size()), depth + 1));
             if (accept("]"))
@@ -3078,6 +3223,10 @@ Module Parser::parse() {
     languageHeader();
     profile.step("Expand definitions");
     expandDefinitions();
+    // Lexical call order is independent of file paths, whitespace and cache hits.
+    for (size_t i = 0; i < tokens.size(); ++i)
+        if (tokens[i].text == "!rand")
+            randomSites.emplace(i, randomSites.size());
     profile.step("Parse declarations and imports");
     while (peek().text.starts_with("!")) {
         if (peek().text == "!select_group")

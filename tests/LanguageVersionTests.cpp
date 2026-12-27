@@ -36,7 +36,7 @@ int main() {
         }
         for (const auto& body : {"", "{}", "!structure Data { x: ItemSlot; }", "// comment\n{}"})
             error(compiler.compileText("missing", body), "Missing language version");
-        for (const auto& header : {"!language 0;", "!language 11;", "!language 999999999999999999999999999999;"})
+        for (const auto& header : {"!language 0;", "!language 12;", "!language 999999999999999999999999999999;"})
             error(compiler.compileText("invalid", std::string(header) + "{}"), "Unsupported language version");
         for (const auto& header : {"!language -1;", "!language 1.0;", "!language 1e0;", "!language VERSION;", "!language \"5\";", "!language \"latest\";", "!language Latest;"})
             error(compiler.compileText("invalid", std::string(header) + "{}"), "integer version literal");
@@ -79,6 +79,23 @@ int main() {
                 } else check(result.ok(), result.diagnostics.empty() ? "Feature supported" : result.diagnostics[0].message);
             }
         }
+        for (const auto& body : {"!const N = !rand(0, 1); {}", "!const N = !cos(0); {}",
+                                 "!const N = !sin(0); {}", "!const N = 3 % 2; {}",
+                                 R"({!for i in range(2) {"key_${i}":i}})"})
+            error(compiler.compileText("older", source(10, body)), "requires !language 11");
+        for (const auto& [body, message] : std::vector<std::pair<std::string, std::string>>{
+                 {"!const X = !rand(4, 1); {}", "minimum exceeds maximum"},
+                 {"!const X = !rand(0, 1, -1); {}", "precision"},
+                 {"!const SEED = 0.5; !const X = !rand(0, 9); {}", "integer"},
+                 {R"(!const X = !sin("angle"); {})", "number"},
+                 {"!const X = !cos(1, 2); {}", "Expected ')'"},
+                 {"!const X = 1.0 / 0; {}", "Division by zero"},
+                 {"!const X = 9223372036854775807 + 1; {}", "overflow"},
+                 {"!const X = 2 % 0; {}", "Remainder by zero"},
+                 {R"({!for i in range(2) {"same":i}})", "Duplicate object key"},
+                 {R"({!for i in range(1) {!const i = 2; "a":i}})", "Duplicate loop constant"},
+                 {R"({!for i in range(1) {!const v = 2; "a":v}, "b":v})", "Expected JSON value"}})
+            error(compiler.compileText("invalid", source(11, body)), message);
         // An unused generic body must still respect the authored language contract.
         for (const auto& reference : {"!ref(this.property.x)", "!ref(d[1+1].n)", "!ref(ancestor.property.x)", "!ref(d.inner.n)", "!ref(d.inner.present.n)"})
             error(compiler.compileText("unused", source(1, std::string("{!template<Integer I> \"unused\":{\"text\":") + reference + "}}")), "requires !language");
