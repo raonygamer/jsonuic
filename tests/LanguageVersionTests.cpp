@@ -36,7 +36,8 @@ int main() {
         }
         for (const auto& body : {"", "{}", "!structure Data { x: ItemSlot; }", "// comment\n{}"})
             error(compiler.compileText("missing", body), "Missing language version");
-        for (const auto& header : {"!language 0;", "!language 12;", "!language 999999999999999999999999999999;"})
+        error(compiler.compileText("future", source(LanguageVersion + 1, "{}")), "Unsupported language version");
+        for (const auto& header : {"!language 0;", "!language 999999999999999999999999999999;"})
             error(compiler.compileText("invalid", std::string(header) + "{}"), "Unsupported language version");
         for (const auto& header : {"!language -1;", "!language 1.0;", "!language 1e0;", "!language VERSION;", "!language \"5\";", "!language \"latest\";", "!language Latest;"})
             error(compiler.compileText("invalid", std::string(header) + "{}"), "integer version literal");
@@ -96,6 +97,34 @@ int main() {
                  {R"({!for i in range(1) {!const i = 2; "a":i}})", "Duplicate loop constant"},
                  {R"({!for i in range(1) {!const v = 2; "a":v}, "b":v})", "Expected JSON value"}})
             error(compiler.compileText("invalid", source(11, body)), message);
+        for (const auto& name : {"!language", "latest"}) {
+            const auto& doc = languageDocumentation().at(name);
+            check(doc.find("currently " + std::to_string(LanguageVersion) + ")") != std::string::npos,
+                  "Editor documentation must track the supported language version");
+        }
+        for (const auto& name : {"!rand", "!sin", "!cos", "!round", "!for", "range", "!const"})
+            check(languageDocumentation().contains(name), "Missing editor help for " + std::string(name));
+        for (const auto& body : {"!const Variant = 1;", "!using ResizableArray = Radix;",
+                                 "!enum Instance : Radix<2> { A; }", "!const A = [1]; !using A = Radix;"})
+            error(compiler.compileText("names", source(11, body)), "reserved");
+        for (const auto& body : {R"({!template<> "u":{"x":0, !for i in range(1) {"k":i}}})",
+                                 R"({!template<> "u":{"x":[!for i in range(1) {!const N=i; "k":N}]}})"})
+            error(compiler.compileText("unused", source(10, body)), "requires !language 11");
+        for (const auto& body : {R"({!for i in range(0,20001,2) {"k_${i}":i}})",
+                                 R"({"x":[!for i in range(0,20001,2) i]})",
+                                 R"(!structure D { n: Radix<2>; } {"x":[!use in range(0,20001,2) D as a[]]})"})
+            error(compiler.compileText("limit", source(11, body)), "at most 10000 iterations");
+        const auto ranges = compiler.compileText("ranges", source(11, R"(
+!const N = 5;
+!enum E : Radix<1 + N % 3> { a = N % 2; }
+!structure D { n: Radix<N % 3>; }
+{"root":{"controls":[!use in range(1, N + 1, 2) D as a[]]},
+ !for i in range(1, N + 1, 2) {"k_${i}":i},
+ "xs":[!for i in range(1, N + 1, 2) i], "e":E.a}
+)"));
+        check(ranges.ok() && ranges.document["xs"] == Json::array({1,3,5}) &&
+                  ranges.document["k_5"] == 5 && ranges.document["e"] == 1,
+              "Static integer expressions must agree across range, enum and type bounds");
         // An unused generic body must still respect the authored language contract.
         for (const auto& reference : {"!ref(this.property.x)", "!ref(d[1+1].n)", "!ref(ancestor.property.x)", "!ref(d.inner.n)", "!ref(d.inner.present.n)"})
             error(compiler.compileText("unused", source(1, std::string("{!template<Integer I> \"unused\":{\"text\":") + reference + "}}")), "requires !language");
@@ -147,6 +176,17 @@ int main() {
                 } else check(result.ok() && result.languageVersion == caller, "Imports validate their own versions");
             }
         }
+        importedText = R"(!language 11; !export const SEED = 8; !export const steps = [0.3, 0.7];)";
+        const auto aliased = imports.compileText("entry", source(11, R"(
+!import { SEED, steps } from "library";
+!using delays = steps;
+!const low = delays[0];
+!using minimum = low;
+{"x":!rand(minimum, delays[1])}
+)"));
+        const auto direct = compiler.compileText("direct", source(11, R"(!const SEED = 8; {"x":!rand(0.3, 0.7)})"));
+        check(aliased.ok() && direct.ok() && aliased.document == direct.document,
+              "Imports and aliases preserve the seed, array and float values");
         importedText = "!export const N = 1;";
         auto missing = imports.compileText("entry", source(5, "!import { N } from \"library\"; {}"));
         error(missing, "Missing language version");

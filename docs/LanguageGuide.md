@@ -196,7 +196,8 @@ the use site. Recursive expansion, duplicate definitions and expansion beyond
 100000 tokens are errors. Macros remain local to their module.
 
 `!using Name = OtherName;` aliases an earlier structure, enum, integer constant
-or builtin type. Generic builtin aliases keep their parameters (`R<16>`).
+or builtin type. Language 11 also accepts earlier static constants, preserving
+the original value and array element type. Generic builtin aliases keep their parameters (`R<16>`).
 Aliases can be exported with `!export using`. The right-hand side is a name,
 not a specialized type expression. Unknown/forward targets and reserved names
 are errors. For fixed specialized values, declare a structure or use a token macro.
@@ -682,7 +683,9 @@ until the closing brace. This lets both endpoints reuse the same sampled offset.
 
 Static arithmetic accepts finite floating-point values. An operation with a float
 produces a float. Integer division still truncates toward zero and `%` takes the
-integer remainder. Array indices and range bounds must be integers.
+integer remainder. Static array indices, type bounds, enum values and
+`range` arguments for both `!for` and `!use` accept the same arithmetic and
+require an integer result.
 
 - `!rand(min, max)` samples an inclusive integer range when both bounds are integers.
   A floating-point bound selects a floating-point sample. Reversed bounds are errors.

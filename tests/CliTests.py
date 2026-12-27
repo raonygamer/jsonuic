@@ -262,3 +262,40 @@ with tempfile.TemporaryDirectory(prefix="jsonuic-jobs-") as directory:
     local.write_text('{"jobs":1}')
     source.write_text('!language latest; !import { VALUE } from "@lib/library.jsonui"; {"value":VALUE}')
     assert json.loads(compile_jobs()["document"])["value"] == 7
+
+# Direct and object builds share the plan contract, independent of worker count.
+with tempfile.TemporaryDirectory(prefix="jsonuic-parity-") as directory:
+    root = pathlib.Path(directory)
+    source = root / "sample.jsonui"
+    obj = root / "sample.jxo"
+    source.write_text('''!language 11; !const SEED = -3;
+        {"namespace":"example", !for i in range(3) {
+          !const xy = [!rand(-1.0, 1.0, 2), !rand(-1.0, 1.0, 2)];
+          "frame_${i}":{"anim_type":"offset", "duration":0.05, "from":xy, "to":xy}
+        }}''')
+    def invoke(*args, okay=True):
+        run = subprocess.run([compiler, *args], capture_output=True, text=True)
+        assert (run.returncode == 0) == okay, run.stderr
+        return run
+
+    invoke("--compile", source, "--threads", "1")
+    flags = ["--compact", "--verbose", "--threads", "4", "--plan"]
+    direct = json.loads(invoke(source, *flags).stdout)
+    linked = json.loads(invoke("--link", obj, *flags).stdout)
+    for key in ("compiler_version", "language_version", "document", "verbose", "artifacts", "dependencies"):
+        assert direct[key] == linked[key], key
+    for key in ("jobs", "output_bytes", "bindings", "definitions", "controls"):
+        assert direct["statistics"][key] == linked["statistics"][key], key
+    for args in ((source,), ("--compile", source), ("--link", obj)):
+        assert "--threads must be" in invoke(*args, "--threads", "257", okay=False).stderr
+
+    # The install pin and the language guide need to describe the binary we built.
+    project = pathlib.Path(__file__).resolve().parents[1]
+    release = json.loads((project / "jsonuic/compiler-release.json").read_text())
+    assert release["tag"] == "v" + direct["compiler_version"]
+    guide = (project / "docs/LanguageGuide.md").read_text(encoding="utf-8")
+    assert f'Language version **{direct["language_version"]}**, compiler **{direct["compiler_version"]}**' in guide
+    sample = guide.split("## Static math and object iteration", 1)[1].split("```jsonui", 1)[1].split("```", 1)[0]
+    source.write_text(sample, encoding="utf-8")
+    frames = json.loads(invoke(source).stdout)
+    assert frames["frame_3"]["next"] == "@example.frame_0"

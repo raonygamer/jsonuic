@@ -16,6 +16,12 @@ bool validIdentifier(const std::string& value) {
            std::all_of(value.begin() + 1, value.end(),
                        [&](unsigned char ch) { return letter(ch) || (ch >= '0' && ch <= '9'); });
 }
+bool builtinType(const std::string& name) {
+    static const std::set<std::string> names{"Radix", "Boolean", "Array", "Integer", "Control", "Type",
+                                             "String", "ItemSlot", "Instance", "ConstantString",
+                                             "ResizableString", "ResizableArray", "Variant"};
+    return names.contains(name);
+}
 bool mathToken(const std::string& text) {
     return text == "!rand" || text == "!sin" || text == "!cos" || text == "!round";
 }
@@ -48,6 +54,11 @@ private:
     Json staticValue(size_t depth = 0, std::string* enumType = nullptr);
     std::map<std::string, std::string> iterationEnums;
     Token memberName();
+    struct Range {
+        int64_t start, step, count;
+    };
+    Range parseRange();
+    bool declared(const std::string& name) const;
     void forLoop(Json& output, const std::string& path, size_t depth);
     void objectMembers(Json& result, const std::string& path, size_t depth);
     size_t loopDepth = 0;
@@ -236,22 +247,32 @@ void Parser::languageHeader() {
 
     // Inspect authored tokens too: unused templates must not hide newer syntax,
     // and each range hint appears once even when a template expands many times.
+    std::vector<char> containers;
     for (size_t i = position; i + 1 < tokens.size(); ++i) {
         const auto& token = tokens[i];
+        if (token.text == "{" || token.text == "[")
+            containers.push_back(token.text.front());
+        if ((token.text == "}" || token.text == "]") && !containers.empty())
+            containers.pop_back();
         if (token.text == "!language")
             throw Failure("!language must appear exactly once, at the start of the file", token.span);
+        if (token.text == "!const" && !containers.empty())
+            requireVersion(11, "Loop constants", token.span);
+        if (token.text == "!for" && !containers.empty() && containers.back() == '{')
+            requireVersion(11, "Object iteration", token.span);
         if (mathToken(token.text) || token.text == "%")
             requireVersion(11, token.text, token.span);
         if (token.text == "!compiler" || token.text == "!alias")
             requireVersion(2, token.text, token.span);
         if (token.text == "!requires" || token.text == "!compiler_assert" || token.text == "!ancestor_uses" ||
             token.text == "!transport" || token.text == "!validate" || token.text == "ConstantString" ||
-            token.text == "ResizableString" ||
-            (token.text == "Instance" && tokens[i + 1].text == "<"))
-            requireVersion(9, token.text == "Instance" ? "Instance template parameters" : token.text, token.span);
+            token.text == "ResizableString" || (token.text == "Instance" && tokens[i + 1].text == "<"))
+            requireVersion(9, token.text == "Instance" ? "Instance template parameters" : token.text,
+                           token.span);
         if (packetInfoToken(token.text) || token.text == "!inherit" || token.text == "!reflect" ||
-            token.text == "!name" || token.text == "!select_group" || token.text == "!select_as" ||
-            token.text == "!templated_as" || token.text == "!select_from" || token.text == "!insert_control")
+            token.text == "!cast" || token.text == "!name" || token.text == "!select_group" ||
+            token.text == "!select_as" || token.text == "!templated_as" || token.text == "!select_from" ||
+            token.text == "!insert_control")
             requireVersion(10, token.text, token.span);
         if (token.text == "#definition" || token.text == "!using" || token.text == "using" ||
             token.text == "!transform")
@@ -443,6 +464,8 @@ Json Parser::mathCall(size_t depth) {
             seed = staticInteger(it->second.value, it->second.source);
             c.result.references.push_back({function.span, it->second.source});
         }
+        if (!randomSites.contains(site))
+            throw Failure("!rand in a template argument requires an earlier constant", function.span);
         const auto siteKey = mixSample(seed + mixSample(randomSites.at(site)));
         return randomValue(first, last, digits, siteKey ^ iterationKey, function.span);
     }
@@ -628,6 +651,32 @@ Token Parser::memberName() {
     name.text = result.get<std::string>();
     return name;
 }
+bool Parser::declared(const std::string& name) const {
+    return constants.contains(name) || module.constants.contains(name) || module.structures.contains(name) ||
+           module.enumerations.contains(name) || module.builtinAliases.contains(name);
+}
+
+Parser::Range Parser::parseRange() {
+    expect("range");
+    expect("(");
+    const auto bound = [&]() {
+        const auto source = peek().span;
+        return module.languageVersion >= 11 ? staticInteger(staticExpression(), source) : integer();
+    };
+    int64_t start = 0, end = bound(), step = 1;
+    if (accept(",")) {
+        start = end;
+        end = bound();
+        if (accept(","))
+            step = bound();
+    }
+    expect(")");
+    if (step <= 0 || start < 0 || end < start || end > 1000000 ||
+        (end > start && (end - start - 1) / step >= 10000))
+        fail("range requires 0 <= start <= end <= 1000000, positive step and at most 10000 iterations");
+    return {start, step, start == end ? 0 : 1 + (end - start - 1) / step};
+}
+
 void Parser::forLoop(Json& output, const std::string& path, size_t depth) {
     const auto variable = identifier();
     expect("in");
@@ -636,29 +685,11 @@ void Parser::forLoop(Json& output, const std::string& path, size_t depth) {
     const bool members = output.is_object();
     if (members)
         requireVersion(11, "Object iteration", variable.span);
-    const bool range = accept("range");
+    const bool range = peek().text == "range";
     std::string enumType;
     Json values;
-    int64_t start = 0, step = 1, count;
-    if (range) {
-        expect("(");
-        const auto bound = [&]() {
-            return module.languageVersion >= 11 ? staticInteger(staticExpression(), variable.span)
-                                                : integer();
-        };
-        auto end = bound();
-        if (accept(",")) {
-            start = end;
-            end = bound();
-            if (accept(","))
-                step = bound();
-        }
-        expect(")");
-        if (step <= 0 || start < 0 || end < start || end > 1000000 ||
-            (end > start && (end - start - 1) / step >= 10000))
-            fail("range requires 0 <= start <= end <= 1000000, positive step and at most 10000 iterations");
-        count = start == end ? 0 : 1 + (end - start - 1) / step;
-    } else {
+    auto [start, step, count] = range ? parseRange() : Range{0, 1, 0};
+    if (!range) {
         requireVersion(10, "Static iteration", variable.span);
         values = staticValue(0, &enumType);
         if (!values.is_array())
@@ -669,7 +700,8 @@ void Parser::forLoop(Json& output, const std::string& path, size_t depth) {
     }
     if ((!range || module.languageVersion >= 11) &&
         (staticVariable(variable.text) || templateArguments.contains(variable.text) ||
-         constants.contains(variable.text)))
+         constants.contains(variable.text) ||
+         (module.languageVersion >= 11 && (builtinType(variable.text) || declared(variable.text)))))
         throw Failure("Static iteration variable already declared", variable.span);
     if (members && peek().text != "{")
         fail("Object iteration requires a member block");
@@ -746,17 +778,16 @@ Token Parser::typeIdentifier() {
 void Parser::usingAlias(bool exported) {
     const auto name = identifier();
     requireVersion(6, "!using", name.span);
-    static const std::set<std::string> builtins{"Radix", "Boolean", "Array", "ItemSlot", "Integer", "Control", "Type", "String"};
-    if (builtins.contains(name.text) || module.structures.contains(name.text) ||
-        module.enumerations.contains(name.text) || constants.contains(name.text) ||
-        module.builtinAliases.contains(name.text))
+    static const std::set<std::string> aliasTargets{"Radix", "Boolean", "Array", "ItemSlot",
+                                                    "Integer", "Control", "Type", "String"};
+    if (builtinType(name.text) || declared(name.text))
         throw Failure("Duplicate or reserved alias '" + name.text + "'", name.span);
     expect("=");
     const auto target = typeIdentifier();
     if (target.text == "String" || target.text == "Control" || target.text == "Type")
         requireVersion(8, "Template type aliases", target.span);
     expect(";");
-    if (builtins.contains(target.text)) {
+    if (aliasTargets.contains(target.text)) {
         module.builtinAliases[name.text] = {target.text, name.span, exported};
         c.result.symbols.push_back({name.text, "type alias", target.text, name.span});
     } else if (module.structures.contains(target.text)) {
@@ -782,6 +813,15 @@ void Parser::usingAlias(bool exported) {
             c.result.symbols.push_back(
                 {name.text + "." + member, "enum member", std::to_string(data.value), data.source});
         }
+    } else if (module.languageVersion >= 11 && module.constants.contains(target.text)) {
+        const auto& original = module.constants.at(target.text);
+        module.constants[name.text] = {original.value, name.span, exported, original.elementEnum};
+        if (original.value.is_number_integer())
+            constants[name.text] = staticInteger(original.value, name.span);
+        c.result.references.push_back({target.span, original.source});
+        const auto detail = original.value.is_number() ? original.value.dump()
+                                                       : "Static " + std::string(original.value.type_name());
+        c.result.symbols.push_back({name.text, "constant", detail, name.span});
     } else if (constants.contains(target.text)) {
         const auto value = constants.at(target.text);
         constants[name.text] = value;
@@ -962,11 +1002,7 @@ void Parser::constant(bool exported) {
     }
     auto name = identifier();
     expect("=");
-    if (constants.contains(name.text) || module.constants.contains(name.text) ||
-        module.structures.contains(name.text) || module.enumerations.contains(name.text) ||
-        module.builtinAliases.contains(name.text) || name.text == "Radix" || name.text == "Boolean" ||
-        name.text == "Array" || name.text == "Integer" || name.text == "Control" || name.text == "Type" ||
-        name.text == "String" || name.text == "ItemSlot")
+    if (builtinType(name.text) || declared(name.text))
         throw Failure("Duplicate or reserved declaration '" + name.text + "'", name.span);
     if (module.languageVersion >= 11 || !elementEnum.empty() || peek().text == "[" ||
         peek().text.starts_with('"') || peek().text == "!reflect" || staticVariable(peek().text)) {
@@ -1004,63 +1040,40 @@ void Parser::constant(bool exported) {
 }
 void Parser::compilerOptions() {
     expect("!compiler");
-    if (accept("verbose")) {
-        auto setting = identifier();
+    const auto enabled = [&]() {
+        const auto setting = identifier();
         if (setting.text != "enable" && setting.text != "disable")
             throw Failure("Expected enable or disable", setting.span);
-        module.verbose = setting.text == "enable";
+        return setting.text == "enable";
+    };
+    if (accept("verbose")) {
+        module.verbose = enabled();
         accept(";");
         return;
     }
     expect("optimize");
-    auto option = identifier();
+    const auto option = identifier();
+    static const std::map<std::string, bool Optimization::*> switches{
+        {"fold", &Optimization::fold},          {"constexpr", &Optimization::constexprExpressions},
+        {"bindings", &Optimization::bindings},  {"trees", &Optimization::trees},
+        {"payloads", &Optimization::payloads},  {"names", &Optimization::names},
+        {"decoders", &Optimization::decoders},  {"relays", &Optimization::relays},
+        {"placement", &Optimization::placement}};
     if (option.text == "disable" || option.text == "max") {
-        const bool enabled = option.text == "max";
-        module.optimization.fold = enabled;
-        module.optimization.constexprExpressions = enabled;
-        module.optimization.bindings = enabled;
-        module.optimization.trees = enabled;
-        module.optimization.payloads = enabled;
-        module.optimization.names = enabled;
-        module.optimization.decoders = enabled;
-        module.optimization.relays = enabled;
-        module.optimization.placement = enabled;
-    } else if (option.text == "fold" || option.text == "constexpr" || option.text == "bindings" ||
-               option.text == "trees" || option.text == "payloads" || option.text == "names" ||
-               option.text == "decoders" || option.text == "relays" || option.text == "placement") {
-        auto setting = identifier();
-        if (setting.text != "enable" && setting.text != "disable")
-            throw Failure("Expected enable or disable", setting.span);
-        if (option.text == "fold")
-            module.optimization.fold = setting.text == "enable";
-        else if (option.text == "constexpr")
-            module.optimization.constexprExpressions = setting.text == "enable";
-        else if (option.text == "bindings")
-            module.optimization.bindings = setting.text == "enable";
-        else if (option.text == "trees")
-            module.optimization.trees = setting.text == "enable";
-        else if (option.text == "names")
-            module.optimization.names = setting.text == "enable";
-        else if (option.text == "decoders")
-            module.optimization.decoders = setting.text == "enable";
-        else if (option.text == "placement")
-            module.optimization.placement = setting.text == "enable";
-        else if (option.text == "relays")
-            module.optimization.relays = setting.text == "enable";
-        else
-            module.optimization.payloads = setting.text == "enable";
-    } else
+        for (const auto& [name, member] : switches)
+            module.optimization.*member = option.text == "max";
+    } else if (const auto it = switches.find(option.text); it != switches.end()) {
+        module.optimization.*it->second = enabled();
+    } else {
         throw Failure("Unknown compiler optimization option '" + option.text + "'", option.span);
+    }
     accept(";");
 }
 
 void Parser::enumeration(bool exported) {
     auto name = identifier();
     requireVersion(6, "Enums", name.span);
-    if (constants.contains(name.text) || module.constants.contains(name.text) || module.structures.contains(name.text) ||
-        module.enumerations.contains(name.text) || module.builtinAliases.contains(name.text) ||
-        name.text == "Radix" || name.text == "Boolean" || name.text == "Array" || name.text == "Integer" || name.text == "Control" || name.text == "Type" || name.text == "String" ||
-        name.text == "ItemSlot")
+    if (builtinType(name.text) || declared(name.text))
         throw Failure("Duplicate or reserved type declaration '" + name.text + "'", name.span);
     expect(":");
     const auto baseType = typeIdentifier();
@@ -1085,16 +1098,20 @@ void Parser::enumeration(bool exported) {
             throw Failure("Duplicate enum member '" + member.text + "'", member.span);
         int64_t number = next;
         if (accept("=")) {
-            const bool wrapped = accept("!expr");
-            if (wrapped)
-                expect("(");
-            const auto pieces = expression();
-            if (wrapped)
-                expect(")");
-            const auto evaluated = IntegerExpression(pieces, member.span).lower(true, true);
-            if (!evaluated.is_number_integer())
-                throw Failure("Enum members require compile-time integer values", member.span);
-            number = evaluated.get<int64_t>();
+            if (module.languageVersion >= 11) {
+                number = staticInteger(staticExpression(), member.span);
+            } else {
+                const bool wrapped = accept("!expr");
+                if (wrapped)
+                    expect("(");
+                const auto pieces = expression();
+                if (wrapped)
+                    expect(")");
+                const auto evaluated = IntegerExpression(pieces, member.span).lower(true, true);
+                if (!evaluated.is_number_integer())
+                    throw Failure("Enum members require compile-time integer values", member.span);
+                number = evaluated.get<int64_t>();
+            }
         }
         if (number < minimum || number > maximum)
             throw Failure("Enum member value exceeds its radix bounds", member.span);
@@ -1356,11 +1373,7 @@ void Parser::structure(bool exported) {
     s.name = name.text;
     s.source = name.span;
     s.exported = exported;
-    if (module.builtinAliases.contains(name.text) || name.text == "Radix" || name.text == "Boolean" ||
-        name.text == "Array" || name.text == "Integer" || name.text == "Control" || name.text == "Type" ||
-        name.text == "String" || name.text == "ItemSlot" || name.text == "Instance" ||
-        name.text == "ConstantString" || name.text == "ResizableString" || name.text == "ResizableArray" ||
-        name.text == "Variant")
+    if (builtinType(name.text) || module.builtinAliases.contains(name.text))
         throw Failure("Reserved type name", name.span);
     std::map<std::string, size_t> fieldSymbols;
     std::set<std::string> memberNames;
@@ -1588,8 +1601,7 @@ void Parser::structure(bool exported) {
         throw Failure("Text fields need !transport(Binding, ...); the item-slot bus carries numbers", s.source);
     else if (!text)
         pack(s); // A text section without its own transport is laid out by the frame that embeds it.
-    if (module.structures.contains(s.name) || module.constants.contains(s.name) || constants.contains(s.name) ||
-        module.enumerations.contains(s.name))
+    if (declared(s.name))
         throw Failure("Duplicate structure '" + s.name + "'", s.source);
     c.result.symbols.push_back({s.name, "structure",
                                 s.transport == "Binding" ? std::to_string(s.slots) + "-byte frame in " + s.binding
@@ -1692,6 +1704,8 @@ void Parser::validateTransforms(const Structure& structure) {
 }
 int64_t Parser::typeInteger() {
     const auto source = peek().span;
+    if (module.languageVersion >= 11)
+        return staticInteger(staticExpression(), source);
     const auto start = position;
     const bool wrapped = accept("!expr");
     if (wrapped)
@@ -2422,20 +2436,7 @@ std::string Parser::alias(bool ranged, int64_t index) {
 Json Parser::rangedUse(const std::string& path, size_t firstIndex) {
     const auto begin = expect("!use");
     expect("in");
-    expect("range");
-    expect("(");
-    const auto first = integer();
-    int64_t start = 0, end = first, step = 1;
-    if (accept(",")) {
-        start = first;
-        end = integer();
-        if (accept(","))
-            step = integer();
-    }
-    expect(")");
-    if (step <= 0 || start < 0 || end < start || end > 1000000 ||
-        (end - start) / step + ((end - start) % step != 0) > 10000)
-        fail("range requires 0 <= start <= end <= 1000000, positive step and at most 10000 iterations");
+    const auto [start, step, count] = parseRange();
     const auto type = useType();
     if (!module.structures.contains(type.text))
         throw Failure("Unknown structure: " + type.text, type.span);
@@ -2463,7 +2464,8 @@ Json Parser::rangedUse(const std::string& path, size_t firstIndex) {
     const auto aliasEnd = position;
     const auto source = SourceSpan{begin.span.file, begin.span.begin, tokens.at(position - 1).span.end};
     Json items = Json::array();
-    for (auto i = start; i < end; i += std::min(step, end - i)) {
+    for (int64_t n = 0; n < count; ++n) {
+        const auto i = start + n * step;
         if (++expandedValues > 100000)
             throw Failure("Expansion exceeds 100000 values", source);
         const auto index = std::to_string(firstIndex + items.size());
@@ -2988,7 +2990,7 @@ void Parser::objectMembers(Json& result, const std::string& path, size_t depth) 
         if (loopDepth && accept("!const")) {
             const auto name = identifier();
             requireVersion(11, "Loop constants", name.span);
-            if (constants.contains(name.text) || staticVariable(name.text) ||
+            if (builtinType(name.text) || declared(name.text) || staticVariable(name.text) ||
                 templateArguments.contains(name.text))
                 throw Failure("Duplicate loop constant '" + name.text + "'", name.span);
             expect("=");
@@ -3279,8 +3281,7 @@ Module Parser::parse() {
                     c.result.references.push_back({name.span, entry->second.source});
                     continue;
                 }
-                if (module.structures.contains(name.text) || module.constants.contains(name.text) || constants.contains(name.text) ||
-                    module.enumerations.contains(name.text) || module.builtinAliases.contains(name.text))
+                if (declared(name.text))
                     throw Failure("Duplicate import", name.span);
                 if (auto entry = imported.builtinAliases.find(name.text);
                     entry != imported.builtinAliases.end() && entry->second.exported) {

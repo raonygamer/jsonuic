@@ -1,8 +1,7 @@
+#include "CliCommon.hpp"
 #include "CliProfiler.hpp"
 #include "ObjectCli.hpp"
 #include "jsonuic/Compiler.hpp"
-#include "jsonuic/ImportPaths.hpp"
-#include "jsonuic/PackFiles.hpp"
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -76,11 +75,7 @@ int main(int argc, char** argv) {
             else if (flag == "--metadata")
                 metadata = argv[i];
             else if (flag == "--threads") {
-                const std::string value = argv[i];
-                if (value.empty() || value.find_first_not_of("0123456789") != std::string::npos ||
-                    value.size() > 3 || std::stoul(value) > 256)
-                    throw std::runtime_error("--threads must be between 0 and 256 (0 = automatic)");
-                workers = static_cast<unsigned>(std::stoul(value));
+                workers = cli::threads(argv[i]);
                 threadsSpecified = true;
             } else if (flag == "--shared")
                 shared = fs::weakly_canonical(argv[i]);
@@ -94,22 +89,10 @@ int main(int argc, char** argv) {
         if (!threadsSpecified)
             workers = config.jobs;
         auto resolvePath = [&](const std::string& importer, const std::string& specifier) {
-            fs::path p;
-            if (specifier.starts_with("@shared/")) {
-                if (shared.empty())
-                    throw std::runtime_error("@shared paths require --shared DIRECTORY");
-                p = fs::weakly_canonical(shared / specifier.substr(8));
-                auto relative = p.lexically_relative(shared);
-                if (relative.empty() || *relative.begin() == "..")
-                    throw std::runtime_error("Path escapes shared directory");
-            } else if (specifier.starts_with('@')) {
-                const auto resolved = scopedImportPath(fs::path(importer), specifier,
-                                                       [](const fs::path& path) { return read(path); });
+            const auto resolved = cli::resolvePath(importer, specifier, shared);
+            if (!resolved.configuration.empty())
                 importConfigurations.insert(resolved.configuration.string());
-                p = resolved.path;
-            } else
-                p = fs::weakly_canonical(fs::path(importer).parent_path() / specifier);
-            return p;
+            return resolved.path;
         };
         Options options;
         options.workerCount = workers;
@@ -147,19 +130,12 @@ int main(int argc, char** argv) {
                           << stage["name"].get<std::string>() << '\n';
         for (const auto& configuration : importConfigurations)
             result.dependencies.push_back(configuration);
-        for (auto& d : result.diagnostics)
-            std::cerr << d.source.file << ':' << d.source.begin << ':' << d.source.end << ": " << d.message
-                      << '\n';
-        for (const auto& hint : result.hints)
-            std::cerr << hint.source.file << ':' << hint.source.begin << ':' << hint.source.end
-                      << ": hint: " << hint.message << '\n';
-        if (!result.ok())
+        if (!cli::diagnostics(result))
             return 1;
         profiler.stage("Collect statistics");
         auto statistics = result.statistics();
-        statistics["jobs"] = options.workerCount;
         profiler.stage("Serialize document");
-        const auto document = result.document.dump(indent);
+        auto document = result.document.dump(indent);
         statistics["output_bytes"] = document.size() + 1;
         statistics["compile_ms"] = elapsed;
         const auto report = [&] {
@@ -212,20 +188,10 @@ int main(int argc, char** argv) {
             profiler.stage("Prepare plan");
             if (!output.empty() || !layout.empty() || !metadata.empty())
                 throw std::runtime_error("--plan cannot be combined with output options");
-            Json bundle = {{"language_version", result.languageVersion},
-                           {"compiler_version", CompilerVersion},
-                           {"verbose", verbose},
-                           {"document", document},
-                           {"statistics", statistics},
-                           {"stages", stages},
-                           {"dependencies", result.dependencies},
-                           {"artifacts", Json::array()}};
+            auto bundle = cli::plan(result, std::move(document), statistics, indent, verbose, options.workerCount);
+            bundle["stages"] = stages;
             if (profiler.enabled)
                 bundle["profile"] = profiler.detailReport();
-            for (const auto& artifact : result.artifacts)
-                bundle["artifacts"].push_back({{"path", artifact.path},
-                                               {"source", artifact.source.file},
-                                               {"content", artifact.content.dump(indent)}});
             profiler.stage("Serialize plan");
             const auto serializedPlan = bundle.dump();
             profiler.stage("Write stdout");
@@ -254,6 +220,8 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("Output must not overwrite archive entry: " + canonical.string());
             if (!destinations.insert(canonical).second)
                 throw std::runtime_error("Output destinations collide: " + canonical.string());
+            if (importConfigurations.contains(canonical.string()))
+                throw std::runtime_error("Output must not overwrite source: " + canonical.string());
             for (const auto& dependency : result.dependencies)
                 if (canonical == fs::weakly_canonical(dependency) ||
                     canonical == PackFiles::backingFile(dependency))

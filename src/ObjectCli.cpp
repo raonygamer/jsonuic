@@ -1,8 +1,7 @@
+#include "CliCommon.hpp"
 #include "ObjectCli.hpp"
 #include "CliProfiler.hpp"
-#include "jsonuic/ImportPaths.hpp"
 #include "jsonuic/ObjectFile.hpp"
-#include "jsonuic/PackFiles.hpp"
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -71,11 +70,7 @@ int objectCommand(int argc, char** argv, Profiler& profiler) {
         else if (flag == "--layout")
             layout = argv[i];
         else if (flag == "--threads") {
-            const std::string value = argv[i];
-            if (value.empty() || value.size() > 3 ||
-                value.find_first_not_of("0123456789") != std::string::npos || std::stoul(value) > 256)
-                throw std::runtime_error("--threads must be between 0 and 256 (0 = automatic)");
-            jobs = static_cast<unsigned>(std::stoul(value));
+            jobs = cli::threads(argv[i]);
             specifiedJobs = true;
         } else
             throw std::runtime_error("Unknown option " + flag);
@@ -104,22 +99,12 @@ int objectCommand(int argc, char** argv, Profiler& profiler) {
         protect(reference);
     std::set<std::string> configurations;
     auto resolve = [&](const std::string& importer, const std::string& specifier) {
-        fs::path path;
-        if (specifier.starts_with("@shared/")) {
-            if (shared.empty())
-                throw std::runtime_error("@shared paths require --shared DIRECTORY");
-            path = fs::weakly_canonical(shared / specifier.substr(8));
-            const auto relative = path.lexically_relative(shared);
-            if (relative.empty() || *relative.begin() == "..")
-                throw std::runtime_error("Path escapes shared directory");
-        } else if (specifier.starts_with('@')) {
-            auto resolved = scopedImportPath(importer, specifier, [](const fs::path& p) { return read(p); });
+        const auto resolved = cli::resolvePath(importer, specifier, shared);
+        if (!resolved.configuration.empty()) {
             configurations.insert(resolved.configuration.string());
             protect(resolved.configuration);
-            path = resolved.path;
-        } else
-            path = fs::weakly_canonical(fs::path(importer).parent_path() / specifier);
-        return path;
+        }
+        return resolved.path;
     };
     Options options;
     options.onStage = [&](const std::string& stage) { profiler.stage(stage); };
@@ -149,14 +134,6 @@ int objectCommand(int argc, char** argv, Profiler& profiler) {
     std::vector<std::pair<fs::path, std::string>> pending;
     auto jsonOutput = [&](const fs::path& path, const Json& value) {
         pending.emplace_back(path, value.dump(indent) + "\n");
-    };
-    auto diagnostics = [](const Result& result) {
-        for (const auto& diagnostic : result.diagnostics)
-            std::cerr << diagnostic.source.file << ':' << diagnostic.source.begin << ':'
-                      << diagnostic.source.end << ": " << diagnostic.message << '\n';
-        for (const auto& hint : result.hints)
-            std::cerr << hint.source.file << ':' << hint.source.begin << ": hint: " << hint.message << '\n';
-        return result.ok();
     };
     if (mode == "--compile") {
         for (const auto& input : inputs) {
@@ -227,7 +204,7 @@ int objectCommand(int argc, char** argv, Profiler& profiler) {
             std::cerr << "[jsonuic] compile " << input.filename().string() << '\n';
             auto build =
                 Compiler(options).compileObject(input.string(), source, previous ? &*previous : nullptr);
-            if (!diagnostics(build.result))
+            if (!cli::diagnostics(build.result))
                 return 1;
             // Resolve output aliases now so linking never needs original sources/configuration files.
             build.object.data["artifact_destinations"] = Json::object();
@@ -267,7 +244,7 @@ int objectCommand(int argc, char** argv, Profiler& profiler) {
         auto results = Compiler(options).linkObjects(objects, catalogs);
         bool okay = true;
         for (const auto& result : results)
-            okay = diagnostics(result) && okay;
+            okay = cli::diagnostics(result) && okay;
         if (!okay)
             return 1;
         Json plans = Json::array();
@@ -278,18 +255,8 @@ int objectCommand(int argc, char** argv, Profiler& profiler) {
                 protect(dependency.get<std::string>());
             }
             if (plan) {
-                Json item = {{"language_version", result.languageVersion},
-                             {"compiler_version", CompilerVersion},
-                             {"verbose", result.verbose},
-                             {"document", result.document.dump(indent)},
-                             {"dependencies", result.dependencies},
-                             {"statistics", result.statistics()},
-                             {"artifacts", Json::array()}};
-                for (const auto& artifact : result.artifacts)
-                    item["artifacts"].push_back({{"path", artifact.path},
-                                                 {"source", artifact.source.file},
-                                                 {"content", artifact.content.dump(indent)}});
-                plans.push_back(std::move(item));
+                plans.push_back(cli::plan(result, result.document.dump(indent), result.statistics(), indent,
+                                          verbose, options.workerCount));
                 continue;
             }
             jsonOutput(destination(inputs[i], ".json"), result.document);
