@@ -294,8 +294,13 @@ Json controlReferences(const Result& result) {
             const auto& factory = value["factory"];
             if (factory.contains("control_ids") && factory["control_ids"].is_object())
                 for (const auto& [key, target] : factory["control_ids"].items())
-                    if (target.is_string())
-                        require(target.get<std::string>(), path + "/factory/control_ids/" + pointerKey(key));
+                    if (target.is_string()) {
+                        // Written as a control key: "@space.base" or "name@space.base".
+                        const auto name = target.get<std::string>();
+                        const auto at = name.find('@');
+                        require(at == std::string::npos ? name : name.substr(at + 1),
+                                path + "/factory/control_ids/" + pointerKey(key));
+                    }
         }
         if (value.contains("controls") && value["controls"].is_array())
             for (size_t i = 0; i < value["controls"].size(); ++i) {
